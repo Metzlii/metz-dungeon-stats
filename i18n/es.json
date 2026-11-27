@@ -618,5 +618,8 @@
  "{p} with every line at G6": "{p} con todas las líneas en G6",
  "New roll: {a} of the best now, {b} with every line at G6": "Nueva tirada: {a} del mejor ahora, {b} con todas las líneas en G6",
  "Spent on this talisman: {items}": "Gastado en este talismán: {items}",
- "Net mana {n} · {rate} per second · gained {pct} of what was spent": "Maná neto {n} · {rate} por segundo · se ganó el {pct} de lo gastado"
+ "Spent {n}": "Gastado {n}",
+ "Gained {n}": "Ganado {n}",
+ "Net mana {n}": "Maná neto {n}",
+ "{rate} per second · gained {pct} of what was spent": "{rate} por segundo · se ganó el {pct} de lo gastado"
 }

@@ -618,5 +618,8 @@
  "{p} with every line at G6": "全行 G6 で {p}",
  "New roll: {a} of the best now, {b} with every line at G6": "新しいロール：現在は最良の {a}、全行 G6 で {b}",
  "Spent on this talisman: {items}": "このタリスマンに使用：{items}",
- "Net mana {n} · {rate} per second · gained {pct} of what was spent": "正味マナ {n} · 毎秒 {rate} · 消費の {pct} を回復"
+ "Spent {n}": "消費 {n}",
+ "Gained {n}": "回復 {n}",
+ "Net mana {n}": "正味マナ {n}",
+ "{rate} per second · gained {pct} of what was spent": "毎秒 {rate} · 消費の {pct} を回復"
 }
