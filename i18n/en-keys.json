@@ -264,6 +264,7 @@
  "Nature",
  "Need",
  "Net",
+ "Net mana {n} · {rate} per second · gained {pct} of what was spent",
  "New roll: {a} of the best now, {b} with every line at G6",
  "Newest first. * keys charged read from the party key counts (no clear message seen). † XP counted from when the script joined the run. ↰ the run was under way when the record started.",
  "Newest first. Source = the game message the event came from. Consumable uses are recorded but shown only under \"consume\".",
