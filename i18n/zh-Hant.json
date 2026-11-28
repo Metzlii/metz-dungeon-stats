@@ -607,6 +607,8 @@
  "Names by rank on these weights:": "名稱顏色（按這些權重的排名）：",
  "top 4": "前 4",
  "5th to 10th": "第 5 至 10",
+ "Crit rate": "暴擊率",
+ "Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here": "該玩家自己命中攻擊中暴擊的比例（含擊殺）。持續傷害、荊棘和格擋不計入",
  "worth something": "有價值",
  "worth nothing": "無價值",
  "Grades:": "等級：",

@@ -607,6 +607,8 @@
  "Names by rank on these weights:": "名前の色（この重みでの順位）：",
  "top 4": "上位4",
  "5th to 10th": "5〜10位",
+ "Crit rate": "クリティカル率",
+ "Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here": "このプレイヤー自身の命中した攻撃のうちクリティカルの割合（とどめを含む）。継続ダメージ、反射、パリィはここでは数えません",
  "worth something": "価値あり",
  "worth nothing": "価値なし",
  "Grades:": "グレード：",

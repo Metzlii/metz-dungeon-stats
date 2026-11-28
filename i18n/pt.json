@@ -607,6 +607,8 @@
  "Names by rank on these weights:": "Nomes pela posição com estes pesos:",
  "top 4": "top 4",
  "5th to 10th": "5.º ao 10.º",
+ "Crit rate": "Taxa de crítico",
+ "Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here": "Acertos críticos sobre os acertos próprios deste jogador, incluindo os que matam. Dano ao longo do tempo, espinhos e aparar não podem ser críticos aqui",
  "worth something": "vale algo",
  "worth nothing": "não vale nada",
  "Grades:": "Graus:",

@@ -244,6 +244,9 @@ console.log("meter: rules ok");
     let me = tm.snapshot(4000).players.Tal;
     assert.equal(Math.round(me.abilities.overkill.added), 50, "Overkill: half of the crit's excess, landed on the next hit");
     assert.equal(me.abilities.overkill.casts, 1);
+    // Crit rate (2026-11-28): the marker moving onto the new number is a crit; a miss is not a landed hit.
+    // Four autos (the message names the NEXT action): crit, crit that kills, miss, plain hit.
+    assert.deepEqual([me.abilities.auto.crits, me.abilities.auto.critable, me.crits, me.critable], [2, 3, 2, 3]);
     assert.ok(me.abilities.consistency.added > 0 && !me.abilities.smite, "Consistency on auto attacks; no Smite off a boss");
     // Water Strike with two damage numbers on the target: Echo, a third of the damage.
     tm.update(upd(31, { 0: { atkCounter: 5, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 5 } }), 5000);

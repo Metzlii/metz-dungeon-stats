@@ -607,6 +607,8 @@
  "Names by rank on these weights:": "Названия по месту в этих весах:",
  "top 4": "топ-4",
  "5th to 10th": "с 5-го по 10-е",
+ "Crit rate": "Шанс крита",
+ "Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here": "Доля критических среди попавших ударов этого игрока, включая добивающие. Урон со временем, шипы и парирование здесь не учитываются",
  "worth something": "чего-то стоит",
  "worth nothing": "ничего не стоит",
  "Grades:": "Грейды:",

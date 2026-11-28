@@ -607,6 +607,8 @@
  "Names by rank on these weights:": "이름 색(이 가중치 순위):",
  "top 4": "상위 4",
  "5th to 10th": "5~10위",
+ "Crit rate": "치명타 확률",
+ "Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here": "이 플레이어가 적중시킨 자신의 공격 중 치명타의 비율(처치 포함). 지속 피해, 가시, 패리는 여기서 세지 않습니다",
  "worth something": "가치 있음",
  "worth nothing": "가치 없음",
  "Grades:": "등급:",
