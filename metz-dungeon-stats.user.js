@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.1";
+    const BUILD = "2026-11-28.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6650,12 +6650,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
     function labMount() {
         if (!lab || labUi.root || !document.body || labHidden()) return;
         const root = document.createElement("div"); root.id = "mds-lab";
-        root.innerHTML = `<style>#mds-lab{position:fixed;right:8px;bottom:8px;z-index:99999;width:min(760px,96vw);max-height:60vh;display:flex;flex-direction:column;background:#10161dee;color:#dfe6ee;border:1px solid #3b82a0;border-radius:6px;font:12px/1.35 system-ui,sans-serif}
-#mds-lab.shut .mdl-main{display:none}#mds-lab.shut{width:auto}
+        root.innerHTML = `<style>#mds-lab{position:fixed;right:8px;bottom:8px;z-index:99999;width:min(760px,96vw);height:min(420px,60vh);max-width:98vw;max-height:96vh;min-width:260px;min-height:70px;resize:both;overflow:hidden;display:flex;flex-direction:column;background:#10161dee;color:#dfe6ee;border:1px solid #3b82a0;border-radius:6px;font:12px/1.35 system-ui,sans-serif}
+#mds-lab.shut .mdl-main{display:none}#mds-lab.shut{width:auto !important;height:auto !important;min-height:0;resize:none}
 #mds-lab .mdl-head{display:flex;gap:6px;align-items:center;padding:4px 6px;border-bottom:1px solid #26323d;cursor:move;user-select:none}
 #mds-lab .mdl-head b{margin-right:auto}#mds-lab button{font:inherit;color:inherit;background:#22303b;border:1px solid #3b4a57;border-radius:4px;padding:2px 8px;cursor:pointer}
 #mds-lab input{font:inherit;color:inherit;background:#0b1015;border:1px solid #3b4a57;border-radius:4px;padding:2px 6px;width:220px}
-#mds-lab .mdl-main{overflow:auto;padding:6px}#mds-lab table{border-collapse:collapse;width:100%;margin-top:6px}#mds-lab th,#mds-lab td{border-bottom:1px solid #222c35;padding:2px 5px;text-align:left;white-space:nowrap}
+#mds-lab .mdl-main{overflow:auto;padding:6px;flex:1 1 auto;min-height:0}#mds-lab table{border-collapse:collapse;width:100%;margin-top:6px}#mds-lab th,#mds-lab td{border-bottom:1px solid #222c35;padding:2px 5px;text-align:left;white-space:nowrap}
 #mds-lab th{color:#9fb3c4;font-weight:600}#mds-lab .mdl-dim{color:#8a99a8}#mds-lab .mdl-line{margin-bottom:3px}</style>
 <div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export">Export</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
 <div class="mdl-main"><div id="mdl-body"></div></div>`;
@@ -6670,7 +6670,14 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         root.querySelector("#mdl-clear").addEventListener("click", () => { lab.clear(); labDraw(true); });
         root.querySelector("#mdl-fold").addEventListener("click", () => { labUi.open = !labUi.open; root.classList.toggle("shut", !labUi.open); });
         root.querySelector("#mdl-hide").addEventListener("click", () => { labShow(false); const cb = document.querySelector("#mds-lab-show"); if (cb) cb.checked = false; });
+        // Resizable from the bottom-right corner (operator, 2026-11-28); the size is remembered like the position.
+        try { const sz = JSON.parse(localStorage.getItem("mds-lab-size") || "null"); if (sz && sz.w > 0 && sz.h > 0) Object.assign(root.style, { width: Math.min(sz.w, window.innerWidth * 0.98) + "px", height: Math.min(sz.h, window.innerHeight * 0.96) + "px" }); } catch (_e) { /* fine */ }
         try { const at = JSON.parse(localStorage.getItem(LAB_POS_KEY) || "null"); if (at && Number.isFinite(at.x) && Number.isFinite(at.y)) labPlace(root, at.x, at.y); } catch (_e) { /* fine */ }
+        if (typeof ResizeObserver === "function") {
+            let t = null;
+            new ResizeObserver(() => { if (root.classList.contains("shut")) return; clearTimeout(t); t = setTimeout(() => {
+                try { localStorage.setItem("mds-lab-size", JSON.stringify({ w: Math.round(root.offsetWidth), h: Math.round(root.offsetHeight) })); } catch (_e) { /* fine */ } }, 300); }).observe(root);
+        }
         const head = root.querySelector(".mdl-head");
         head.addEventListener("pointerdown", e => {
             if (e.button !== 0 || e.target.closest("button,input")) return;
