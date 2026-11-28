@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.4";
+    const BUILD = "2026-11-28.5";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6625,8 +6625,24 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             multi: t.multi + (g.multiSplat || 0), plain: merge(t.plain, g.plain), crit: merge(t.crit, g.crit), ak: merge(t.ak, g.afterKill), nak: merge(t.nak, g.notAfterKill),
             expCrits: r == null ? t.expCrits : t.expCrits + r * (g.splats || 0), ruled: t.ruled + (r == null ? 0 : (g.splats || 0)) }; },
             { n: 0, misses: 0, landed: 0, splats: 0, crits: 0, multi: 0, plain: null, crit: null, ak: null, nak: null, expCrits: 0, ruled: 0 });
-        const cells = (t, sd) => `<td>${t.n}</td><td>${t.misses}</td><td>${pct(t.n ? t.landed / t.n : null)}</td><td>${t.crits} / ${t.splats}</td><td><b>${pct(t.splats ? t.crits / t.splats : null)}</b></td>`
-            + `<td>${sd ? pct(sd.critRate) : "\u2013"}</td><td>${t.ruled ? pct(t.expCrits / t.ruled) : "\u2013"}</td><td>${st(t.plain)}</td><td>${st(t.crit)}</td><td>${t.multi}</td><td>${st(t.ak)}</td><td>${st(t.nak)}</td>`;
+        // The columns, each one hideable (operator, 2026-11-28: "the overkill columns don't help anything on live yet");
+        // the choice is kept in this browser, the two Overkill columns hidden until one is chosen.
+        const COLS = [
+            { k: "n", th: "n", tip: "Attacks", td: t => t.n },
+            { k: "miss", th: "miss", td: t => t.misses },
+            { k: "hit", th: "hit", tip: "Landed out of attempted", td: t => pct(t.n ? t.landed / t.n : null) },
+            { k: "crits", th: "crits", tip: "Critical damage numbers out of all damage numbers on the hits that landed, kills included", td: t => `${t.crits} / ${t.splats}` },
+            { k: "critRate", th: "crit rate", td: t => `<b>${pct(t.splats ? t.crits / t.splats : null)}</b>` },
+            { k: "stated", th: "stated", tip: "The player's critical rate from the game, at the latest wave start", td: (t, sd) => (sd ? pct(sd.critRate) : "\u2013") },
+            { k: "rule", th: "ranged rule", tip: "Ranged players: stated crit rate + 0.3 x the hit rate seen, per ability on each enemy", td: t => (t.ruled ? pct(t.expCrits / t.ruled) : "\u2013") },
+            { k: "plain", th: "plain", tip: "Not crits, not kills. n: smallest\u2013largest (mean)", td: t => st(t.plain) },
+            { k: "critDmg", th: "crit dmg", tip: "Critical hits that did not kill", td: t => st(t.crit) },
+            { k: "multi", th: "2+ numbers", tip: "Messages where the target was shown more than one damage number: a repeat (Echo) would show here", td: t => t.multi },
+            { k: "afterKill", th: "after a kill", tip: "First target of the action after one of the player's kills, where stored Overkill damage would land", td: t => st(t.ak) },
+            { k: "notAfterKill", th: "not after a kill", td: t => st(t.nak) },
+        ];
+        const hidden = labHiddenCols(), shown = COLS.filter(c => !hidden.has(c.k));
+        const cells = (t, sd) => shown.map(c => `<td>${c.td(t, sd)}</td>`).join("");
         const exp = labUi.exp || (labUi.exp = new Set());
         const caret = k => (exp.has(k) ? "\u25be" : "\u25b8");
         const byName = (x, y) => String(x).localeCompare(String(y));
@@ -6653,12 +6669,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const sec = (k, title, body) => `<div class="mdl-sec" data-k="${k}">${caret(k)} ${title}</div>${exp.has(k) ? body : ""}`;
         labUi.body.innerHTML = `<div class="mdl-line">${cur ? `recording <b>${esc(cur)}</b>` : "<b>not recording</b>: type a label and press Start"} \u00b7 ${sum.rows} rows${sum.dropped ? `, ${sum.dropped} dropped (limit reached: export and clear)` : ""} \u00b7 ${sum.other} unattributed${sum.otherSoonAfterCast ? ` (${sum.otherSoonAfterCast} within 0.4 s of a cast)` : ""}</div>
 <div class="mdl-line mdl-dim">last card: ${esc(cardLine)}</div>
-<table><thead><tr><th>Hits: player \u25b8 enemy (\u2605 boss) \u25b8 ability</th><th title="Attacks">n</th><th>miss</th><th title="Landed out of attempted">hit</th><th title="Critical damage numbers out of all damage numbers on the hits that landed, kills included">crits</th><th>crit rate</th><th title="The player's critical rate from the game, at the latest wave start">stated</th><th title="Ranged players: stated crit rate + 0.3 x the hit rate seen, per ability on each enemy">ranged rule</th><th title="Not crits, not kills. n: smallest\u2013largest (mean)">plain</th><th title="Critical hits that did not kill">crit dmg</th><th title="Messages where the target was shown more than one damage number: a repeat (Echo) would show here">2+ numbers</th><th title="First target of the action after one of the player's kills, where stored Overkill damage would land">after a kill</th><th>not after a kill</th></tr></thead><tbody>${hitRows || `<tr><td colspan="13" class="mdl-dim">no hits under this label yet</td></tr>`}</tbody></table>
+${labUi.showCols ? `<div class="mdl-cols">${COLS.map(c => `<label><input type="checkbox" data-col="${c.k}"${hidden.has(c.k) ? "" : " checked"}> ${esc(c.th)}</label>`).join("")}</div>` : ""}<table><thead><tr><th>Hits: player \u25b8 enemy (\u2605 boss) \u25b8 ability</th>${shown.map(c => `<th${c.tip ? ` title="${esc(c.tip)}"` : ""}>${esc(c.th)}</th>`).join("")}</tr></thead><tbody>${hitRows || `<tr><td colspan="${shown.length + 1}" class="mdl-dim">no hits under this label yet</td></tr>`}</tbody></table>
 ${sec("s\u0001taken", "Hits taken", `<table><thead><tr><th>Hits taken from</th><th>with</th><th>n</th><th>all</th><th title="Mean damage by how many hits came before this one in an unbroken run, each within 5 s of the last: the stacks Fortify would hold if every hit restarts its timer. count: mean">run of 0</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr></thead><tbody>${takenRows || `<tr><td colspan="9" class="mdl-dim">none yet</td></tr>`}</tbody></table>`)}
 ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the game at every wave start and every clicked card">Armor track</th><th>readings</th><th title="armor / water / nature / fire resistance at the last reading">now: armor / W / N / F</th><th>armor seen</th><th title="Mean armor by how many hits had landed on this player in an unbroken run just before the reading (each within 5 s of the last). count: mean">after a run of 0</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr></thead><tbody>${trackRows || `<tr><td colspan="9" class="mdl-dim">no reading yet: one comes with every wave start</td></tr>`}</tbody></table>${fb.length ? `<div class="mdl-line mdl-dim">buffs named fortify: ${esc(fb.join(" | "))}</div>` : ""}`)}`;
     }
     // The panel can be hidden while the lab keeps recording, and moved by its title bar (operator, 2026-11-28); both remembered.
     const LAB_HIDDEN_KEY = "mds-lab-hidden", LAB_POS_KEY = "mds-lab-pos";
+    function labHiddenCols() { try { const v = JSON.parse(localStorage.getItem("mds-lab-cols") || "null"); return new Set(Array.isArray(v) ? v : ["afterKill", "notAfterKill"]); } catch (_e) { return new Set(["afterKill", "notAfterKill"]); } }
     function labHidden() { try { return localStorage.getItem(LAB_HIDDEN_KEY) === "on"; } catch (_e) { return false; } }
     function labShow(on) {
         try { localStorage.setItem(LAB_HIDDEN_KEY, on ? "off" : "on"); } catch (_e) { /* fine */ }
@@ -6682,8 +6699,9 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
 #mds-lab .mdl-main{overflow:auto;padding:6px;flex:1 1 auto;min-height:0}#mds-lab table{border-collapse:collapse;width:100%;margin-top:6px}#mds-lab th,#mds-lab td{border-bottom:1px solid #222c35;padding:2px 5px;text-align:left;white-space:nowrap}
 #mds-lab th{color:#9fb3c4;font-weight:600}#mds-lab .mdl-dim{color:#8a99a8}#mds-lab .mdl-line{margin-bottom:3px}
 #mds-lab tr[data-k],#mds-lab .mdl-sec{cursor:pointer}#mds-lab tr.mdl-p td{background:#17212b}#mds-lab tr.mdl-m td{background:#131b23}#mds-lab tr[data-k]:hover td{background:#1d2a35}
-#mds-lab .mdl-sec{margin-top:8px;color:#9fb3c4;font-weight:600;user-select:none}</style>
-<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export">Export</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
+#mds-lab .mdl-sec{margin-top:8px;color:#9fb3c4;font-weight:600;user-select:none}
+#mds-lab .mdl-cols{display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0;color:#c9d4de}#mds-lab .mdl-cols label{white-space:nowrap;cursor:pointer}#mds-lab .mdl-cols input{width:auto;margin:0 3px 0 0}</style>
+<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export" title="The lab's rows, summary and cards as JSON">Export</button><button id="mdl-frames" title="The raw messages the game sent while a label was recording (Export raw frames)">Export frames</button><button id="mdl-cols" title="Choose the columns of the hit table">Columns</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
 <div class="mdl-main"><div id="mdl-body"></div></div>`;
         document.body.appendChild(root); labUi.root = root; labUi.body = root.querySelector("#mdl-body");
         const input = root.querySelector("#mdl-label");
@@ -6693,6 +6711,11 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
         input.addEventListener("keydown", e => { if (e.key === "Enter") { const v = input.value.trim(); if (v) labMark(v); } });
         root.querySelector("#mdl-stop").addEventListener("click", () => labMark(""));
         root.querySelector("#mdl-export").addEventListener("click", labExport);
+        root.querySelector("#mdl-frames").addEventListener("click", () => { exportFrames().catch(error => warn("export frames", error)); });
+        root.querySelector("#mdl-cols").addEventListener("click", () => { labUi.showCols = !labUi.showCols; labDraw(true); });
+        labUi.body.addEventListener("change", e => { const box = e.target.closest("input[data-col]"); if (!box) return;
+            const h = labHiddenCols(), k = box.getAttribute("data-col"); if (box.checked) h.delete(k); else h.add(k);
+            try { localStorage.setItem("mds-lab-cols", JSON.stringify([...h])); } catch (_e) { /* fine */ } labDraw(true); });
         root.querySelector("#mdl-clear").addEventListener("click", () => { lab.clear(); labDraw(true); });
         labUi.body.addEventListener("click", e => { const t = e.target.closest("[data-k]"); if (!t) return; const k = t.getAttribute("data-k"), x = labUi.exp || (labUi.exp = new Set());
             if (x.has(k)) x.delete(k); else x.add(k); labDraw(true); });
