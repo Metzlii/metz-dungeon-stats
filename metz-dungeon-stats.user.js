@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.3";
+    const BUILD = "2026-11-28.4";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1399,6 +1399,9 @@
     }
     const FRAME_RULES = [
         ...TEST_SERVER_RULES,
+        // While the combat lab records under a label (operator, 2026-11-28: the crit counter's timing), the raw battle
+        // messages are kept so "Export raw frames" shows exactly what the game sent. Bounded; anywhere, not only test.
+        { name: "lab-battle", max: 40000, test: t => (t === "battle_updated" || t === "new_battle") && typeof lab !== "undefined" && !!lab && !!lab.label() },
         { name: "first-of-type", max: 3, test: () => true, trim: trimFrame },
         { name: "party-chat", max: 2000, test: (t, m) => t === "chat_message_received" && m.message && m.message.chan === "/chat_channel_types/party" && m.message.isSystemMessage },
         { name: "loot-opened", max: 300, test: t => t === "loot_opened" },
