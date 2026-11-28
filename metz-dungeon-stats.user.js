@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.9";
+    const BUILD = "2026-11-28.10";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5929,19 +5929,38 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function metSubClick(e) { const tr = e.target.closest("tr[data-sub]"); if (!tr) return false; const k = tr.dataset.sub; if (metSubs.has(k)) metSubs.delete(k); else metSubs.add(k); return true; }
         function metFoldClick(e) { const sm = e.target.closest("summary[data-fold]"); if (!sm) return false; e.preventDefault(); const k = sm.dataset.fold; if (metFolds.has(k)) metFolds.delete(k); else metFolds.add(k); sm.parentElement.open = metFolds.has(k); return true; }
         const dmgExpanded = new Set();
-        function damageSessions() { return state.damage.slice().sort((a, b) => num(b.endAt || b.at) - num(a.endAt || a.at)); }
+        // The Damage tab redraws every second and on every battle message (operator, 2026-11-28: with days of sessions
+        // saved the tab lagged). The sorted list and the totals per place are rebuilt only when what they are made of
+        // changes: the saved sessions (array, count, newest id) or the partial runs (their count, pieces and last hit).
+        const damageSig = () => { const d = state.damage, last = d.length ? d[d.length - 1] : null, pa = isObj(state.meta.damagePartial) ? Object.values(state.meta.damagePartial) : [];
+            return [d.length, last ? last.id : "", pa.length, pa.reduce((x, a) => x + num(a.pieces || 1), 0), pa.reduce((x, a) => Math.max(x, num(a.lastAt)), 0)].join("|"); };
+        let dmgListCache = null, dmgTotCache = null;
+        function damageSessions() {
+            const sig = damageSig();
+            if (!dmgListCache || dmgListCache.arr !== state.damage || dmgListCache.sig !== sig) dmgListCache = { arr: state.damage, sig, list: state.damage.slice().sort((a, b) => num(b.endAt || b.at) - num(a.endAt || a.at)) };
+            return dmgListCache.list;
+        }
         // All seen, per place and tier: every whole session plus the pieces kept out of the session list.
         function damageTotals() {
+            const sig = damageSig();
+            if (dmgTotCache && dmgTotCache.arr === state.damage && dmgTotCache.sig === sig) return dmgTotCache.list;
             const by = new Map();
             const slot = (zone, tier) => { const k = `${zone || "?"}|${tier ?? ""}`; let t = by.get(k); if (!t) by.set(k, t = { id: `all:${k}`, aggregate: true, zone: zone || null, tier: tier ?? null, players: {}, runs: 0, pieces: 0 }); return t; };
             for (const e of state.damage) { const t = slot(e.zone, e.tier); meterAdd(t, e); t.runs++; }
             for (const a of Object.values(isObj(state.meta.damagePartial) ? state.meta.damagePartial : {})) { const t = slot(a.zone, a.tier); meterAdd(t, a); t.pieces += a.pieces || 1; }
-            return [...by.values()].sort((a, b) => num(b.lastAt) - num(a.lastAt));
+            const list = [...by.values()].sort((a, b) => num(b.lastAt) - num(a.lastAt));
+            dmgTotCache = { arr: state.damage, sig, list };
+            return list;
         }
         // Drawn by the panel's render and on every battle message: translated after each pass.
-        function renderDamage() { renderDamagePane(); const pane = els["mds-dmg-meter"] && els["mds-dmg-meter"].closest(".mds-pane"); if (pane) localize(pane); }
+        function renderDamage() {
+            const fresh = !dmgHtml, changed = renderDamagePane() || [];
+            const pane = els["mds-dmg-meter"] && els["mds-dmg-meter"].closest(".mds-pane");
+            if (fresh && pane) localize(pane); else for (const el of changed) localize(el);
+        }
         function renderDamagePane() {
             if (!els["mds-dmg-meter"]) return;
+            const changed = [];
             const live = state.meter.snapshot(serverNow()), list = damageSessions(), totals = damageTotals();
             const plain = h => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
             const isRun = s => !!(s.zone && ref.dungeons[s.zone]);
@@ -5955,10 +5974,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (dmgPick === "live" && !live) dmgPick = list.length ? list[0].id : totals.length ? totals[0].id : "live";
             if (dmgPick !== "live" && !known(dmgPick)) dmgPick = live ? "live" : list.length ? list[0].id : totals.length ? totals[0].id : "live";
             const sel = els["mds-dmg-pick"], optKey = opts.map(o => o.join("|")).join("\n") + "\n" + dmgPick;
-            if (sel.dataset.key !== optKey) { sel.innerHTML = groups.filter(g => g[1].length).map(([name, o]) => `<optgroup label="${esc(name)}">${o.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</optgroup>`).join("") || `<option value="live">No sessions yet</option>`; sel.value = dmgPick; sel.dataset.key = optKey; }
+            if (sel.dataset.key !== optKey) { sel.innerHTML = groups.filter(g => g[1].length).map(([name, o]) => `<optgroup label="${esc(name)}">${o.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</optgroup>`).join("") || `<option value="live">No sessions yet</option>`; sel.value = dmgPick; sel.dataset.key = optKey; changed.push(sel); }
             const s = dmgPick === "live" ? live : list.find(e => e.id === dmgPick) || totals.find(t => t.id === dmgPick) || null;
             const html = meterView(s, dmgExpanded), head = s ? meterHead(s) : "No battle seen yet. Fight a wave with the script running and the meter fills in.";
-            if (html + head !== dmgHtml) { morph(els["mds-dmg-meter"], html); morph(els["mds-dmg-head"], head); dmgHtml = html + head; }
+            if (html + head !== dmgHtml) { morph(els["mds-dmg-meter"], html); morph(els["mds-dmg-head"], head); dmgHtml = html + head; changed.push(els["mds-dmg-meter"], els["mds-dmg-head"]); }
             const me = state.characterName, sessKey = `${list.length}|${list.length ? list[0].id : ""}|${dmgPick}|${me}`;
             if (s && s.aggregate) els["mds-dmg-head"].title = "Every whole session here plus the runs seen only in part (joined mid-run, or a wave missed): useful for averages, not kept as sessions of their own"; else els["mds-dmg-head"].title = "";
             if (sessKey !== dmgSessKey) {
@@ -5967,7 +5986,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                     const total = sessTotal(e), mine = e.players && e.players[me] ? e.players[me].dealt : null, c = e.check || {};
                     return `<tr data-sid="${esc(e.id)}" class="${e.id === dmgPick ? "sel" : ""}"><td class="t">${fmtTime(num(e.endAt || e.at))}</td><td class="t">${meterWhere(e)}</td><td>${esc(meterResult(e))}</td><td>${fmtDur(num(e.combatMs))}</td><td>${e.waves}</td><td>${fmtN(total)}</td><td>${Math.round(total / sessSecs(e)).toLocaleString()}</td><td>${mine == null ? "–" : fmtN(mine)}</td><td>${mine == null ? "–" : pct1(mine, total)}</td><td>${c.balanced || 0}/${c.waves || 0}</td></tr>`;
                 }).join("") || `<tr><td colspan="10" class="t">No sessions saved yet.</td></tr>`;
+                changed.push(els["mds-dmg-sessions"]);
             }
+            return changed;
         }
         // The block under the game's battle cards: the session in progress, or the last one for ten minutes after it.
         // It sits after the panel's info area (BattlePanel_battlePanel > battleArea, infoArea in the game's bundle).
