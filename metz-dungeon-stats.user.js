@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.5";
+    const BUILD = "2026-11-28.6";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1397,11 +1397,22 @@
         out.characterLoadoutMap = m.characterLoadoutMap; out.noncombatStats = m.noncombatStats;
         return out;
     }
+    // A lab frame cut to the counters (operator, 2026-11-28: the full messages were far too large to send): per unit,
+    // HP, attack, damage-number and crit counters and what it prepares; a wave start adds each unit's name and hrid.
+    function trimLabFrame(type, m) {
+        const keep = ["cHP", "atkCounter", "dmgCounter", "critCounter", "isAutoAtk", "abilityHrid", "isBlinded", "isStunned", "isSilenced"];
+        const cut = map => Object.fromEntries(Object.entries(map || {}).map(([k, u]) => [k, Object.fromEntries(Object.entries(u || {}).filter(([f]) => keep.includes(f)))]));
+        if (m && m.compact) return m;
+        if (type === "battle_updated") return { type, compact: true, pMap: cut(m.pMap), mMap: cut(m.mMap) };
+        const unit = (u, isPlayer) => ({ name: isPlayer ? (u.character && u.character.name) || u.name : u.name, hrid: u.hrid || null, hp: u.currentHitpoints, atk: u.attackAttemptCounter, dmg: u.damageSplatCounter, crit: u.criticalDamageSplatCounter,
+            prep: u.isPreparingAutoAttack ? "auto" : u.preparingAbilityHrid || "", critRate: u.combatDetails && u.combatDetails.combatStats ? u.combatDetails.combatStats.criticalRate : null });
+        return { type, compact: true, battleId: m.battleId, wave: m.wave, players: (m.players || []).map(u => unit(u || {}, true)), monsters: (m.monsters || []).map(u => unit(u || {}, false)) };
+    }
     const FRAME_RULES = [
         ...TEST_SERVER_RULES,
         // While the combat lab records under a label (operator, 2026-11-28: the crit counter's timing), the raw battle
         // messages are kept so "Export raw frames" shows exactly what the game sent. Bounded; anywhere, not only test.
-        { name: "lab-battle", max: 40000, test: t => (t === "battle_updated" || t === "new_battle") && typeof lab !== "undefined" && !!lab && !!lab.label() },
+        { name: "lab-battle", max: 40000, test: t => (t === "battle_updated" || t === "new_battle") && typeof lab !== "undefined" && !!lab && !!lab.label(), trim: trimLabFrame },
         { name: "first-of-type", max: 3, test: () => true, trim: trimFrame },
         { name: "party-chat", max: 2000, test: (t, m) => t === "chat_message_received" && m.message && m.message.chan === "/chat_channel_types/party" && m.message.isSystemMessage },
         { name: "loot-opened", max: 300, test: t => t === "loot_opened" },
@@ -6516,6 +6527,14 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const [events, runs, xp, meta] = await Promise.all([state.record.getAll("events", "at"), state.record.getAll("runs"), state.record.getAll("xp"), state.record.getAll("meta")]);
         download(`metz-dungeon-stats-${(state.characterName || state.characterId || "character").replace(/[^\w-]+/g, "_")}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/1", version: VERSION, exportedAt: serverNow(), device: DEVICE, character: { id: state.characterId, name: state.characterName }, meta: meta.filter(r => r.key !== "ledger"), events, runs, xp }, null, 1));
     }
+    // The lab's frames alone, the latest 3,000, compact (operator, 2026-11-28: small enough to send).
+    async function labExportFrames() {
+        if (!state.record) return;
+        await state.record.flush();
+        const frames = (await state.record.getAll("frames")).filter(f => f && (f.rule === "lab-battle" || f.type === "lab_mark")).sort((x, y) => (x.at || 0) - (y.at || 0)).slice(-3000)
+            .map(f => (f.type === "lab_mark" ? f : { ...f, body: trimLabFrame(f.type, f.body) }));
+        download(`metz-lab-frames-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats-lab-frames/1", version: VERSION, build: BUILD, exportedAt: serverNow(), gameVersion: ref.version, frames }));
+    }
     async function exportFrames() {
         if (!state.record) return;
         await state.record.flush();
@@ -6711,7 +6730,7 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
         input.addEventListener("keydown", e => { if (e.key === "Enter") { const v = input.value.trim(); if (v) labMark(v); } });
         root.querySelector("#mdl-stop").addEventListener("click", () => labMark(""));
         root.querySelector("#mdl-export").addEventListener("click", labExport);
-        root.querySelector("#mdl-frames").addEventListener("click", () => { exportFrames().catch(error => warn("export frames", error)); });
+        root.querySelector("#mdl-frames").addEventListener("click", () => { labExportFrames().catch(error => warn("export frames", error)); });
         root.querySelector("#mdl-cols").addEventListener("click", () => { labUi.showCols = !labUi.showCols; labDraw(true); });
         labUi.body.addEventListener("change", e => { const box = e.target.closest("input[data-col]"); if (!box) return;
             const h = labHiddenCols(), k = box.getAttribute("data-col"); if (box.checked) h.delete(k); else h.add(k);
