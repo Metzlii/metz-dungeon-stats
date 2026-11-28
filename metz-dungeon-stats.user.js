@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-26.70";
+    const BUILD = "2026-11-28.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -571,7 +571,11 @@
                 const r0 = list[0], landed = list.filter(r => !r.miss && r.dmg > 0);
                 // A killing hit shows only the HP that was left, so it says nothing about the hit's size.
                 const full = landed.filter(r => !r.kill), plain = full.filter(r => !(r.crits > 0)), crit = full.filter(r => r.crits > 0);
+                // Crit rate (operator, 2026-11-28): crit numbers out of all damage numbers on the hits that landed, kills
+                // included (a killing hit still says whether it crit). Hit rate: landed out of attempted on this target.
+                const hitList = list.filter(r => !r.miss), splats = hitList.reduce((a, r) => a + Math.max(1, r.splats || 0), 0), crits = hitList.reduce((a, r) => a + Math.max(0, r.crits || 0), 0);
                 const row = { label: r0.label, kind: r0.kind, by: r0.by, key: r0.key, on: r0.on, hrid: r0.hrid || null, n: list.length, misses: list.filter(r => r.miss).length, kills: list.filter(r => r.kill).length,
+                    landed: hitList.length, splats, crits, hitRate: list.length ? hitList.length / list.length : null, critRate: splats ? crits / splats : null,
                     plain: stat(plain.map(r => r.dmg)), crit: stat(crit.map(r => r.dmg)), multiSplat: list.filter(r => r.splats > 1).length };
                 if (r0.kind === "hit") { row.afterKill = stat(full.filter(r => r.afterKill).map(r => r.dmg)); row.notAfterKill = stat(full.filter(r => !r.afterKill).map(r => r.dmg)); }
                 else {
@@ -590,7 +594,13 @@
                 track.push({ label: last.label, name: last.name, n: list.length, last: { armor: last.armor, water: last.water, nature: last.nature, fire: last.fire, chain: last.chain }, armor: stat(list.map(a => a.armor)), armorByChain: by("armor"), waterByChain: by("water"), natureByChain: by("nature"), fireByChain: by("fire"),
                     fortifyBuffs: [...new Set(list.flatMap(a => a.buffs.filter(b => /fortif/i.test(b.u)).map(b => `${b.u} ${b.type} ratio ${b.ratio} flat ${b.flat} ${Math.round(b.ms)} ms`)))].slice(0, 12) });
             }
-            return { track, groups: out, other: other.length, otherSoonAfterCast: other.filter(r => r.side === "m" && r.sinceCast != null && r.sinceCast <= 400).length, rows: rows.length, dropped };
+            // Each player's stated crit rate and combat style, from their latest wave-start card (the game's own numbers).
+            const stated = {};
+            for (const c of cards) if (c.source === "new_battle" && c.details && c.details.combatStats) {
+                const cs = c.details.combatStats;
+                stated[c.name] = { critRate: Number(cs.criticalRate) || 0, style: String((cs.combatStyleHrids || [])[0] || "").split("/").pop() };
+            }
+            return { track, groups: out, stated, other: other.length, otherSoonAfterCast: other.filter(r => r.side === "m" && r.sinceCast != null && r.sinceCast <= 400).length, rows: rows.length, dropped };
         }
         function clear() { rows = []; cards = []; armor = []; labels = label ? [{ label, from: labels.length ? labels[labels.length - 1].from : 0, to: null }] : []; dropped = 0; lastKill = {}; hitsOn = {}; chain = {}; lastCast = null; }
         const dump = () => ({ labels, rows, armor, cards: cards.map(c => ({ at: c.at, label: c.label, source: c.source, name: c.name, details: c.details })), login, dropped });
@@ -4654,7 +4664,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
   <div class="mds-bar"><label>Key and consumable times: amber under <input type="number" id="mds-key-amber" min="0" step="1" style="width:5em"> hours</label><label>red under <input type="number" id="mds-key-red" min="0" step="1" style="width:5em"> hours</label><span class="mds-note">Colours of the key and consumable times and warnings in the battle window.</span></div>
  </div>
  <div class="mds-set"><span class="mds-set-title">Talisman lab</span>
-  <div class="mds-bar"><label><input type="checkbox" id="mds-lab-on"> Show the talisman lab panel (test server)</label><span class="mds-note">Off by default. On the test server it records labelled talisman experiments from the battle messages in a small panel at the bottom right; elsewhere it does nothing.</span></div>
+  <div class="mds-bar"><label><input type="checkbox" id="mds-lab-on"> Record with the combat lab</label><label><input type="checkbox" id="mds-lab-show"> Show the combat lab panel</label><span class="mds-note">Off by default. Records every hit from the battle messages in a small panel at the bottom right, under a label you type: damage, misses and crit rate per ability and per enemy, with your stated crit rate beside it. Export saves it all.</span></div>
  </div>
  <div class="mds-set"><span class="mds-set-title">Column and card order</span>
   <div class="mds-bar"><button id="mds-order-reset">Reset column order</button><button id="mds-cards-reset">Reset card order</button><span class="mds-note">Drag a tab onto another to move it.</span><span class="mds-note">Drag a column header onto another, or a card onto another, to move it. Every table and the card grids remember their own order.</span><span class="mds-note">Click a column header to sort by it; click again to reverse, a third time for the table's own order.</span></div>
@@ -4775,6 +4785,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             for (const which of ["amber", "red"]) { const inp = root.querySelector("#mds-key-" + which); inp.value = String(keyHours(which)); inp.addEventListener("change", () => { const v = Number(inp.value); try { if (inp.value !== "" && v >= 0) localStorage.setItem(KEYH_KEY + which, String(v)); else localStorage.removeItem(KEYH_KEY + which); } catch (_e) { /* fine */ } inp.value = String(keyHours(which)); bkHtml = ""; bmHtml = ""; battleKeys(); renderBattleMeter(); }); }
             for (const [id, key, get] of [["#mds-tg-on", TG_KEY, tgOn], ["#mds-tg-sort", TG_SORT_KEY, tgSort]]) { const cb = root.querySelector(id); cb.checked = get(); cb.addEventListener("change", () => { try { localStorage.setItem(key, cb.checked ? "on" : "off"); } catch (_e) { /* fine */ } trialGrid(); }); }
             { const lb = root.querySelector("#mds-lab-on"); lb.checked = labOn(); lb.addEventListener("change", () => labSet(lb.checked)); }
+            { const ls = root.querySelector("#mds-lab-show"); ls.checked = !labHidden(); ls.addEventListener("change", () => labShow(ls.checked)); }
             { const bm = root.querySelector("#mds-bm-on"); bm.checked = bmOn(); bm.addEventListener("change", () => { try { localStorage.setItem(BM_KEY, bm.checked ? "on" : "off"); } catch (_e) { /* fine */ } renderBattleMeter(); }); }
             setInterval(() => { try { if (!document.hidden) { battleSplit(); battleKeys(); consTips(); trialGrid(); renderBattleMeter(); if (tipFor) tipPlace(); if (open && tab === "damage") renderDamage(); if (open && tab === "party") renderParty(); } } catch (error) { warn("damage meter view", error); } }, 1000);
             setInterval(() => { if (open && tab === "xp") touch(); }, 5000);
@@ -6559,12 +6570,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
     // once and with the login it would have recorded (kept on the test server either way).
     let labLogin = null;
     function labOn() { try { return localStorage.getItem("mds-lab-panel") === "on"; } catch (_e) { return false; } }
-    let lab = ON_TEST_SERVER && labOn() ? createLab() : null;
+    // Live server too since 2026-11-28 (operator: crit rate per ability and per enemy, to check the ranged crit rule in game).
+    let lab = labOn() ? createLab() : null;
     const labUi = { root: null, body: null, open: true, timer: null, lastCard: null };
     function labSet(on) {
         try { localStorage.setItem("mds-lab-panel", on ? "on" : "off"); } catch (_e) { /* fine */ }
         if (on) {
-            if (!ON_TEST_SERVER) return;
             if (!lab) { lab = createLab(); if (labLogin) lab.setLogin(labLogin); }
             try { labMount(); } catch (error) { warn("lab panel", error); }
         } else {
@@ -6601,6 +6612,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const hits = groups.filter(g => g.kind === "hit"), taken = groups.filter(g => g.kind === "taken");
         const boss = g => (g.hrid && ref.bosses && ref.bosses.has(g.hrid) ? " \u2605" : "");
         const hitRows = hits.map(g => `<tr><td>${esc(short(g.key))}</td><td>${esc(g.on)}${boss(g)}</td><td>${g.n}</td><td>${g.misses}</td><td>${st(g.plain)}</td><td>${st(g.crit)}</td><td>${g.multiSplat}</td><td>${st(g.afterKill)}</td><td>${st(g.notAfterKill)}</td></tr>`).join("");
+        // Crit rate per player, ability and enemy (operator, 2026-11-28), against the game's rule for ranged attackers:
+        // stated crit rate + 0.3 x hit chance, with the hit rate actually seen on that enemy standing in for hit chance.
+        const pct = v => v == null ? "–" : `${(100 * v).toFixed(1)}%`;
+        const critRows = hits.slice().sort((a, b) => String(a.by).localeCompare(String(b.by)) || String(a.key).localeCompare(String(b.key)) || String(a.on).localeCompare(String(b.on))).map(g => {
+            const sd = sum.stated[g.by] || null, ranged = sd && sd.style === "ranged";
+            const expect = sd ? sd.critRate + (ranged && g.hitRate != null ? 0.3 * g.hitRate : 0) : null;
+            return `<tr><td>${esc(g.by)}</td><td>${esc(short(g.key))}</td><td>${esc(g.on)}${boss(g)}</td><td>${g.n}</td><td>${pct(g.hitRate)}</td><td>${g.crits} / ${g.splats}</td><td><b>${pct(g.critRate)}</b></td><td>${sd ? pct(sd.critRate) : "–"}</td><td>${ranged ? pct(expect) : "–"}</td></tr>`; }).join("");
         const takenRows = taken.map(g => `<tr><td>${esc(g.by)}${boss(g)}</td><td>${esc(short(g.key))}</td><td>${g.n}</td><td>${st(g.plain)}</td>${g.byChain.map(x => `<td>${x ? `${x.n}: ${Math.round(x.mean)}` : "\u2013"}</td>`).join("")}</tr>`).join("");
         const r1 = v => Math.round(v * 10) / 10;
         const trackRows = sum.track.filter(x => x.label === cur).map(x => `<tr><td>${esc(x.name)}</td><td>${x.n}</td><td>${r1(x.last.armor)} / ${r1(x.last.water)} / ${r1(x.last.nature)} / ${r1(x.last.fire)}</td><td>${x.armor ? `${r1(x.armor.min)}\u2013${r1(x.armor.max)}` : "\u2013"}</td>${x.armorByChain.map(v => `<td>${v ? `${v.n}: ${r1(v.mean)}` : "\u2013"}</td>`).join("")}</tr>`).join("");
@@ -6611,20 +6629,35 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         labUi.body.innerHTML = `<div class="mdl-line">${cur ? `recording <b>${esc(cur)}</b>` : "<b>not recording</b>: type a label and press Start"} \u00b7 ${sum.rows} rows${sum.dropped ? `, ${sum.dropped} dropped (limit reached: export and clear)` : ""} \u00b7 ${sum.other} unattributed${sum.otherSoonAfterCast ? ` (${sum.otherSoonAfterCast} within 0.4 s of a cast)` : ""}</div>
 <div class="mdl-line mdl-dim">last card: ${esc(cardLine)}</div>
 <table><thead><tr><th>Your hits</th><th>on (\u2605 boss)</th><th>n</th><th>miss</th><th title="Not crits, not kills. n: smallest\u2013largest (mean)">plain</th><th title="Critical hits that did not kill">crit</th><th title="Messages where the target was shown more than one damage number: a repeat (Echo) would show here">2+ numbers</th><th title="First target of the action after one of your kills, where stored Overkill damage would land">after a kill</th><th>not after a kill</th></tr></thead><tbody>${hitRows || `<tr><td colspan="9" class="mdl-dim">no hits under this label yet</td></tr>`}</tbody></table>
+<table><thead><tr><th>Crit rate: who</th><th>with</th><th>on (★ boss)</th><th title="Attacks on this enemy">n</th><th title="Landed out of attempted, on this enemy">hit</th><th title="Critical damage numbers out of all damage numbers on the hits that landed, kills included">crits</th><th>crit rate</th><th title="The player's critical rate from the game, at the latest wave start">stated</th><th title="Ranged only: stated crit rate + 0.3 x the hit rate seen on this enemy">ranged rule</th></tr></thead><tbody>${critRows || `<tr><td colspan="9" class="mdl-dim">no hits under this label yet</td></tr>`}</tbody></table>
 <table><thead><tr><th title="Read from the game at every wave start and every clicked card">Armor track</th><th>readings</th><th title="armor / water / nature / fire resistance at the last reading">now: armor / W / N / F</th><th>armor seen</th><th title="Mean armor by how many hits had landed on this player in an unbroken run just before the reading (each within 5 s of the last). count: mean">after a run of 0</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr></thead><tbody>${trackRows || `<tr><td colspan="9" class="mdl-dim">no reading yet: one comes with every wave start</td></tr>`}</tbody></table>${fb.length ? `<div class="mdl-line mdl-dim">buffs named fortify: ${esc(fb.join(" | "))}</div>` : ""}
 <table><thead><tr><th>Hits taken from</th><th>with</th><th>n</th><th>all</th><th title="Mean damage by how many hits came before this one in an unbroken run, each within 5 s of the last: the stacks Fortify would hold if every hit restarts its timer. count: mean">run of 0</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr></thead><tbody>${takenRows || `<tr><td colspan="9" class="mdl-dim">none yet</td></tr>`}</tbody></table>`;
     }
+    // The panel can be hidden while the lab keeps recording, and moved by its title bar (operator, 2026-11-28); both remembered.
+    const LAB_HIDDEN_KEY = "mds-lab-hidden", LAB_POS_KEY = "mds-lab-pos";
+    function labHidden() { try { return localStorage.getItem(LAB_HIDDEN_KEY) === "on"; } catch (_e) { return false; } }
+    function labShow(on) {
+        try { localStorage.setItem(LAB_HIDDEN_KEY, on ? "off" : "on"); } catch (_e) { /* fine */ }
+        if (!on) { if (labUi.root) { labUi.root.remove(); labUi.root = null; labUi.body = null; } }
+        else { try { labMount(); } catch (error) { warn("lab panel", error); } }
+    }
+    function labPlace(root, x, y) {
+        const w = root.offsetWidth || 300, h = root.offsetHeight || 40;
+        const left = Math.max(0, Math.min(window.innerWidth - Math.min(w, 120), x)), top = Math.max(0, Math.min(window.innerHeight - Math.min(h, 32), y));
+        Object.assign(root.style, { left: left + "px", top: top + "px", right: "auto", bottom: "auto" });
+        return { x: left, y: top };
+    }
     function labMount() {
-        if (!lab || labUi.root || !document.body) return;
+        if (!lab || labUi.root || !document.body || labHidden()) return;
         const root = document.createElement("div"); root.id = "mds-lab";
         root.innerHTML = `<style>#mds-lab{position:fixed;right:8px;bottom:8px;z-index:99999;width:min(760px,96vw);max-height:60vh;display:flex;flex-direction:column;background:#10161dee;color:#dfe6ee;border:1px solid #3b82a0;border-radius:6px;font:12px/1.35 system-ui,sans-serif}
 #mds-lab.shut .mdl-main{display:none}#mds-lab.shut{width:auto}
-#mds-lab .mdl-head{display:flex;gap:6px;align-items:center;padding:4px 6px;border-bottom:1px solid #26323d}
+#mds-lab .mdl-head{display:flex;gap:6px;align-items:center;padding:4px 6px;border-bottom:1px solid #26323d;cursor:move;user-select:none}
 #mds-lab .mdl-head b{margin-right:auto}#mds-lab button{font:inherit;color:inherit;background:#22303b;border:1px solid #3b4a57;border-radius:4px;padding:2px 8px;cursor:pointer}
 #mds-lab input{font:inherit;color:inherit;background:#0b1015;border:1px solid #3b4a57;border-radius:4px;padding:2px 6px;width:220px}
 #mds-lab .mdl-main{overflow:auto;padding:6px}#mds-lab table{border-collapse:collapse;width:100%;margin-top:6px}#mds-lab th,#mds-lab td{border-bottom:1px solid #222c35;padding:2px 5px;text-align:left;white-space:nowrap}
 #mds-lab th{color:#9fb3c4;font-weight:600}#mds-lab .mdl-dim{color:#8a99a8}#mds-lab .mdl-line{margin-bottom:3px}</style>
-<div class="mdl-head"><b>Talisman lab \u00b7 test server</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export">Export</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold">\u2013</button></div>
+<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export">Export</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
 <div class="mdl-main"><div id="mdl-body"></div></div>`;
         document.body.appendChild(root); labUi.root = root; labUi.body = root.querySelector("#mdl-body");
         const input = root.querySelector("#mdl-label");
@@ -6636,6 +6669,19 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         root.querySelector("#mdl-export").addEventListener("click", labExport);
         root.querySelector("#mdl-clear").addEventListener("click", () => { lab.clear(); labDraw(true); });
         root.querySelector("#mdl-fold").addEventListener("click", () => { labUi.open = !labUi.open; root.classList.toggle("shut", !labUi.open); });
+        root.querySelector("#mdl-hide").addEventListener("click", () => { labShow(false); const cb = document.querySelector("#mds-lab-show"); if (cb) cb.checked = false; });
+        try { const at = JSON.parse(localStorage.getItem(LAB_POS_KEY) || "null"); if (at && Number.isFinite(at.x) && Number.isFinite(at.y)) labPlace(root, at.x, at.y); } catch (_e) { /* fine */ }
+        const head = root.querySelector(".mdl-head");
+        head.addEventListener("pointerdown", e => {
+            if (e.button !== 0 || e.target.closest("button,input")) return;
+            const r = root.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+            head.setPointerCapture(e.pointerId); e.preventDefault();
+            let last = null;
+            const move = ev => { last = labPlace(root, ev.clientX - dx, ev.clientY - dy); };
+            const up = () => { head.removeEventListener("pointermove", move); head.removeEventListener("pointerup", up); head.removeEventListener("pointercancel", up);
+                if (last) { try { localStorage.setItem(LAB_POS_KEY, JSON.stringify(last)); } catch (_e) { /* fine */ } } };
+            head.addEventListener("pointermove", move); head.addEventListener("pointerup", up); head.addEventListener("pointercancel", up);
+        });
         labDraw(true);
     }
 

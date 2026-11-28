@@ -62,6 +62,13 @@ const autoRat = g({ kind: "hit", key: "auto", on: "rat" });
 assert.equal(autoRat.misses, 1); assert.equal(autoRat.kills, 1); assert.equal(autoRat.plain, null, "a kill says nothing about the hit's size");
 const autoBear = g({ kind: "hit", key: "auto", on: "bear" });
 assert.equal(autoBear.multiSplat, 1); assert.deepEqual(autoBear.afterKill, { n: 1, min: 100, max: 100, mean: 100 }); assert.deepEqual(autoBear.notAfterKill, { n: 2, min: 40, max: 50, mean: 45 });
+// Crit rate per ability and enemy (2026-11-28): crit numbers out of damage numbers on landed hits, kills included;
+// hit rate is landed out of attempted.
+const poke = g({ kind: "hit", key: "/abilities/poke", on: "rat" });
+assert.deepEqual([poke.crits, poke.splats, poke.critRate, poke.hitRate], [1, 1, 1, 1]);
+assert.deepEqual([autoRat.n, autoRat.landed, autoRat.hitRate], [2, 1, 0.5], "the miss counts against the hit rate, the kill does not");
+assert.equal(autoBear.splats, 4, "a message with two damage numbers counts both");
+assert.deepEqual(s.stated.Me, { critRate: 0, style: "" }, "the player's stated crit rate and style come from the wave-start card");
 const taken = s.groups.find(x => x.kind === "taken");
 assert.deepEqual(taken.byHitsBefore.map(x => x && x.mean), [100, 90, 80, null, null]);
 assert.deepEqual(taken.byChain.map(x => x && x.mean), [100, 90, 80, null, null]);
