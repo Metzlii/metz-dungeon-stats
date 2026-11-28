@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.8";
+    const BUILD = "2026-11-28.9";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5599,7 +5599,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // eDPS (operator, 2026-11-23: it must not add up to more than the party's): credit is moved, not copied. A
         // player's damage, less what the others' buffs added to it, plus what theirs added to the others.
         const edpsOf = p => { const x = meterEdps.by[p.name] || {}; return Math.max(0, num(p.dealt) - (x.received || 0) + (x.others || 0)) / meterEdps.secs; };
+        // Default order (operator, 2026-11-28): XP/hr first, then the damage columns, Crit rate after eDPS.
         const METER_COLS = [
+            { k: "xp", label: "XP/hr", title: "Experience per hour, all skills; hover a value for each skill", xpOnly: true, val: p => (partyXp(p.name) || { total: 0 }).total, cell: p => { const x = partyXp(p.name); return x ? `<td class="n" data-mds-tip="${esc(x.tip)}">${fmtCoins(x.total)}</td>` : `<td class="n">–</td>`; } },
             { k: "dealt", label: "Damage", left: true, val: p => p.dealt, cell: (p, c) => `<td class="mds-mbar"><span class="fill" style="width:${c.top > 0 ? (100 * p.dealt / c.top).toFixed(1) : 0}%"></span><span class="v">${fmtN(p.dealt)}</span></td>` },
             { k: "share", label: "Share", val: p => p.dealt, cell: (p, c) => `<td class="n">${pct1(p.dealt, c.total)}</td>` },
             { k: "dps", label: "DPS", val: p => p.dealt, cell: (p, c) => `<td class="n">${Math.round(p.dealt / c.secs).toLocaleString()}</td>` },
@@ -5609,7 +5611,6 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             { k: "healDone", label: "Healing done", title: "What this player's heal abilities and Life Drain restored", val: p => p.healDone, cell: p => `<td class="n">${fmtN(p.healDone)}</td>` },
             { k: "healed", label: "Healed", title: "Every HP this player regained: heals, Life Drain, regeneration, food and passives", val: p => p.healed, cell: p => `<td class="n">${fmtN(p.healed)}</td>` },
             { k: "deaths", label: "Deaths", title: "Click a count for each death: what killed the player and how long they were down", val: p => p.deaths || 0, cell: p => `<td class="n${p.deaths ? " mds-mdeaths" : ""}" data-mdeaths="1">${p.deaths || 0}</td>` },
-            { k: "xp", label: "XP/hr", title: "Experience per hour, all skills; hover a value for each skill", xpOnly: true, val: p => (partyXp(p.name) || { total: 0 }).total, cell: p => { const x = partyXp(p.name); return x ? `<td class="n" data-mds-tip="${esc(x.tip)}">${fmtCoins(x.total)}</td>` : `<td class="n">–</td>`; } },
         ];
         const METER_COLS_KEY = PANEL_KEY + "-metercols";
         let meterCols = { order: [], hidden: [], sort: null, widths: {} };
@@ -5799,7 +5800,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // The total line (operator, 2026-11-24). Ctrl+click one of its figures: that column for every player, highest
             // first, as one line in the party chat's input.
             const sumOf = c => players.reduce((x, q) => x + num(c.val(q)), 0);
-            const totCell = c => { const v = c.k === "share" ? (total > 0 ? "100.0%" : "–") : c.k === "dealt" ? fmtN(total) : c.k === "dps" ? Math.round(total / secs).toLocaleString() : c.k === "edps" ? Math.round(sumOf(c)).toLocaleString() : c.k === "xp" ? fmtCoins(sumOf(c)) : c.k === "deaths" ? String(sumOf(c)) : fmtN(sumOf(c)); return `<td class="${c.left ? "" : "n"}" data-mtot="${c.k}" title="${esc(t("Ctrl+click: every player's figure, in order, to the chat box"))}">${v}</td>`; };
+            const totCell = c => { const v = c.k === "share" ? (total > 0 ? "100.0%" : "–") : c.k === "dealt" ? fmtN(total) : c.k === "dps" ? Math.round(total / secs).toLocaleString() : c.k === "edps" ? Math.round(sumOf(c)).toLocaleString() : c.k === "xp" ? fmtCoins(sumOf(c)) : c.k === "deaths" ? String(sumOf(c)) : c.k === "crit" ? (players.some(q => q.critable > 0) ? pct1(players.reduce((x, q) => x + num(q.crits), 0), players.reduce((x, q) => x + num(q.critable), 0)) : "–") : fmtN(sumOf(c)); return `<td class="${c.left ? "" : "n"}" data-mtot="${c.k}" title="${esc(t("Ctrl+click: every player's figure, in order, to the chat box"))}">${v}</td>`; };
             const foot = players.length > 1 ? `<tfoot><tr class="mds-mtotal"><td>${esc(t("Total"))}</td>${cols.map(totCell).join("")}</tr></tfoot>` : "";
             return `<table class="mds-meter"><thead><tr><th data-mcol="name" class="${sortCls("name").trim()}"${wd("name")}>Player <span class="mds-hint">· click for details</span>${grip}</th>${cols.map(c => `<th draggable="true" data-mcol="${c.k}" class="${c.left ? "" : "n"}${sortCls(c.k)}"${c.title ? ` title="${esc(c.title)}"` : ""}${c.left ? "" : wd(c.k)}>${c.label}${c.left ? "" : grip}</th>`).join("")}</tr></thead><tbody>${rows}</tbody>${foot}</table>`;
         }
