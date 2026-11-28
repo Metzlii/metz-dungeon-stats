@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.2";
+    const BUILD = "2026-11-28.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6611,14 +6611,35 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const groups = sum.groups.filter(g => g.label === cur);
         const hits = groups.filter(g => g.kind === "hit"), taken = groups.filter(g => g.kind === "taken");
         const boss = g => (g.hrid && ref.bosses && ref.bosses.has(g.hrid) ? " \u2605" : "");
-        const hitRows = hits.map(g => `<tr><td>${esc(short(g.key))}</td><td>${esc(g.on)}${boss(g)}</td><td>${g.n}</td><td>${g.misses}</td><td>${st(g.plain)}</td><td>${st(g.crit)}</td><td>${g.multiSplat}</td><td>${st(g.afterKill)}</td><td>${st(g.notAfterKill)}</td></tr>`).join("");
-        // Crit rate per player, ability and enemy (operator, 2026-11-28), against the game's rule for ranged attackers:
-        // stated crit rate + 0.3 x hit chance, with the hit rate actually seen on that enemy standing in for hit chance.
-        const pct = v => v == null ? "–" : `${(100 * v).toFixed(1)}%`;
-        const critRows = hits.slice().sort((a, b) => String(a.by).localeCompare(String(b.by)) || String(a.key).localeCompare(String(b.key)) || String(a.on).localeCompare(String(b.on))).map(g => {
-            const sd = sum.stated[g.by] || null, ranged = sd && sd.style === "ranged";
-            const expect = sd ? sd.critRate + (ranged && g.hitRate != null ? 0.3 * g.hitRate : 0) : null;
-            return `<tr><td>${esc(g.by)}</td><td>${esc(short(g.key))}</td><td>${esc(g.on)}${boss(g)}</td><td>${g.n}</td><td>${pct(g.hitRate)}</td><td>${g.crits} / ${g.splats}</td><td><b>${pct(g.critRate)}</b></td><td>${sd ? pct(sd.critRate) : "–"}</td><td>${ranged ? pct(expect) : "–"}</td></tr>`; }).join("");
+        // Your hits as a tree (operator, 2026-11-28): player > enemy > ability, every level with the same columns, added
+        // up from the rows under it, so nothing a row held is lost. Crit rate: crit numbers out of damage numbers on
+        // landed hits. Ranged rule: stated crit rate + 0.3 x the hit rate seen, worked out on each ability-on-enemy row
+        // and added up as expected crits, so a player's or an enemy's figure weighs each row by its numbers.
+        const pct = v => v == null ? "\u2013" : `${(100 * v).toFixed(1)}%`;
+        const merge = (x, y) => !x ? y : !y ? x : { n: x.n + y.n, min: Math.min(x.min, y.min), max: Math.max(x.max, y.max), mean: (x.mean * x.n + y.mean * y.n) / (x.n + y.n) };
+        const ruleOf = g => { const sd = sum.stated[g.by]; return sd && sd.style === "ranged" && g.hitRate != null ? sd.critRate + 0.3 * g.hitRate : null; };
+        const agg = list => list.reduce((t, g) => { const r = ruleOf(g); return { n: t.n + g.n, misses: t.misses + g.misses, landed: t.landed + (g.landed || 0), splats: t.splats + (g.splats || 0), crits: t.crits + (g.crits || 0),
+            multi: t.multi + (g.multiSplat || 0), plain: merge(t.plain, g.plain), crit: merge(t.crit, g.crit), ak: merge(t.ak, g.afterKill), nak: merge(t.nak, g.notAfterKill),
+            expCrits: r == null ? t.expCrits : t.expCrits + r * (g.splats || 0), ruled: t.ruled + (r == null ? 0 : (g.splats || 0)) }; },
+            { n: 0, misses: 0, landed: 0, splats: 0, crits: 0, multi: 0, plain: null, crit: null, ak: null, nak: null, expCrits: 0, ruled: 0 });
+        const cells = (t, sd) => `<td>${t.n}</td><td>${t.misses}</td><td>${pct(t.n ? t.landed / t.n : null)}</td><td>${t.crits} / ${t.splats}</td><td><b>${pct(t.splats ? t.crits / t.splats : null)}</b></td>`
+            + `<td>${sd ? pct(sd.critRate) : "\u2013"}</td><td>${t.ruled ? pct(t.expCrits / t.ruled) : "\u2013"}</td><td>${st(t.plain)}</td><td>${st(t.crit)}</td><td>${t.multi}</td><td>${st(t.ak)}</td><td>${st(t.nak)}</td>`;
+        const exp = labUi.exp || (labUi.exp = new Set());
+        const caret = k => (exp.has(k) ? "\u25be" : "\u25b8");
+        const byName = (x, y) => String(x).localeCompare(String(y));
+        const players = [...new Set(hits.map(g => g.by))].sort(byName);
+        const hitRows = players.map(who => {
+            const mine = hits.filter(g => g.by === who), sd = sum.stated[who] || null, kp = "p\u0001" + who;
+            let out = `<tr class="mdl-p" data-k="${esc(kp)}"><td>${caret(kp)} <b>${esc(who)}</b>${sd && sd.style ? ` <span class="mdl-dim">${esc(sd.style)}</span>` : ""}</td>${cells(agg(mine), sd)}</tr>`;
+            if (!exp.has(kp)) return out;
+            for (const on of [...new Set(mine.map(g => g.on))].sort(byName)) {
+                const list = mine.filter(g => g.on === on), km = kp + "\u0001" + on;
+                out += `<tr class="mdl-m" data-k="${esc(km)}"><td style="padding-left:18px">${caret(km)} ${esc(on)}${boss(list[0])}</td>${cells(agg(list), sd)}</tr>`;
+                if (exp.has(km)) for (const g of list.slice().sort((x, y) => byName(short(x.key), short(y.key))))
+                    out += `<tr class="mdl-a"><td style="padding-left:38px">${esc(short(g.key))}</td>${cells(agg([g]), sd)}</tr>`;
+            }
+            return out;
+        }).join("");
         const takenRows = taken.map(g => `<tr><td>${esc(g.by)}${boss(g)}</td><td>${esc(short(g.key))}</td><td>${g.n}</td><td>${st(g.plain)}</td>${g.byChain.map(x => `<td>${x ? `${x.n}: ${Math.round(x.mean)}` : "\u2013"}</td>`).join("")}</tr>`).join("");
         const r1 = v => Math.round(v * 10) / 10;
         const trackRows = sum.track.filter(x => x.label === cur).map(x => `<tr><td>${esc(x.name)}</td><td>${x.n}</td><td>${r1(x.last.armor)} / ${r1(x.last.water)} / ${r1(x.last.nature)} / ${r1(x.last.fire)}</td><td>${x.armor ? `${r1(x.armor.min)}\u2013${r1(x.armor.max)}` : "\u2013"}</td>${x.armorByChain.map(v => `<td>${v ? `${v.n}: ${r1(v.mean)}` : "\u2013"}</td>`).join("")}</tr>`).join("");
@@ -6626,12 +6647,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const c = labUi.lastCard && labUi.lastCard.d, cs = (c && c.combatStats) || {};
         const pick = (o, ks) => ks.filter(k => o && o[k] != null && o[k] !== 0).map(k => `${k} ${Math.round(Number(o[k]) * 10000) / 10000}`).join(" \u00b7 ");
         const cardLine = c ? `${pick(c, ["totalArmor", "totalWaterResistance", "totalNatureResistance", "totalFireResistance"])}${pick(cs, ["armor", "armorPenetration", "smite", "consistency", "shatter", "echo", "fortify", "overkill", "talismanPower"]) ? " \u00b7 " + pick(cs, ["armor", "armorPenetration", "smite", "consistency", "shatter", "echo", "fortify", "overkill", "talismanPower"]) : ""}` : "click a unit's card in battle to read its stats here";
+        const sec = (k, title, body) => `<div class="mdl-sec" data-k="${k}">${caret(k)} ${title}</div>${exp.has(k) ? body : ""}`;
         labUi.body.innerHTML = `<div class="mdl-line">${cur ? `recording <b>${esc(cur)}</b>` : "<b>not recording</b>: type a label and press Start"} \u00b7 ${sum.rows} rows${sum.dropped ? `, ${sum.dropped} dropped (limit reached: export and clear)` : ""} \u00b7 ${sum.other} unattributed${sum.otherSoonAfterCast ? ` (${sum.otherSoonAfterCast} within 0.4 s of a cast)` : ""}</div>
 <div class="mdl-line mdl-dim">last card: ${esc(cardLine)}</div>
-<table><thead><tr><th>Your hits</th><th>on (\u2605 boss)</th><th>n</th><th>miss</th><th title="Not crits, not kills. n: smallest\u2013largest (mean)">plain</th><th title="Critical hits that did not kill">crit</th><th title="Messages where the target was shown more than one damage number: a repeat (Echo) would show here">2+ numbers</th><th title="First target of the action after one of your kills, where stored Overkill damage would land">after a kill</th><th>not after a kill</th></tr></thead><tbody>${hitRows || `<tr><td colspan="9" class="mdl-dim">no hits under this label yet</td></tr>`}</tbody></table>
-<table><thead><tr><th>Crit rate: who</th><th>with</th><th>on (★ boss)</th><th title="Attacks on this enemy">n</th><th title="Landed out of attempted, on this enemy">hit</th><th title="Critical damage numbers out of all damage numbers on the hits that landed, kills included">crits</th><th>crit rate</th><th title="The player's critical rate from the game, at the latest wave start">stated</th><th title="Ranged only: stated crit rate + 0.3 x the hit rate seen on this enemy">ranged rule</th></tr></thead><tbody>${critRows || `<tr><td colspan="9" class="mdl-dim">no hits under this label yet</td></tr>`}</tbody></table>
-<table><thead><tr><th title="Read from the game at every wave start and every clicked card">Armor track</th><th>readings</th><th title="armor / water / nature / fire resistance at the last reading">now: armor / W / N / F</th><th>armor seen</th><th title="Mean armor by how many hits had landed on this player in an unbroken run just before the reading (each within 5 s of the last). count: mean">after a run of 0</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr></thead><tbody>${trackRows || `<tr><td colspan="9" class="mdl-dim">no reading yet: one comes with every wave start</td></tr>`}</tbody></table>${fb.length ? `<div class="mdl-line mdl-dim">buffs named fortify: ${esc(fb.join(" | "))}</div>` : ""}
-<table><thead><tr><th>Hits taken from</th><th>with</th><th>n</th><th>all</th><th title="Mean damage by how many hits came before this one in an unbroken run, each within 5 s of the last: the stacks Fortify would hold if every hit restarts its timer. count: mean">run of 0</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr></thead><tbody>${takenRows || `<tr><td colspan="9" class="mdl-dim">none yet</td></tr>`}</tbody></table>`;
+<table><thead><tr><th>Hits: player \u25b8 enemy (\u2605 boss) \u25b8 ability</th><th title="Attacks">n</th><th>miss</th><th title="Landed out of attempted">hit</th><th title="Critical damage numbers out of all damage numbers on the hits that landed, kills included">crits</th><th>crit rate</th><th title="The player's critical rate from the game, at the latest wave start">stated</th><th title="Ranged players: stated crit rate + 0.3 x the hit rate seen, per ability on each enemy">ranged rule</th><th title="Not crits, not kills. n: smallest\u2013largest (mean)">plain</th><th title="Critical hits that did not kill">crit dmg</th><th title="Messages where the target was shown more than one damage number: a repeat (Echo) would show here">2+ numbers</th><th title="First target of the action after one of the player's kills, where stored Overkill damage would land">after a kill</th><th>not after a kill</th></tr></thead><tbody>${hitRows || `<tr><td colspan="13" class="mdl-dim">no hits under this label yet</td></tr>`}</tbody></table>
+${sec("s\u0001taken", "Hits taken", `<table><thead><tr><th>Hits taken from</th><th>with</th><th>n</th><th>all</th><th title="Mean damage by how many hits came before this one in an unbroken run, each within 5 s of the last: the stacks Fortify would hold if every hit restarts its timer. count: mean">run of 0</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr></thead><tbody>${takenRows || `<tr><td colspan="9" class="mdl-dim">none yet</td></tr>`}</tbody></table>`)}
+${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the game at every wave start and every clicked card">Armor track</th><th>readings</th><th title="armor / water / nature / fire resistance at the last reading">now: armor / W / N / F</th><th>armor seen</th><th title="Mean armor by how many hits had landed on this player in an unbroken run just before the reading (each within 5 s of the last). count: mean">after a run of 0</th><th>1</th><th>2</th><th>3</th><th>4+</th></tr></thead><tbody>${trackRows || `<tr><td colspan="9" class="mdl-dim">no reading yet: one comes with every wave start</td></tr>`}</tbody></table>${fb.length ? `<div class="mdl-line mdl-dim">buffs named fortify: ${esc(fb.join(" | "))}</div>` : ""}`)}`;
     }
     // The panel can be hidden while the lab keeps recording, and moved by its title bar (operator, 2026-11-28); both remembered.
     const LAB_HIDDEN_KEY = "mds-lab-hidden", LAB_POS_KEY = "mds-lab-pos";
@@ -6656,7 +6677,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 #mds-lab .mdl-head b{margin-right:auto}#mds-lab button{font:inherit;color:inherit;background:#22303b;border:1px solid #3b4a57;border-radius:4px;padding:2px 8px;cursor:pointer}
 #mds-lab input{font:inherit;color:inherit;background:#0b1015;border:1px solid #3b4a57;border-radius:4px;padding:2px 6px;width:220px}
 #mds-lab .mdl-main{overflow:auto;padding:6px;flex:1 1 auto;min-height:0}#mds-lab table{border-collapse:collapse;width:100%;margin-top:6px}#mds-lab th,#mds-lab td{border-bottom:1px solid #222c35;padding:2px 5px;text-align:left;white-space:nowrap}
-#mds-lab th{color:#9fb3c4;font-weight:600}#mds-lab .mdl-dim{color:#8a99a8}#mds-lab .mdl-line{margin-bottom:3px}</style>
+#mds-lab th{color:#9fb3c4;font-weight:600}#mds-lab .mdl-dim{color:#8a99a8}#mds-lab .mdl-line{margin-bottom:3px}
+#mds-lab tr[data-k],#mds-lab .mdl-sec{cursor:pointer}#mds-lab tr.mdl-p td{background:#17212b}#mds-lab tr.mdl-m td{background:#131b23}#mds-lab tr[data-k]:hover td{background:#1d2a35}
+#mds-lab .mdl-sec{margin-top:8px;color:#9fb3c4;font-weight:600;user-select:none}</style>
 <div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export">Export</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
 <div class="mdl-main"><div id="mdl-body"></div></div>`;
         document.body.appendChild(root); labUi.root = root; labUi.body = root.querySelector("#mdl-body");
@@ -6668,6 +6691,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         root.querySelector("#mdl-stop").addEventListener("click", () => labMark(""));
         root.querySelector("#mdl-export").addEventListener("click", labExport);
         root.querySelector("#mdl-clear").addEventListener("click", () => { lab.clear(); labDraw(true); });
+        labUi.body.addEventListener("click", e => { const t = e.target.closest("[data-k]"); if (!t) return; const k = t.getAttribute("data-k"), x = labUi.exp || (labUi.exp = new Set());
+            if (x.has(k)) x.delete(k); else x.add(k); labDraw(true); });
         root.querySelector("#mdl-fold").addEventListener("click", () => { labUi.open = !labUi.open; root.classList.toggle("shut", !labUi.open); });
         root.querySelector("#mdl-hide").addEventListener("click", () => { labShow(false); const cb = document.querySelector("#mds-lab-show"); if (cb) cb.checked = false; });
         // Resizable from the bottom-right corner (operator, 2026-11-28); the size is remembered like the position.
