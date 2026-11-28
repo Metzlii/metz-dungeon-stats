@@ -44,7 +44,7 @@
     const VERSION = "0.2.21";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.6";
+    const BUILD = "2026-11-28.7";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -500,7 +500,12 @@
                 const hp = u.cHP != null ? num(u.cHP) : s.hp, atk = u.atkCounter != null ? num(u.atkCounter) : s.atk, dmg = u.dmgCounter != null ? num(u.dmgCounter) : s.dmg, crit = u.critCounter != null ? num(u.critCounter) : s.crit;
                 // A monster's counter also moves when a blind, stun or silence lands on it (the meter's finding): not an action.
                 const newly = LAB_FLAGS.some(f => u[f] === true && !s.flags[f]);
-                ch.push({ s, side, hpBefore: s.hp, dhp: hp - s.hp, datk: atk - s.atk, splats: dmg - s.dmg, crits: crit - s.crit, used: s.prep, newly });
+                // critCounter is not a count: it is the number of the latest damage number that was a crit (lab frames,
+                // 2026-11-28: 384 of 389 moves landed exactly on the new dmgCounter, the 5 others were reconnect jumps).
+                // So a crit is the marker moving onto one of this message's new numbers; with 2+ numbers in one message
+                // only the latest one's crit is known, so such a row counts at most 1.
+                const crits = crit !== s.crit && crit > s.dmg && crit <= dmg ? 1 : 0;
+                ch.push({ s, side, hpBefore: s.hp, dhp: hp - s.hp, datk: atk - s.atk, splats: dmg - s.dmg, crits, used: s.prep, newly });
                 s.hp = hp; s.atk = atk; s.dmg = dmg; s.crit = crit;
                 for (const f of LAB_FLAGS) if (f in u) s.flags[f] = !!u[f];
                 if ("isAutoAtk" in u || "abilityHrid" in u) s.prep = u.isAutoAtk ? "auto" : (u.abilityHrid || "auto");

@@ -100,4 +100,13 @@ assert.ok(lab.dump().cards.some(c => c.source === "clicked" && c.details.totalAr
     assert.deepEqual(tr.waterByChain.map(v => v && v.mean), [50, 52, 54, null, null]);
     assert.deepEqual(tr.fortifyBuffs, ["/buff_uniques/fortify /buff_types/armor ratio 0.04 flat 0 5000 ms"]);
 }
+// critCounter is the number of the latest crit damage number, not a count (lab frames, 2026-11-28): it jumping from 1 to 7
+// onto the new number is one crit, and it standing still while the number moves is none.
+{
+    const l2 = createLab(); l2.mark("c", 0);
+    l2.newBattle({ type: "new_battle", battleId: 8, wave: 1, players: [player("Me", 1000)], monsters: [{ ...monster("eye", 1000), damageSplatCounter: 6, criticalDamageSplatCounter: 1 }] }, 0);
+    l2.update(upd({ 0: { atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 900, dmgCounter: 7, critCounter: 7 } }), 100);
+    l2.update(upd({ 0: { atkCounter: 2, isAutoAtk: true } }, { 0: { cHP: 850, dmgCounter: 8, critCounter: 7 } }), 200);
+    assert.deepEqual(l2.dump().rows.map(r => [r.splats, r.crits]), [[1, 1], [1, 0]]);
+}
 console.log("ok: the lab logs each hit with its ability, crit and damage numbers, the first hit after a kill, the hits in the 5 s before one taken, and keeps what it cannot attribute apart");
