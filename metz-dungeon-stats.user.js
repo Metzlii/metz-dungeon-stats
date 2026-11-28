@@ -6269,7 +6269,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // the game's cards); the label itself, with its icon, is drawn over that place from a layer of our own.
         function trialGrid() {
             const html = document.documentElement, grid = document.querySelector('[class*="BattlePanel_guildPartyArea"] [class*="MiniUnitGrid_miniUnitGrid"]');
-            if (!grid || !tgOn()) { if (html.hasAttribute("data-mds-tg")) tgClear(); return; }
+            // The Export script groups the same cards from the published plan (2026-11-28); while it does, this stands down.
+            if (!grid || !tgOn() || html.hasAttribute("data-mwi-export-tg")) { if (html.hasAttribute("data-mds-tg")) tgClear(); return; }
             const cols = [...grid.children].filter(el => /MiniUnitGrid_miniUnitColumn/.test(String(el.className)));
             if (!cols.length) return;
             const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
