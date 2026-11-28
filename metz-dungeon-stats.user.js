@@ -180,9 +180,29 @@
             });
         }
         function get(store, key) { return new Promise(resolve => { try { const r = db.transaction(store, "readonly").objectStore(store).get(key); r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(undefined); } catch (_e) { resolve(undefined); } }); }
+        // Keep the newest `cap(rule, type)` frames of each rule and type, delete the rest (2026-11-28: the caps were
+        // counted per page load only and nothing removed old frames, so every reload could add thousands more).
+        // A cursor reads one frame at a time; only ids and times are held.
+        function pruneFrames(cap) {
+            return new Promise(resolve => {
+                try {
+                    const groups = new Map(), c = db.transaction("frames", "readonly").objectStore("frames").openCursor();
+                    c.onsuccess = () => {
+                        const cur = c.result;
+                        if (cur) { const v = cur.value || {}, k = `${v.rule}:${v.type}`; let g = groups.get(k); if (!g) groups.set(k, g = { rule: v.rule, type: v.type, list: [] }); g.list.push([v.at || 0, cur.primaryKey]); cur.continue(); return; }
+                        const drop = [];
+                        for (const g of groups.values()) { const keep = cap(g.rule, g.type); if (g.list.length <= keep) continue; g.list.sort((a, b) => b[0] - a[0]); for (const [, key] of g.list.slice(keep)) drop.push(key); }
+                        if (!drop.length) return resolve(0);
+                        const tx = db.transaction("frames", "readwrite"), os = tx.objectStore("frames"); for (const key of drop) os.delete(key);
+                        tx.oncomplete = () => resolve(drop.length); tx.onerror = tx.onabort = () => resolve(0);
+                    };
+                    c.onerror = () => resolve(0);
+                } catch (_e) { resolve(0); }
+            });
+        }
         function count(store) { return new Promise(resolve => { try { const r = db.transaction(store, "readonly").objectStore(store).count(); r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(0); } catch (_e) { resolve(0); } }); }
         function clearAll() { return new Promise(resolve => { try { const names = [...db.objectStoreNames]; const tx = db.transaction(names, "readwrite"); for (const n of names) tx.objectStore(n).clear(); tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false); } catch (_e) { resolve(false); } }); }
-        const api = { queue, remove, flush, getAll, get, count, clearAll, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
+        const api = { queue, remove, flush, getAll, get, count, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
         const settle = () => { try { if (state.ready) queue("meta", { key: "ledger", value: ledgerState() }); } catch (_e) { /* fine */ } flush(); };
         W.addEventListener("pagehide", settle);
         document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") settle(); });
@@ -2404,6 +2424,8 @@
         try {
             const db = await openDb(id);
             state.record = createRecord(db);
+            // Old raw frames: trimmed to each rule's cap a minute after login, off the busy start.
+            { const rec = state.record; setTimeout(() => { if (state.record !== rec) return; rec.pruneFrames((rule, type) => { const r = FRAME_RULES.find(x => x.name === rule); return r ? r.max : rule === "test-lab" && type === "lab_mark" ? 500 : 50; }).then(n => { if (n) console.info(`[Metz Dungeon Stats] pruned ${n} old frames`); }); }, 60000); }
             const metaRows = await state.record.getAll("meta");
             state.meta = {}; for (const r of metaRows) state.meta[r.key] = r.value !== undefined ? r.value : r;
             if (state.meta.ledger) restoreLedger(state.meta.ledger);
