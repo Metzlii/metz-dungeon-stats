@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.18";
+    const BUILD = "2026-11-28.19";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -371,15 +371,36 @@
         return ref.ready;
     }
 
+    // The script's own copy of what it takes from the game data (operator, 2026-11-28: unpacking the game's 2.6 MB copy
+    // was 170 ms at every page load). Kept with a fingerprint of the game's packed copy (its length and both ends) and the
+    // build that made it, so a game update or a new build of this script reads the game's copy again, once.
+    const REF_OWN_KEY = "mds-gamedata-v1";
+    const refFingerprint = packed => `${packed.length}|${packed.slice(0, 48)}|${packed.slice(-48)}`;
+    const ownGet = () => { try { if (typeof GM_getValue === "function") return GM_getValue(REF_OWN_KEY, null); } catch (_e) { /* fall through */ } try { return W.localStorage.getItem(REF_OWN_KEY); } catch (_e) { return null; } };
+    const ownSet = v => { try { if (typeof GM_setValue === "function") { GM_setValue(REF_OWN_KEY, v); return; } } catch (_e) { /* fall through */ } try { W.localStorage.setItem(REF_OWN_KEY, v); } catch (_e) { /* no room: the next load unpacks again */ } };
+    function refSaveOwn(fp) {
+        try { ownSet(JSON.stringify({ fp, build: BUILD, ref: Object.fromEntries(Object.entries(ref).map(([k, v]) => [k, v instanceof Set ? { __set: [...v] } : v])) })); } catch (error) { warn("could not keep a copy of the game data", error); }
+    }
+    function refFromOwn(fp) {
+        try {
+            const text = ownGet(); if (!text) return false;
+            const o = JSON.parse(text);
+            if (!o || o.fp !== fp || o.build !== BUILD || !isObj(o.ref)) return false;
+            for (const [k, v] of Object.entries(o.ref)) ref[k] = v && Array.isArray(v.__set) ? new Set(v.__set) : v;
+            ref.source = "cache"; return !!ref.ready;
+        } catch (_e) { return false; }
+    }
     function refFromCache() {
         try {
             const packed = W.localStorage.getItem("initClientData");
             if (!packed) return false;
+            const fp = refFingerprint(packed);
+            if (perfTime("load: game data from this script's own copy", () => refFromOwn(fp))) { ref.copy = "own"; return true; }
             const LZ = (typeof LZString !== "undefined" && LZString) || W.LZString;
             if (!LZ || typeof LZ.decompressFromUTF16 !== "function") { warn("lz-string missing; cannot read the cached game data until the game sends it"); return false; }
             const text = LZ.decompressFromUTF16(packed);
             if (!text) return false;
-            if (buildRef(JSON.parse(text))) { ref.source = "cache"; return true; }
+            if (buildRef(JSON.parse(text))) { ref.source = "cache"; ref.copy = "game"; refSaveOwn(fp); return true; }
         } catch (error) { warn("cached game data unreadable", error); }
         return false;
     }
@@ -6746,7 +6767,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const art = new Map(); for (const [k, v] of Object.entries(state.artisan)) if (v.rate > 0) { const key = `${(v.rate * 100).toFixed(2)}% (${v.tea ? itemName(v.tea) : "?"})`; art.set(key, [...(art.get(key) || []), k.split("/").pop()]); }
             return [
                 ["Game connection", `${n(state.counts.frames)} frames heard · ${state.sockets} socket${state.sockets === 1 ? "" : "s"}${state.viaData ? ` · ${n(state.viaData)} via data getter` : ""}`],
-                ["Game data", `${ref.ready ? Object.keys(ref.dungeons).length + " dungeons" : "not loaded"} · ${ref.source || "waiting"}${ref.version ? " · " + ref.version : ""}`],
+                ["Game data", `${ref.ready ? Object.keys(ref.dungeons).length + " dungeons" : "not loaded"} · ${ref.source || "waiting"}${ref.copy === "own" ? " (this script's own copy)" : ref.copy === "game" ? " (unpacked from the game's copy)" : ""}${ref.version ? " · " + ref.version : ""}`],
                 ["Record", `${st ? `${n(st.written || 0)} written, ${n(st.pending || 0)} pending` : "none"} · timeline ${n(state.timeline.length)} events`],
                 ["Script", `v${VERSION} · build ${BUILD} · device ${DEVICE}`],
                 ["Loot & XP Log", `${n(state.lootLog.size)} sessions${state.lootLogAt ? ` · last read ${fmtTime(state.lootLogAt)}` : ""}${TOOLASHA.sessions ? ` · ${n(TOOLASHA.sessions)} from Toolasha` : ""}`],
@@ -7073,7 +7094,7 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
     // Start
     // ---------------------------------------------------------------------------------------------------------------
     hookConstructor(); hookPrototype(); hookMessageData();
-    if (!perfTime("load: game data from the cache (unpack + read)", refFromCache)) setTimeout(refFromCache, 5000); else perfMark("game data read from the cache");
+    if (!perfTime("load: game data at start", refFromCache)) setTimeout(refFromCache, 5000); else perfMark("game data read from the cache");
     const boot = () => { panel.refresh(); try { labMount(); } catch (error) { warn("lab panel", error); } };
     if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot, { once: true });
     // Diagnostics and the replay harness (test/index.html): feed() takes a frame as the game would send it.

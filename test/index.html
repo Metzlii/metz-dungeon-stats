@@ -85,6 +85,7 @@
 // Tampermonkey hands the script its @resource mdsLocales; here the script reads the repo's copy instead.
 window.__mdsLocalesText = () => { const x = new XMLHttpRequest(); x.open("GET", "/metz-dungeon-stats/i18n/locales.json", false); x.send(); return x.status === 200 ? x.responseText : null; };
 </script>
+<script src="https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js"></script><!-- the script's @require -->
 <script src="/metz-dungeon-stats/metz-dungeon-stats.user.js"></script>
 <script>
   const logEl = document.getElementById("log");
