@@ -81,6 +81,10 @@
   const realFetch = window.fetch.bind(window);
   window.fetch = (url, opts) => /marketplace\.json/.test(String(url)) ? Promise.resolve(new Response(JSON.stringify(FAKE_MARKET), { status: 200, headers: { "Content-Type": "application/json" } })) : realFetch(url, opts);
 </script>
+<script>
+// Tampermonkey hands the script its @resource mdsLocales; here the script reads the repo's copy instead.
+window.__mdsLocalesText = () => { const x = new XMLHttpRequest(); x.open("GET", "/metz-dungeon-stats/i18n/locales.json", false); x.send(); return x.status === 200 ? x.responseText : null; };
+</script>
 <script src="/metz-dungeon-stats/metz-dungeon-stats.user.js"></script>
 <script>
   const logEl = document.getElementById("log");
