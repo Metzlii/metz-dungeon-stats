@@ -44,7 +44,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.14";
+    const BUILD = "2026-11-28.15";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -101,6 +101,11 @@
     // it was this script's own work and which of its steps took the most, and the ten longest are kept apart from the
     // latest ones so a long freeze does not scroll away.
     const PERF = { start: performance.now(), startAt: Date.now(), stats: new Map(), stalls: { n: 0, ms: 0, worst: 0, list: [], longest: [] }, scripts: new Map(), loaf: false, depth: 0, spans: [] };
+    // Page load (operator, 2026-11-28: the longest freezes were all at load): the steps of the load on the page's clock,
+    // so each freeze in the first half minute sits between the steps it came between.
+    PERF.marks = [{ name: "this script started", t: PERF.start }];
+    const perfMark = (name, extra) => { if (PERF.marks.length < 40) PERF.marks.push({ name, t: performance.now(), extra: extra || "" }); };
+    try { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => perfMark("page structure ready (DOMContentLoaded)"), { once: true }); W.addEventListener("load", () => perfMark("page and its files loaded (load event)"), { once: true }); } catch (_e) { /* fine */ }
     const perfMinute = () => Math.floor(performance.now() / 60000);
     function perfAdd(label, ms, top, t0) {
         if (t0 != null) { PERF.spans.push({ t0, t1: t0 + ms, label, top: !!top }); if (PERF.spans.length > 800) PERF.spans.splice(0, 200); }
@@ -145,7 +150,6 @@
     // The likeliest causes of a freeze over [from, to], strongest first.
     function perfCauses(ms, from, to, own, steps, loading) {
         const near = CLUES.filter(c => c.t >= from - 300 && c.t <= to), out = [];
-        if (loading) out.push("the page loading");
         if (near.some(c => c.kind === "front")) out.push("the tab coming back to the front (the browser catching up)");
         if (own >= ms * 0.4 && steps[0]) out.push(`this script: ${steps[0].label}`);
         const msgs = near.filter(c => c.kind === "msg" && c.t >= from - 50).sort((a, b) => b.kb - a.kb);
@@ -154,6 +158,9 @@
         if (changes >= 200) { const areas = new Map(); for (const c of dom) for (const [k, v] of c.areas) areas.set(k, (areas.get(k) || 0) + v); const top = [...areas.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => k).join(" and "); out.push(`a page redraw: ${changes.toLocaleString()} changes, mostly ${top}`); }
         const dl = near.find(c => c.kind === "download"); if (dl) out.push(`a ${dl.kb.toLocaleString()} KB download finishing (${dl.what})`);
         const inp = near.filter(c => c.kind === "input").pop(); if (inp) out.push(`right after a ${inp.what}`);
+        const firstMsg = PERF.marks.find(m => m.name === "first game message");
+        if (!out.length && loading && (!firstMsg || to <= firstMsg.t)) out.push("start-up before the game connected: the game's and the userscripts' code loading and starting (the browser's profiler can split this by script)");
+        if (!out.length && loading) out.push("the page loading (nothing more specific seen)");
         if (!out.length) out.push(msgs[0] ? `the game handling ${msgs[0].type}` : "nothing the page could see: likely the browser itself (memory clean-up) or another tab or extension");
         return out.slice(0, 3);
     }
@@ -164,9 +171,10 @@
         const stall = (ms, from, to, by) => {
             const st = PERF.stalls; st.n++; st.ms += ms; if (ms > st.worst) st.worst = ms;
             const w = perfWithin(from, to);
-            const loading = from - PERF.start < 20000;
-            const x = { at: Date.now() - Math.max(0, performance.now() - to), ms: Math.round(ms), own: w.own, steps: w.steps, by: by || null, loading, causes: perfCauses(ms, from, to, w.own, w.steps, loading) };
+            const loading = from - PERF.start < 30000;
+            const x = { at: Date.now() - Math.max(0, performance.now() - to), tp: from, ms: Math.round(ms), own: w.own, steps: w.steps, by: by || null, loading, causes: perfCauses(ms, from, to, w.own, w.steps, loading) };
             st.list.push(x); if (st.list.length > 50) st.list.shift();
+            if (loading) { (st.all = st.all || []).push(x); if (st.all.length > 60) st.all.shift(); }
             st.longest.push(x); st.longest.sort((a, b) => b.ms - a.ms); if (st.longest.length > 10) st.longest.length = 10;
         };
         const frame = now => { if (PERF.loaf) return; if (last && !document.hidden) { const gap = now - last; if (gap > 50) stall(gap, last, now); } last = document.hidden ? 0 : now; requestAnimationFrame(frame); };
@@ -2209,7 +2217,8 @@
         // The action queue first: battle messages keep coming while the record opens, and the damage meter and the
         // run tracker read the dungeon from the queue (0.2.1: sessions saved with no place after a reload).
         applyActions(m.characterActions);
-        if (!state.record || switched) await openRecord(id);
+        if (!state.record || switched) { const t = performance.now(); await openRecord(id); perfMark("record opened", `${(state.counts.events || 0).toLocaleString()} events, ${Math.round(performance.now() - t).toLocaleString()} ms with the database waits`); }
+        perfTime("load: login, bag, skills and actions", () => {
         applyRows(m.characterItems, true);
         noteBuffs(m);
         for (const r of (Array.isArray(m.characterSkills) ? m.characterSkills : [])) if (isObj(r) && r.skillHrid && r.skillHrid !== "/skills/total_level") { state.lifetimeXp[r.skillHrid] = num(r.experience); if (r.level != null) state.levels[r.skillHrid] = num(r.level); }
@@ -2218,6 +2227,7 @@
         applyActions(m.characterActions);
         seedListings(m.myMarketListings);
         retainFrame("init_character_data", m, "in");
+        });
         // Record start and baseline, once.
         if (!state.meta.recordStart) {
             state.meta.recordStart = serverNow(); state.record.queue("meta", { key: "recordStart", value: state.meta.recordStart });
@@ -2233,6 +2243,7 @@
             emit("baseline", { items, keys, chests, coins: coins(), pricesAt: prices.at || null, priceError: prices.error }, "init_character_data");
             state.record.queue("meta", { key: "ledger", value: ledgerState() });
         }
+        perfTime("load: offline summary and chat replay", () => {
         // Offline summary.
         const offItems = Array.isArray(m.offlineItems) ? m.offlineItems : null, offSkills = Array.isArray(m.offlineSkills) ? m.offlineSkills : null;
         // lastOfflineTime is the logout; inactiveTime is the game's inactivity horizon (logout + 72 h), so the window
@@ -2251,8 +2262,9 @@
         const chat = m.partyChatHistory || (m.chatHistoryByChannelMap && m.chatHistoryByChannelMap["/chat_channel_types/party"]);
         if (Array.isArray(chat)) { const sorted = chat.slice().sort((a, b) => (parseServerTime(a.t) || 0) - (parseServerTime(b.t) || 0)); let n = 0; for (const c of sorted) { const before = state.counts.events; onChat({ message: c }, true); if (state.counts.events > before) n++; } if (n) info(`replayed ${n} party system messages from the login history`); }
         state.record.queue("meta", { key: "lastChatAt", value: state.lastChatAt });
-        state.ready = true; panel.refresh();
-        importToolasha("login");
+        });
+        state.ready = true; panel.refresh(); perfMark("login handled");
+        importToolasha("login").then(() => perfMark("Toolasha history read", TOOLASHA.listings ? `${TOOLASHA.listings.toLocaleString()} listings` : ""));
     }
 
     function ledgerState() { return { ledger: [...state.ledger.entries()], keyLots: [...state.keyLots.entries()], keyAverages: [...keyAverages.entries()], listings: [...state.listings.values()], lifetimeXp: state.lifetimeXp }; }
@@ -2469,6 +2481,7 @@
             const history = await readToolashaStore("lootLogHistory", `lootLog_${state.characterId}`);
             if (Array.isArray(history)) { const n = mergeLootLog(history, "toolasha"); TOOLASHA.sessions = history.length; if (n) { emit("note", { text: `Toolasha loot log history: ${history.length} sessions, ${n} new or updated` }, "toolasha"); panel.touch(); } }
             const listings = marketHistoryRows(); if (!listings.length) return;
+            perfTime("load: Toolasha history (seed prices, catch up fills)", () => {
             const start = state.meta.recordStart;
             // 1. Seed purchase prices for the stock the baseline priced at ask.
             if (!state.meta.toolashaSeeded || reseed) {
@@ -2506,6 +2519,7 @@
             TOOLASHA.imported += imported;
             if (imported) { state.timeline.sort((a, b) => a.at - b.at); state.timelineRev++; }
             info(`toolasha history (${reason}): ${listings.length} listings, ${TOOLASHA.seeded} items seeded, ${imported} fills imported`);
+            });
             panel.touch();
         })().catch(error => { warn("toolasha import failed", error); TOOLASHA.status = "failed: " + String(error && error.message || error); }).finally(() => { toolashaRunning = null; });
         return toolashaRunning;
@@ -2526,6 +2540,7 @@
             // Old raw frames: trimmed to each rule's cap a minute after login, off the busy start.
             { const rec = state.record; setTimeout(() => { if (state.record !== rec) return; rec.pruneFrames((rule, type) => { const r = FRAME_RULES.find(x => x.name === rule); return r ? r.max : rule === "test-lab" && type === "lab_mark" ? 500 : 50; }).then(n => { if (n) console.info(`[Metz Dungeon Stats] pruned ${n} old frames`); }); }, 60000); }
             const metaRows = await state.record.getAll("meta");
+            perfTime("load: record settings, ledger, market history and loot log", () => {
             state.meta = {}; for (const r of metaRows) state.meta[r.key] = r.value !== undefined ? r.value : r;
             if (state.meta.ledger) restoreLedger(state.meta.ledger);
             if (isObj(state.meta.artisan)) state.artisan = state.meta.artisan;
@@ -2535,11 +2550,14 @@
             state.lootLog = new Map(); for (const e of (Array.isArray(state.meta.lootLog) ? state.meta.lootLog : [])) if (e && e.id != null) { e.source = [...new Set(String(e.source || "").split("+").filter(Boolean))].join("+"); state.lootLog.set(e.id, e); } state.lootLogRev++;
             state.lastChatAt = num(state.meta.lastChatAt);
             state.chatSeen = new Set(Array.isArray(state.meta.chatSeen) ? state.meta.chatSeen : []);
+            });
             state.events = (await state.record.getAll("events", "at", null, "prev", 200));
             const perKind = await Promise.all(TIMELINE_KINDS.map(k => state.record.getAll("events", "kind", IDBKeyRange.only(k))));
+            perfTime("load: record timeline (sort and check)", () => {
             state.timeline = perKind.flat().sort((a, b) => a.at - b.at); state.timelineRev++;
             const retaxed = state.timeline.filter(fixImportedTax);
             if (retaxed.length) { for (const e of retaxed) state.record.queue("events", e); for (const e of state.events) fixImportedTax(e); info(`imported sales re-taxed by the game's rule: ${retaxed.length}`); }
+            });
             state.consumeTotals = new Map(); for (const c of await state.record.getAll("events", "kind", IDBKeyRange.only("consume"))) addConsume(c);
             state.damage = await state.record.getAll("events", "kind", IDBKeyRange.only("damage"));
             { // Sessions saved with no place (the login race above): the run record that covers them names it.
@@ -2552,7 +2570,7 @@
                     }
                 }
             }
-            {
+            perfTime("load: damage sessions", () => {
                 const mo = state.meta.meterOpen;
                 // A piece of another run than the one now in progress (the next run began during the reload, or its first
                 // wave came in before the record opened): saved, and counted in the battle tab's running total when recent.
@@ -2568,7 +2586,7 @@
                 }
                 state.damage = keep;
                 if (state.meter.session) meterCheckpoint();
-            }
+            });
             state.counts.events = await state.record.count("events");
             state.run = null;
             const openRuns = (await state.record.getAll("runs")).filter(r => r.result === "open");
@@ -3643,6 +3661,8 @@
         let m; try { m = JSON.parse(text); } catch (_e) { return; }
         const type = m && m.type; if (!type) return;
         msgType = type; clue({ kind: "msg", type, kb: Math.round(text.length / 1024) });
+        if (!PERF.sawMsg) { PERF.sawMsg = true; perfMark("first game message", type); }
+        if (type === "init_client_data" || type === "init_character_data") perfMark(`game sent ${type}`, `${Math.round(text.length / 1024).toLocaleString()} KB`);
         state.counts.frames++; state.counts.byType.set(type, (state.counts.byType.get(type) || 0) + 1);
         try {
             if (type === "init_client_data") { if (buildRef(m)) ref.source = "message"; return; }
@@ -6689,6 +6709,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                     `<div class="mds-diag-lead" data-d="lead"></div>`,
                     block("Where this script spends its time", `<div class="mds-wrap"><table>${thead(["Part", "Times", "Total", "Average", "Slowest", "Last 5 min"], 1)}<tbody data-d="parts"></tbody></table></div>`, "Slowest over 50 ms shows in amber: that one step held the page long enough to notice."),
                     block("Page freezes over 50 ms (the game, every script and the browser together)", `<div class="mds-diag-lead" data-d="freeze"></div><div class="mds-diag-chips" style="margin-top:6px" data-d="recent"></div>`, `<span data-d="source"></span>`),
+                    block("Page load", `<div data-d="load"></div>`, "Seconds after the page started. Freezes are in amber between the steps they came between; This script = its own share of each."),
                     block("Longest freezes", `<div data-d="longest"></div>`, "Likely cause is read from what the page saw during the freeze: game messages and their size, page redraws and where they hit, clicks, the tab coming back to the front, downloads. This script = its own share of the freeze, with its biggest steps under it."),
                     block("Time in long frames, by script", `<div data-d="scripts"></div>`),
                     block("What the script has read", `<div class="mds-wrap"><table>${thead(["Source", "Reading"], 9)}<tbody data-d="status"></tbody></table></div>`),
@@ -6706,6 +6727,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             put(F.freeze, `<b>${n(P.stallsOver50ms)}</b> freezes, <b>${ms(P.stallMs)}</b> in all, longest <b>${ms(P.worstMs)}</b>`);
             put(F.recent, P.recent.slice().reverse().map(x => `<span${parseInt(x.split(" ").slice(-2)[0], 10) >= 200 ? ' class="warn"' : ""}>${esc(x)}</span>`).join(""));
             put(F.source, `Newest first. Measured ${esc(P.source)}.`);
+            {
+                const sec = t => `+${(t / 1000).toFixed(2)} s`, until = PERF.start + 30000;
+                const steps = PERF.marks.map(m => ({ t: m.t, html: `<tr><td class="num">${sec(m.t)}</td><td>${esc(m.name)}</td><td>${esc(m.extra || "")}</td><td></td></tr>` }));
+                const fr = (PERF.stalls.all || []).filter(x => x.tp != null && x.tp < until).map(x => ({ t: x.tp, html: `<tr><td class="num">${sec(x.tp)}</td><td class="${x.ms >= 200 ? "warn" : ""}">freeze ${ms(x.ms)}</td><td>${(x.causes || []).map(esc).join("<br>")}</td><td class="num">${ms(x.own)}${x.steps.length ? `<small>${esc(x.steps.map(y => `${y.label} ${y.ms} ms`).join(" · "))}</small>` : ""}</td></tr>` }));
+                const loadRows = T.rows.filter(x => /^load: |^message init_/.test(x.label));
+                put(F.load, `<div class="mds-wrap"><table>${thead(["At", "Step", "Detail", "This script"], 9)}<tbody>${[...steps, ...fr].sort((a, b) => a.t - b.t).map(x => x.html).join("")}</tbody></table></div>${loadRows.length ? `<div class="mds-diag-note">This script's load work: ${esc(loadRows.map(x => `${x.label.replace(/^load: /, "")} ${x.totalMs} ms`).join(" · "))}</div>` : ""}`);
+            }
             const when = x => `${fmtTime(x.at)}${x.loading ? " (page loading)" : ""}`;
             put(F.longest, P.longest.length ? `<div class="mds-wrap"><table>${thead(["When", "Length", "Likely cause", "This script", ...(PERF.loaf ? ["Biggest scripts"] : [])], 1)}<tbody>${P.longest.map(x => `<tr><td class="t">${esc(when(x))}</td><td class="num${x.ms >= 200 ? " warn" : ""}">${ms(x.ms)}</td><td>${(x.causes || []).map(esc).join("<br>")}</td><td>${ms(x.own)}${x.steps.length ? `<small>${esc(x.steps.map(y => `${y.label} ${y.ms} ms`).join(" · "))}</small>` : ""}</td>${PERF.loaf ? `<td>${esc(x.by || "")}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<div class="mds-diag-note">none yet</div>`);
             put(F.scripts, Array.isArray(r.byScript)
@@ -7003,7 +7031,7 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
     // Start
     // ---------------------------------------------------------------------------------------------------------------
     hookConstructor(); hookPrototype(); hookMessageData();
-    if (!refFromCache()) setTimeout(refFromCache, 5000);
+    if (!perfTime("load: game data from the cache (unpack + read)", refFromCache)) setTimeout(refFromCache, 5000); else perfMark("game data read from the cache");
     const boot = () => { panel.refresh(); try { labMount(); } catch (error) { warn("lab panel", error); } };
     if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot, { once: true });
     // Diagnostics and the replay harness (test/index.html): feed() takes a frame as the game would send it.
