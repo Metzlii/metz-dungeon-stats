@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.19";
+    const BUILD = "2026-11-28.20";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6797,12 +6797,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (!host.__mdsFrame) {
                 host.innerHTML = [
                     `<div class="mds-diag-lead" data-d="lead"></div>`,
-                    block("Where this script spends its time", `<div class="mds-wrap"><table>${thead(["Part", "Times", "Total", "Average", "Slowest", "Last 5 min"], 1)}<tbody data-d="parts"></tbody></table></div>`, "Slowest over 50 ms shows in amber: that one step held the page long enough to notice."),
+                    block("Where this script spends its time", `<div class="mds-wrap"><table>${thead(["Part", "Times", "Total", "Average", "Slowest", "Last 5 min"], 1)}<tbody id="mds-diag-parts" data-d="parts"></tbody></table></div>`, "Slowest over 50 ms shows in amber: that one step held the page long enough to notice."),
                     block("Page freezes over 50 ms (the game, every script and the browser together)", `<div class="mds-diag-lead" data-d="freeze"></div><div class="mds-diag-chips" style="margin-top:6px" data-d="recent"></div>`, `<span data-d="source"></span>`),
                     block("Page load", `<div data-d="load"></div>`, "Seconds after the page started. Freezes are in amber between the steps they came between; This script = its own share of each."),
                     block("Longest freezes", `<div data-d="longest"></div>`, "Likely cause is read from what the page saw during the freeze: game messages and their size, page redraws and where they hit, clicks, the tab coming back to the front, downloads. This script = its own share of the freeze, with its biggest steps under it."),
                     block("Time in long frames, by script", `<div data-d="scripts"></div>`),
-                    block("What the script has read", `<div class="mds-wrap"><table>${thead(["Source", "Reading"], 9)}<tbody data-d="status"></tbody></table></div>`),
+                    block("What the script has read", `<div class="mds-wrap"><table>${thead(["Source", "Reading"], 9)}<tbody id="mds-diag-status" data-d="status"></tbody></table></div>`),
                     block("Game messages this session", `<div data-d="msgs"></div>`),
                     block("Keys and chests in the bag", `<div data-d="bag"></div>`),
                 ].join("");
@@ -6822,12 +6822,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const steps = PERF.marks.map(m => ({ t: m.t, html: `<tr><td class="num">${sec(m.t)}</td><td>${esc(m.name)}</td><td>${esc(m.extra || "")}</td><td></td></tr>` }));
                 const fr = (PERF.stalls.all || []).filter(x => x.tp != null && x.tp < until).map(x => ({ t: x.tp, html: `<tr><td class="num">${sec(x.tp)}</td><td class="${x.ms >= 200 ? "warn" : ""}">freeze ${ms(x.ms)}</td><td>${(x.causes || []).map(esc).join("<br>")}</td><td class="num">${ms(x.own)}${x.steps.length ? `<small>${esc(x.steps.map(y => `${y.label} ${y.ms} ms`).join(" · "))}</small>` : ""}</td></tr>` }));
                 const loadRows = T.rows.filter(x => /^load: |^message init_/.test(x.label));
-                put(F.load, `<div class="mds-wrap"><table>${thead(["At", "Step", "Detail", "This script"], 9)}<tbody>${[...steps, ...fr].sort((a, b) => a.t - b.t).map(x => x.html).join("")}</tbody></table></div>${loadRows.length ? `<div class="mds-diag-note">This script's load work: ${esc(loadRows.map(x => `${x.label.replace(/^load: /, "")} ${x.totalMs} ms`).join(" · "))}</div>` : ""}`);
+                put(F.load, `<div class="mds-wrap"><table>${thead(["At", "Step", "Detail", "This script"], 9)}<tbody id="mds-diag-load">${[...steps, ...fr].sort((a, b) => a.t - b.t).map(x => x.html).join("")}</tbody></table></div>${loadRows.length ? `<div class="mds-diag-note">This script's load work: ${esc(loadRows.map(x => `${x.label.replace(/^load: /, "")} ${x.totalMs} ms`).join(" · "))}</div>` : ""}`);
             }
             const when = x => `${fmtTime(x.at)}${x.loading ? " (page loading)" : ""}`;
-            put(F.longest, P.longest.length ? `<div class="mds-wrap"><table>${thead(["When", "Length", "Likely cause", "This script", ...(PERF.loaf ? ["Biggest scripts"] : [])], 1)}<tbody>${P.longest.map(x => `<tr><td class="t">${esc(when(x))}</td><td class="num${x.ms >= 200 ? " warn" : ""}">${ms(x.ms)}</td><td>${(x.causes || []).map(esc).join("<br>")}</td><td>${ms(x.own)}${x.steps.length ? `<small>${esc(x.steps.map(y => `${y.label} ${y.ms} ms`).join(" · "))}</small>` : ""}</td>${PERF.loaf ? `<td>${esc(x.by || "")}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<div class="mds-diag-note">none yet</div>`);
+            put(F.longest, P.longest.length ? `<div class="mds-wrap"><table>${thead(["When", "Length", "Likely cause", "This script", ...(PERF.loaf ? ["Biggest scripts"] : [])], 1)}<tbody id="mds-diag-longest">${P.longest.map(x => `<tr><td class="t">${esc(when(x))}</td><td class="num${x.ms >= 200 ? " warn" : ""}">${ms(x.ms)}</td><td>${(x.causes || []).map(esc).join("<br>")}</td><td>${ms(x.own)}${x.steps.length ? `<small>${esc(x.steps.map(y => `${y.label} ${y.ms} ms`).join(" · "))}</small>` : ""}</td>${PERF.loaf ? `<td>${esc(x.by || "")}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<div class="mds-diag-note">none yet</div>`);
             put(F.scripts, Array.isArray(r.byScript)
-                ? (r.byScript.length ? `<div class="mds-wrap"><table>${thead(["Script", "Long frames", "Total", "Slowest"], 1)}<tbody>${r.byScript.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${n(x.longFrames)}</td><td class="num">${ms(x.totalMs)}</td><td class="num">${ms(x.slowestMs)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="mds-diag-note">no long frames yet</div>`)
+                ? (r.byScript.length ? `<div class="mds-wrap"><table>${thead(["Script", "Long frames", "Total", "Slowest"], 1)}<tbody id="mds-diag-scripts">${r.byScript.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${n(x.longFrames)}</td><td class="num">${ms(x.totalMs)}</td><td class="num">${ms(x.slowestMs)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="mds-diag-note">no long frames yet</div>`)
                 : `<div class="mds-diag-note">${esc(r.byScript)}. In Firefox, record with the browser's profiler (profiler.firefox.com) and invert the call tree to see each script by name.</div>`);
             const status = diagStatus();
             put(F.status, status.map(([k, v]) => `<tr><td class="k">${esc(k)}</td><td class="d">${esc(v)}</td></tr>`).join(""));
