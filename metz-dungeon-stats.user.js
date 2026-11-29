@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.28";
+    const BUILD = "2026-11-28.29";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1373,9 +1373,9 @@
         // its own copy: combat time and time down or out of mana up to now (2026-11-28, the operator's test set: the
         // meter copied the battle twice a redraw). Nothing of the session is changed; a death record it shares with
         // the total is replaced by a copy before its time down is set.
-        function addLive(t, now) {
+        function addLive(t, now, light) {
             if (!cur) return t;
-            meterAdd(t, cur);
+            meterAdd(t, light ? meterLight(cur) : cur);
             if (battle) { const end = now != null && now - battle.lastAt < 15000 ? Math.max(now, battle.lastAt) : battle.lastAt; t.combatMs = (Number(t.combatMs) || 0) + Math.max(0, end - battle.startAt); }
             const upTo = now != null && battle && now - battle.lastAt < 15000 ? Math.max(now, battle.lastAt) : cur.lastAt;
             for (const [name, d] of Object.entries(down)) { const p = t.players[name]; if (!p) continue; const ms = Math.max(0, upTo - d.at); p.deadMs = (p.deadMs || 0) + ms; const log = p.deathLog || [], i = log.findIndex(x => x.at === d.rec.at && x.downMs == null); if (i >= 0) log[i] = { ...log[i], downMs: ms, open: true }; }
@@ -1399,6 +1399,16 @@
         const foods = {};
         function food(name, item, at, overMs) { const l = foods[name] || (foods[name] = []); l.push({ item, at, overMs: Number(overMs) || 0 }); if (l.length > 6) l.shift(); }
         return { newBattle, update, close, snapshot, addLive, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; } };
+    }
+    // What the meter's table and header read (2026-11-28, operator: the run total on every redraw): every total and
+    // ability row, without the detail only a player's popup shows (deaths, damage taken and healing by source and
+    // ability, mana, buff uptimes, monsters by wave). Shallow: the detail is left out, nothing is copied.
+    const METER_DETAIL = ["deathLog", "takenSub", "healSub", "takenBy", "healBy", "takenHits", "takenMiss", "healHits", "mana", "buffs", "debuffs"];
+    function meterLight(o) {
+        if (!o) return o;
+        const out = { ...o, monsters: undefined, waveT: undefined, players: {} };
+        for (const [k, p] of Object.entries(o.players || {})) { const q = { ...p }; for (const h of METER_DETAIL) q[h] = undefined; out.players[k] = q; }
+        return out;
     }
     // Adds one session's counts into another: a run stitched across a reload, or the all-seen total of a dungeon.
     function meterAdd(dst, src) {
@@ -6788,10 +6798,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 // The run so far as text, made once per change of it (a battle's end), not on every redraw (2026-11-28,
                 // operator's diagnostics: this copy was half the meter's time). Each redraw still reads a fresh copy,
                 // since the current battle is added into it.
-                const stKey = `${st.key}|${st.lastAt}|${st.waves}|${st.runs}|${(st.ids || []).length}`;
-                if (!bmStreakText || bmStreakText.st !== st || bmStreakText.key !== stKey) bmStreakText = { st, key: stKey, text: JSON.stringify(st) };
+                // Light (the table's totals) unless a player's popup is open, which shows the detail too.
+                const light = !bmPopName, stKey = `${st.key}|${st.lastAt}|${st.waves}|${st.runs}|${(st.ids || []).length}|${light}`;
+                if (!bmStreakText || bmStreakText.st !== st || bmStreakText.key !== stKey) bmStreakText = { st, key: stKey, text: JSON.stringify(light ? meterLight(st) : st) };
                 const same = !!(s && `${s.zone || "?"}|${s.tier ?? ""}` === st.key), t = JSON.parse(bmStreakText.text);
-                if (same) { const gap = num(s.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) t.combatMs = num(t.combatMs) + gap; t.liveNew = !(t.ids || []).includes(s.battleId); state.meter.addLive(t, serverNow()); }
+                if (same) { const gap = num(s.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) t.combatMs = num(t.combatMs) + gap; t.liveNew = !(t.ids || []).includes(s.battleId); state.meter.addLive(t, serverNow(), light); }
                 t.live = same; s = t;
             }
             perfAdd("  └ meter: adding the run so far", performance.now() - tq, false, tq);
