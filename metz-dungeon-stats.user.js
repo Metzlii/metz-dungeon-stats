@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.20";
+    const BUILD = "2026-11-28.21";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -110,6 +110,7 @@
     try { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => perfMark("page structure ready (DOMContentLoaded)"), { once: true }); W.addEventListener("load", () => perfMark("page and its files loaded (load event)"), { once: true }); } catch (_e) { /* fine */ }
     const perfMinute = () => Math.floor(performance.now() / 60000);
     function perfAdd(label, ms, top, t0) {
+        if (top) { PERF.topMs = (PERF.topMs || 0) + ms; const mm = perfMinute(); PERF.topMin = PERF.topMin || new Map(); PERF.topMin.set(mm, (PERF.topMin.get(mm) || 0) + ms); }
         if (t0 != null) { PERF.spans.push({ t0, t1: t0 + ms, label, top: !!top }); if (PERF.spans.length > 800) PERF.spans.splice(0, 200); }
         let st = PERF.stats.get(label); if (!st) PERF.stats.set(label, st = { n: 0, ms: 0, max: 0, min: new Map() });
         st.n++; st.ms += ms; if (ms > st.max) st.max = ms;
@@ -193,14 +194,14 @@
     // Clear (operator, 2026-11-28: so readings from before a change do not mix with the ones after). The page-load
     // timeline stays: it happened once and does not come back without a reload.
     function perfClear() {
-        PERF.since = performance.now(); PERF.stats.clear(); PERF.scripts.clear(); PERF.spans.length = 0;
+        PERF.since = performance.now(); PERF.topMs = 0; PERF.stats.clear(); PERF.scripts.clear(); PERF.spans.length = 0;
         const st = PERF.stalls; st.n = 0; st.ms = 0; st.worst = 0; st.list = []; st.longest = [];
         state.counts.byType.clear();
     }
     function perfReport() {
         const mins = Math.max(1 / 60, (performance.now() - (PERF.since || PERF.start)) / 60000), m = perfMinute();
         const rows = [...PERF.stats.entries()].map(([label, st]) => ({ label, count: st.n, totalMs: Math.round(st.ms), perMinMs: +(st.ms / mins).toFixed(1), last5MinMs: Math.round([...st.min.entries()].filter(([k]) => k > m - 5).reduce((a, [, v]) => a + v, 0)), slowestMs: +st.max.toFixed(1) })).sort((a, b) => b.totalMs - a.totalMs);
-        const busy = rows.reduce((a, r) => a + r.totalMs, 0);
+        const busy = Math.round(PERF.topMs || 0); // outermost steps only: inner steps (the run summary inside a redraw) are in their own rows too
         const scripts = [...PERF.scripts.entries()].map(([name, r]) => ({ name, longFrames: r.n, totalMs: Math.round(r.ms), slowestMs: Math.round(r.max) })).sort((a, b) => b.totalMs - a.totalMs);
         return { minutes: +mins.toFixed(1), thisScript: { busyMs: busy, busyPerMinMs: +(busy / mins).toFixed(1), shareOfTime: `${(100 * busy / (mins * 60000)).toFixed(2)}%`, rows },
             page: { source: PERF.loaf ? "the browser's long-frame report" : "frame gaps (only true while the game tab is in front)", stallsOver50ms: PERF.stalls.n, stallMs: Math.round(PERF.stalls.ms), worstMs: Math.round(PERF.stalls.worst), recent: PERF.stalls.list.slice(-10).map(x => `${new Date(x.at).toLocaleTimeString()} ${x.ms} ms`), list: PERF.stalls.list.slice(), longest: PERF.stalls.longest.slice() },
@@ -372,20 +373,23 @@
     }
 
     // The script's own copy of what it takes from the game data (operator, 2026-11-28: unpacking the game's 2.6 MB copy
-    // was 170 ms at every page load). Kept with a fingerprint of the game's packed copy (its length and both ends) and the
-    // build that made it, so a game update or a new build of this script reads the game's copy again, once.
+    // was 170 ms at every page load). Kept with a fingerprint of the game's packed copy (its length and both ends) and of
+    // the code that made it (REF_CODE), so a game update or a change to that code reads the game's copy again, once.
     const REF_OWN_KEY = "mds-gamedata-v1";
+    // The code that builds the copy, as a short hash: a build that changes it reads the game's copy again; any other
+    // build keeps the copy (operator, 2026-11-28: tying it to the build number unpacked once after every install).
+    const REF_CODE = (() => { const src = String(buildRef) + String(meterAbilityInfo); let h = 7; for (let i = 0; i < src.length; i++) h = (h * 31 + src.charCodeAt(i)) | 0; return `${src.length}:${h}`; })();
     const refFingerprint = packed => `${packed.length}|${packed.slice(0, 48)}|${packed.slice(-48)}`;
     const ownGet = () => { try { if (typeof GM_getValue === "function") return GM_getValue(REF_OWN_KEY, null); } catch (_e) { /* fall through */ } try { return W.localStorage.getItem(REF_OWN_KEY); } catch (_e) { return null; } };
     const ownSet = v => { try { if (typeof GM_setValue === "function") { GM_setValue(REF_OWN_KEY, v); return; } } catch (_e) { /* fall through */ } try { W.localStorage.setItem(REF_OWN_KEY, v); } catch (_e) { /* no room: the next load unpacks again */ } };
     function refSaveOwn(fp) {
-        try { ownSet(JSON.stringify({ fp, build: BUILD, ref: Object.fromEntries(Object.entries(ref).map(([k, v]) => [k, v instanceof Set ? { __set: [...v] } : v])) })); } catch (error) { warn("could not keep a copy of the game data", error); }
+        try { ownSet(JSON.stringify({ fp, code: REF_CODE, ref: Object.fromEntries(Object.entries(ref).map(([k, v]) => [k, v instanceof Set ? { __set: [...v] } : v])) })); } catch (error) { warn("could not keep a copy of the game data", error); }
     }
     function refFromOwn(fp) {
         try {
             const text = ownGet(); if (!text) return false;
             const o = JSON.parse(text);
-            if (!o || o.fp !== fp || o.build !== BUILD || !isObj(o.ref)) return false;
+            if (!o || o.fp !== fp || o.code !== REF_CODE || !isObj(o.ref)) return false;
             for (const [k, v] of Object.entries(o.ref)) ref[k] = v && Array.isArray(v.__set) ? new Set(v.__set) : v;
             ref.source = "cache"; return !!ref.ready;
         } catch (_e) { return false; }
@@ -5035,7 +5039,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             { const lb = root.querySelector("#mds-lab-on"); lb.checked = labOn(); lb.addEventListener("change", () => labSet(lb.checked)); }
             { const ls = root.querySelector("#mds-lab-show"); ls.checked = !labHidden(); ls.addEventListener("change", () => labShow(ls.checked)); }
             { const bm = root.querySelector("#mds-bm-on"); bm.checked = bmOn(); bm.addEventListener("change", () => { try { localStorage.setItem(BM_KEY, bm.checked ? "on" : "off"); } catch (_e) { /* fine */ } renderBattleMeter(); }); }
-            setInterval(() => { try { if (!document.hidden) perfTime("battle screen, every second", () => { battleSplit(); battleKeys(); consTips(); trialGrid(); renderBattleMeter(); if (tipFor) tipPlace(); if (open && tab === "damage") renderDamage(); if (open && tab === "party") renderParty(); }); } catch (error) { warn("damage meter view", error); } }, 1000);
+            setInterval(() => { try { if (!document.hidden) perfTime("battle screen, every second", () => { perfTime("  └ battle screen: divider", battleSplit); perfTime("  └ battle screen: keys", battleKeys); perfTime("  └ battle screen: consumable tips", consTips); perfTime("  └ battle screen: trial cards", trialGrid); perfTime("  └ battle screen: meter (when changed)", meterTick); if (tipFor) tipPlace(); if (open && tab === "party") perfTime("  └ battle screen: Consumables tab", renderParty); }); } catch (error) { warn("damage meter view", error); } }, 1000);
             setInterval(() => { if (open && tab === "xp") touch(); }, 5000);
             els["mds-plan-owned"].addEventListener("change", e => { plan.owned = !!e.target.checked; savePlan(); renderPlan(); });
             root.querySelector("#mds-plan-craft").addEventListener("click", () => { const p = plan.key && planRecipe(plan.key); if (p) goToAction(p.action); });
@@ -5766,8 +5770,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         }
         // A battle message changed the meter: redraw on a frame, at most twice a second however many messages came in
         // (2026-11-28, operator's diagnostics: about five redraws a second at 4 ms each was the script's largest cost).
-        let meterFrame = 0, meterLast = 0;
+        let meterFrame = 0, meterLast = 0, meterRev = 0, meterTickKey = "";
         function meterPing() {
+            meterRev++;
             if (meterFrame || document.hidden) return;
             meterFrame = 1;
             setTimeout(() => requestAnimationFrame(() => { meterFrame = 0; meterLast = performance.now(); perfTime("meter redraw after a battle message", () => { try { renderBattleMeter(); if (open && tab === "damage") renderDamage(); } catch (error) { warn("damage meter view", error); } }); }), Math.max(0, meterLast + 500 - performance.now()));
@@ -6337,8 +6342,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function keyHours(which) { let v = NaN; try { const raw = localStorage.getItem(KEYH_KEY + which); if (raw != null && raw !== "") v = Number(raw); } catch (_e) { v = NaN; } return v >= 0 ? v : which === "red" ? 24 : 72; }
         const runwayColor = (sec, calm = "#888") => (!Number.isFinite(sec) ? calm : sec < keyHours("red") * 3600 ? "#ff6b6b" : sec < keyHours("amber") * 3600 ? "#f0a830" : calm);
         // This dungeon's average run time: this tier's runs when the record has any, else every run of the dungeon.
+        let zoneRunsMemo = null;
         function zoneRuns(zone) {
             const tier = currentTier(), d = getDerived();
+            if (zoneRunsMemo && zoneRunsMemo.d === d && zoneRunsMemo.zone === zone && zoneRunsMemo.tier === tier) return zoneRunsMemo.out;
+            const out = zoneRunsCalc(zone, tier, d); zoneRunsMemo = { d, zone, tier, out }; return out;
+        }
+        function zoneRunsCalc(zone, tier, d) {
             const runs = (d.runs || []).filter(r => r.zone === zone && (r.result === "clear" || r.result === "fail") && r.durationMs > 0);
             const mine = runs.filter(r => r.tier === tier), used = mine.length ? mine : runs;
             // Entry keys a run takes: the game charges one for every chest award, and Drop Quantity (the community
@@ -6634,6 +6644,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 return `<div class="mds-tgh" title="${esc(label)}" style="left:${(r.left - base.left - w - gap).toFixed(1)}px;top:${(r.top - base.top).toFixed(1)}px;width:${w.toFixed(1)}px;height:${r.height.toFixed(1)}px">${TG_ICONS[g.rank] ? abilityIcon(TG_ICONS[g.rank]) : ""}<b>${esc(label)}</b><span>${g.n}</span></div>`;
             }).join("");
             if (out !== tgHeadsHtml) { layer.innerHTML = out; tgHeadsHtml = out; }
+        }
+        // The every-second pass's share of the meter (2026-11-28, operator: make the battle screen's redraws cheaper).
+        function meterTick() {
+            const key = `${meterRev}|${Math.floor(Date.now() / 30000)}|${!!document.querySelector('[class*="BattlePanel_battlePanel__"]')}|${!!(bmEl && bmEl.isConnected)}|${open ? tab : ""}|${bmOn()}|${meterEnabled()}`;
+            if (key === meterTickKey || performance.now() - meterLast < 1000) { meterTickKey = key; return; }
+            meterTickKey = key; meterLast = performance.now();
+            renderBattleMeter(); if (open && tab === "damage") renderDamage();
         }
         function renderBattleMeter() {
             const host = document.querySelector('[class*="BattlePanel_battlePanel__"]');
