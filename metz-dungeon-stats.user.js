@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.25";
+    const BUILD = "2026-11-28.26";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5777,8 +5777,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                     if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { a.replaceChild(y.cloneNode(true), x); continue; }
                     if (x.nodeType === 3) { if (x.data !== y.data) x.data = y.data; continue; }
                     if (x.nodeType !== 1) continue;
-                    for (const at of [...x.attributes]) if (!y.hasAttribute(at.name)) x.removeAttribute(at.name);
-                    for (const at of y.attributes) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
+                    const xa = x.attributes, ya = y.attributes;
+                    for (let j = xa.length - 1; j >= 0; j--) { const nm = xa[j].name; if (!y.hasAttribute(nm)) x.removeAttribute(nm); }
+                    for (let j = 0; j < ya.length; j++) { const at = ya[j]; if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value); }
                     walk(x, y);
                 }
             };
@@ -6683,6 +6684,24 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             renderBattleMeter(); if (open && tab === "damage") renderDamage();
         }
         let bmStreakText = null;
+        // The battle panel's height, kept by a ResizeObserver (2026-11-28, the operator's test set: reading it right after
+        // the meter changed the page made the browser lay the page out again on every redraw, a quarter of the redraw).
+        let bmRO = null, bmROHost = null, bmHostH = 0;
+        function bmHostHeight(host) {
+            if (bmROHost !== host) {
+                if (bmRO) bmRO.disconnect(); bmRO = null; bmROHost = host; bmHostH = host.clientHeight;
+                if (typeof ResizeObserver === "function") { bmRO = new ResizeObserver(es => { for (const e of es) bmHostH = e.target.clientHeight; }); bmRO.observe(host); }
+            }
+            return bmRO ? bmHostH : host.clientHeight;
+        }
+        // The keys and consumables warning lines, kept for 5 s (their times move by the minute; counts change a few
+        // times a minute): they were worked out on every redraw.
+        let bmWarn = { at: -1e9, key: "", html: "" };
+        function bmWarnings() {
+            const key = `${currentDungeonZone() || ""}|${bmPerRun()}`, now = performance.now();
+            if (bmWarn.key !== key || now - bmWarn.at > 5000) bmWarn = { at: now, key, html: keysWarning() + consWarning() };
+            return bmWarn.html;
+        }
         function renderBattleMeter() {
             const host = battlePanel();
             if (!host || !bmOn() || !meterEnabled()) { if (bmEl && bmEl.isConnected) bmEl.remove(); bmPopClose(); document.documentElement.removeAttribute("data-mds-xp"); return; }
@@ -6716,12 +6735,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             perfAdd("  └ meter: adding the run so far", performance.now() - tq, false, tq);
             const tm = performance.now();
             if (!s) { const last = damageSessions()[0]; if (last && serverNow() - num(last.endAt || last.at) < 10 * 60e3) s = last; }
-            const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${keysWarning()}${consWarning()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button><button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="hide" title="Hide the meter here; Dungeon Stats Settings brings it back">Hide</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
+            const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${bmWarnings()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button><button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="hide" title="Hide the meter here; Dungeon Stats Settings brings it back">Hide</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
             perfAdd("  └ meter: building the markup", performance.now() - tm, false, tm);
             if (html !== bmHtml || !bmEl.firstChild) perfTime("  └ meter: updating the page", () => { morph(bmEl, html); bmHtml = html; localize(bmEl); });
             // Players' details open in a popup, so the meter is only ever its rows high. Never more than half the battle
             // panel, whose height is what the chat panel leaves (a dump 2026-11-23: window 1197 px, panel 424 px).
-            const want = `${Math.max(140, Math.round(host.clientHeight * 0.5))}px`;
+            const want = `${Math.max(140, Math.round(bmHostHeight(host) * 0.5))}px`;
             if (bmEl.style.maxHeight !== want) bmEl.style.maxHeight = want;
             if (bmPop) perfTime("  └ meter: player popup", () => bmPopRender(s)); else bmPopRender(s);
         }
