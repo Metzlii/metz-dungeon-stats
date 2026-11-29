@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.21";
+    const BUILD = "2026-11-28.22";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6304,8 +6304,18 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (splitStyle.textContent !== css) splitStyle.textContent = css;
             if (splitEl) splitEl.style.left = `calc(${splitPct == null ? 50 : splitPct}% - 5px)`;
         }
+        // The game's battle panel, kept while it stays on the page (2026-11-28, operator's diagnostics: five jobs each
+        // searched the whole page by partial class name every second). Not on the page: looked for again at most
+        // twice a second.
+        let bpEl = null, bpMissAt = 0;
+        function battlePanel() {
+            if (bpEl && bpEl.isConnected) return bpEl;
+            bpEl = null; const now = performance.now(); if (now - bpMissAt < 500) return null;
+            bpEl = document.querySelector('[class*="BattlePanel_battlePanel__"]'); if (!bpEl) bpMissAt = now; return bpEl;
+        }
+        const battleFind = sel => { const bp = battlePanel(); return bp ? bp.querySelector(sel) : null; };
         function battleSplit() {
-            const area = document.querySelector('[class*="BattlePanel_battlePanel__"] [class*="BattlePanel_battleArea__"]');
+            const area = battleFind('[class*="BattlePanel_battleArea__"]');
             if (!area) { if (splitEl && splitEl.isConnected && !splitDragging) splitEl.remove(); return; }
             if (!splitEl) {
                 splitEl = document.createElement("div"); splitEl.id = "mds-split"; splitEl.setAttribute("translate", "no");
@@ -6419,7 +6429,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // drink 1-3) with the count held and the time it lasts (operator, 2026-11-23). By slot, so nobody's two HP
         // foods have to be matched to another's one. The game's own item tooltip still opens beside it.
         function consTips() {
-            const frame = document.querySelector('[class*="BattlePanel_battlePanel__"] [class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]'); if (!frame) return;
+            const frame = battleFind('[class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]'); if (!frame) return;
             const all = state.partyCons || {}, mine = all[state.characterName] || {};
             for (const el of frame.querySelectorAll('[class*="CombatConsumable_combatConsumable"]')) {
                 const use = el.querySelector("use"), slug = use ? String(use.getAttribute("href") || use.getAttribute("xlink:href") || "").split("#")[1] : "";
@@ -6514,7 +6524,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const zone = currentDungeonZone(), dz = zone && ref.dungeons[zone];
             if (!dz) {
                 // No keys outside a dungeon; with the meter hidden or off the consumables line still needs a place.
-                const frame = document.querySelector('[class*="BattlePanel_battlePanel__"] [class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]');
+                const frame = battleFind('[class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]');
                 const w = frame && !(bmOn() && meterEnabled()) ? consWarning() : "";
                 if (!w) { if (bkEl && bkEl.isConnected) bkEl.remove(); return; }
                 if (!bkEl) { bkEl = document.createElement("div"); bkEl.id = "mds-bkeys"; bkEl.setAttribute("translate", "no"); }
@@ -6523,7 +6533,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 if (frame.previousElementSibling !== bkEl) frame.before(bkEl);
                 return;
             }
-            const cons = dz && document.querySelector('[class*="BattlePanel_battlePanel__"] [class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]');
+            const cons = dz && battleFind('[class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]');
             const base = cons && spriteBase();
             if (!cons || !base) { if (bkEl && bkEl.isConnected) bkEl.remove(); return; }
             const { used, avgMs, keysPerRun } = zoneRuns(zone);
@@ -6571,8 +6581,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // in what is left of a row starts a new one, so a class is only split when it is longer than a row. The
         // label's place is an empty ::before / ::after of a dissolved column (a cell of the grid, nothing added to
         // the game's cards); the label itself, with its icon, is drawn over that place from a layer of our own.
+        let tgGridEl = null, tgScanAt = -1e9;
         function trialGrid() {
-            const html = document.documentElement, grid = document.querySelector('[class*="BattlePanel_guildPartyArea"] [class*="MiniUnitGrid_miniUnitGrid"]');
+            const html = document.documentElement, GRID = '[class*="BattlePanel_guildPartyArea"] [class*="MiniUnitGrid_miniUnitGrid"]';
+            let grid = tgGridEl && tgGridEl.isConnected ? tgGridEl : battleFind(GRID);
+            if (!grid && performance.now() - tgScanAt > 5000) { tgScanAt = performance.now(); grid = document.querySelector(GRID); }
+            tgGridEl = grid;
             // The Export script groups the same cards from the published plan (2026-11-28); while it does, this stands down.
             if (!grid || !tgOn() || html.hasAttribute("data-mwi-export-tg")) { if (html.hasAttribute("data-mds-tg")) tgClear(); return; }
             const cols = [...grid.children].filter(el => /MiniUnitGrid_miniUnitColumn/.test(String(el.className)));
@@ -6647,13 +6661,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         }
         // The every-second pass's share of the meter (2026-11-28, operator: make the battle screen's redraws cheaper).
         function meterTick() {
-            const key = `${meterRev}|${Math.floor(Date.now() / 30000)}|${!!document.querySelector('[class*="BattlePanel_battlePanel__"]')}|${!!(bmEl && bmEl.isConnected)}|${open ? tab : ""}|${bmOn()}|${meterEnabled()}`;
+            const key = `${meterRev}|${Math.floor(Date.now() / 30000)}|${!!battlePanel()}|${!!(bmEl && bmEl.isConnected)}|${open ? tab : ""}|${bmOn()}|${meterEnabled()}`;
             if (key === meterTickKey || performance.now() - meterLast < 1000) { meterTickKey = key; return; }
             meterTickKey = key; meterLast = performance.now();
             renderBattleMeter(); if (open && tab === "damage") renderDamage();
         }
         function renderBattleMeter() {
-            const host = document.querySelector('[class*="BattlePanel_battlePanel__"]');
+            const host = battlePanel();
             if (!host || !bmOn() || !meterEnabled()) { if (bmEl && bmEl.isConnected) bmEl.remove(); bmPopClose(); document.documentElement.removeAttribute("data-mds-xp"); return; }
             // Read by the Metz Combat Sim Helper (0.7.9): while the meter shows XP/hr, its bars above the cards hide.
             if (!document.documentElement.hasAttribute("data-mds-xp")) document.documentElement.setAttribute("data-mds-xp", "1");
@@ -6670,21 +6684,24 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
             const info = [...host.children].find(c => /BattlePanel_infoArea__/.test(c.className || ""));
             if (info) { if (info.nextElementSibling !== bmEl) info.after(bmEl); } else if (bmEl.parentNode !== host) host.appendChild(bmEl);
-            let s = state.meter.snapshot(serverNow());
-            const st = state.streak;
+            let s = perfTime("  └ meter: this battle's totals", () => state.meter.snapshot(serverNow()));
+            const st = state.streak, tq = performance.now();
             if (!bmPerRun() && st) {
                 const same = !!(s && `${s.zone || "?"}|${s.tier ?? ""}` === st.key), t = JSON.parse(JSON.stringify(st));
                 if (same) { const gap = num(s.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) t.combatMs = num(t.combatMs) + gap; t.liveNew = !(t.ids || []).includes(s.battleId); meterAdd(t, s); }
                 t.live = same; s = t;
             }
+            perfAdd("  └ meter: adding the run so far", performance.now() - tq, false, tq);
+            const tm = performance.now();
             if (!s) { const last = damageSessions()[0]; if (last && serverNow() - num(last.endAt || last.at) < 10 * 60e3) s = last; }
             const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${keysWarning()}${consWarning()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button><button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="hide" title="Hide the meter here; Dungeon Stats Settings brings it back">Hide</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
-            if (html !== bmHtml || !bmEl.firstChild) { morph(bmEl, html); bmHtml = html; localize(bmEl); }
+            perfAdd("  └ meter: building the markup", performance.now() - tm, false, tm);
+            if (html !== bmHtml || !bmEl.firstChild) perfTime("  └ meter: updating the page", () => { morph(bmEl, html); bmHtml = html; localize(bmEl); });
             // Players' details open in a popup, so the meter is only ever its rows high. Never more than half the battle
             // panel, whose height is what the chat panel leaves (a dump 2026-11-23: window 1197 px, panel 424 px).
             const want = `${Math.max(140, Math.round(host.clientHeight * 0.5))}px`;
             if (bmEl.style.maxHeight !== want) bmEl.style.maxHeight = want;
-            bmPopRender(s);
+            if (bmPop) perfTime("  └ meter: player popup", () => bmPopRender(s)); else bmPopRender(s);
         }
         // One change of a change-log row, in words.
         const gearText = v => { if (!v) return t("empty"); const [h, lvl] = String(v).split("::"); return itemName(h) + (Number(lvl) > 0 ? ` +${lvl}` : ""); };
