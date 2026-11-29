@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.23";
+    const BUILD = "2026-11-28.24";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -108,6 +108,12 @@
     PERF.marks = [{ name: "this script started", t: PERF.start }];
     const perfMark = (name, extra) => { if (PERF.marks.length < 40) PERF.marks.push({ name, t: performance.now(), extra: extra || "" }); };
     try { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => perfMark("page structure ready (DOMContentLoaded)"), { once: true }); W.addEventListener("load", () => perfMark("page and its files loaded (load event)"), { once: true }); } catch (_e) { /* fine */ }
+    // A test set (operator, 2026-11-28: "a proper test set" to replay at home): from a page load on, every game message
+    // as it arrived, kept in memory until Stop and save (or 25 minutes / 60 MB), then one gzip file with the record and
+    // the live meter state. Turned on by a flag in this browser, so the reload that starts it is recorded from its start.
+    const TESTSET_KEY = "mds-testset", TESTSET_MAX_MS = 25 * 60e3, TESTSET_MAX_BYTES = 60e6;
+    let TESTSET = null, testsetSaving = false, diagExportRef = null;
+    try { const v = Number(localStorage.getItem(TESTSET_KEY)); if (v && Date.now() - v < 3600e3) TESTSET = { startedAt: Date.now(), t0: performance.now(), msgs: [], bytes: 0, dropped: 0, stopped: null }; else if (v) localStorage.removeItem(TESTSET_KEY); } catch (_e) { /* no flag */ }
     const perfMinute = () => Math.floor(performance.now() / 60000);
     function perfAdd(label, ms, top, t0) {
         if (top) { PERF.topMs = (PERF.topMs || 0) + ms; const mm = perfMinute(); PERF.topMin = PERF.topMin || new Map(); PERF.topMin.set(mm, (PERF.topMin.get(mm) || 0) + ms); }
@@ -3707,6 +3713,7 @@
         let m; try { m = JSON.parse(text); } catch (_e) { return; }
         const type = m && m.type; if (!type) return;
         msgType = type; clue({ kind: "msg", type, kb: Math.round(text.length / 1024) });
+        if (TESTSET && !TESTSET.stopped) testsetAdd(type, m, text);
         if (!PERF.sawMsg) { PERF.sawMsg = true; perfMark("first game message", type); }
         if (type === "init_client_data" || type === "init_character_data") perfMark(`game sent ${type}`, `${Math.round(text.length / 1024).toLocaleString()} KB`);
         state.counts.frames++; state.counts.byType.set(type, (state.counts.byType.get(type) || 0) + 1);
@@ -4920,7 +4927,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <h4 data-noun="items">Review</h4>
 <div class="mds-wrap"><table><thead><tr><th>Time</th><th>What the script could not settle</th><th>Details</th><th></th></tr></thead><tbody id="mds-review"></tbody></table></div>
 <h4>Diagnostics</h4>
-<div class="mds-bar"><button id="mds-diag-copy" title="Copies everything in this section as text, ready to paste into a message">Copy diagnostics</button><button id="mds-diag-save">Save diagnostics as a file</button><button id="mds-diag-clear" title="Starts the timings, freezes and message counts again from now (the page load timeline stays)">Clear diagnostics</button><span class="mds-note" id="mds-diag-msg"></span></div>
+<div class="mds-bar"><button id="mds-diag-copy" title="Copies everything in this section as text, ready to paste into a message">Copy diagnostics</button><button id="mds-diag-save">Save diagnostics as a file</button><button id="mds-diag-clear" title="Starts the timings, freezes and message counts again from now (the page load timeline stays)">Clear diagnostics</button><button id="mds-testset" title="Reloads the page and keeps every game message from the load on, then saves them with your record as one file to send for testing">Record a test set…</button><span class="mds-note" id="mds-testset-msg" translate="no"></span><span class="mds-note" id="mds-diag-msg"></span></div>
 <div id="mds-diag" class="mds-diag" translate="no"></div>
 <h4 data-noun="events">Capture log</h4>
 <div class="mds-bar">
@@ -4966,6 +4973,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 try { await navigator.clipboard.writeText(text); } catch (_e) { ok = false; }
                 root.querySelector("#mds-diag-msg").textContent = ok ? `copied (${Math.round(text.length / 1024)} KB): paste it into the message` : "the browser blocked the clipboard: use Save diagnostics as a file";
             });
+            root.querySelector("#mds-testset").addEventListener("click", () => { if (TESTSET && !TESTSET.saved) { TESTSET.stopped = TESTSET.stopped || "stopped"; testsetSave().then(() => render()); render(); } else testsetStart(); });
             root.querySelector("#mds-diag-clear").addEventListener("click", () => { perfClear(); root.querySelector("#mds-diag-msg").textContent = `cleared at ${new Date().toLocaleTimeString()}`; render(); });
             root.querySelector("#mds-diag-save").addEventListener("click", () => { const d = new Date(); download(`metz-diagnostics-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`, JSON.stringify(diagExport(), null, 1)); });
             root.querySelector("#mds-prices").addEventListener("click", () => fetchPrices(true).then(() => render()));
@@ -6818,6 +6826,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             ];
         }
         // Everything in the Diagnostics section as one object, for Copy / Save (operator, 2026-11-28).
+        diagExportRef = () => diagExport();
         function diagExport() {
             const r = perfReport();
             return { kind: "metz-dungeon-stats diagnostics", at: new Date().toISOString(), clearedAt: PERF.since ? new Date(Date.now() - (performance.now() - PERF.since)).toISOString() : null, version: VERSION, build: BUILD, browser: navigator.userAgent, language: uiLang(),
@@ -6829,6 +6838,15 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         }
         function renderDiag() {
             const host = els["mds-diag"]; if (!host) return;
+            {
+                const b = root.querySelector("#mds-testset"), msg = root.querySelector("#mds-testset-msg"), T = TESTSET;
+                const label = T && !T.saved ? (testsetSaving ? "Saving the test set…" : "Stop and save the test set") : "Record a test set…";
+                if (b && b.textContent !== label) b.textContent = label;
+                const mmss = ms => `${Math.floor(ms / 60000)}:${pad2(Math.floor(ms / 1000) % 60)}`;
+                const text = !T ? "" : T.saved ? (T.saved.error ? `test set not saved: ${T.saved.error}` : `test set saved: ${T.saved.name} (${T.saved.mb} MB)`)
+                    : `recording: ${T.msgs.length.toLocaleString()} messages · ${(T.bytes / 1e6).toFixed(1)} MB · ${mmss(performance.now() - T.t0)} of 25:00`;
+                if (msg && msg.textContent !== text) msg.textContent = text;
+            }
             const fold = host.closest("details.mds-fold");
             if (fold && !fold.__mdsDiag) { fold.__mdsDiag = true; fold.addEventListener("toggle", () => { if (fold.open) renderDiag(); }); }
             if (fold && !fold.open) return;
@@ -6916,6 +6934,42 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const frames = (await state.record.getAll("frames")).filter(f => f && (f.rule === "lab-battle" || f.type === "lab_mark")).sort((x, y) => (x.at || 0) - (y.at || 0)).slice(-3000)
             .map(f => (f.type === "lab_mark" ? f : { ...f, body: trimLabFrame(f.type, f.body) }));
         download(`metz-lab-frames-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats-lab-frames/1", version: VERSION, build: BUILD, exportedAt: serverNow(), gameVersion: ref.version, frames }));
+    }
+    function testsetAdd(type, m, text) {
+        const T = TESTSET;
+        if ((type === "chat_message_received" || type === "chat_message_updated") && !(m.message && m.message.isSystemMessage)) { T.dropped++; return; }
+        T.msgs.push({ ms: Math.round(performance.now() - T.t0), at: Date.now(), text }); T.bytes += text.length;
+        if (T.bytes > TESTSET_MAX_BYTES || performance.now() - T.t0 > TESTSET_MAX_MS) { T.stopped = T.bytes > TESTSET_MAX_BYTES ? "size" : "time"; testsetSave(); }
+    }
+    async function testsetSave() {
+        const T = TESTSET; if (!T || testsetSaving) return; testsetSaving = true; T.stopped = T.stopped || "stopped";
+        try {
+            try { localStorage.removeItem(TESTSET_KEY); } catch (_e) { /* fine */ }
+            let record = null;
+            if (state.record) {
+                await state.record.flush();
+                const [events, runs, xp, meta] = await Promise.all([state.record.getAll("events", "at"), state.record.getAll("runs"), state.record.getAll("xp"), state.record.getAll("meta")]);
+                record = { events, runs, xp, meta };
+            }
+            let gameData = null; try { gameData = W.localStorage.getItem("initClientData"); } catch (_e) { /* none */ }
+            const bundle = { schema: "metz-dungeon-stats-testset/1", version: VERSION, build: BUILD, browser: navigator.userAgent, startedAt: T.startedAt, savedAt: Date.now(), stopped: T.stopped,
+                character: { id: state.characterId, name: state.characterName }, device: DEVICE, gameVersion: ref.version, droppedChat: T.dropped,
+                settings: (() => { const o = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^mds/i.test(k) && k !== "mds-gamedata-v1") o[k] = localStorage.getItem(k); } } catch (_e) { /* fine */ } return o; })(),
+                live: { streak: state.streak, session: state.meter.session || null, meterOpen: state.meta.meterOpen || null, damagePartial: state.meta.damagePartial || null },
+                diagnostics: diagExportRef ? diagExportRef() : null,
+                gameDataPacked: gameData, record, messages: T.msgs };
+            const text = JSON.stringify(bundle);
+            let blob = new Blob([text], { type: "application/json" }), name = `metz-testset-${stamp()}.json`;
+            if (typeof CompressionStream === "function") { try { blob = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob(); name += ".gz"; } catch (_e) { /* plain JSON */ } }
+            const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+            T.saved = { name, mb: +(blob.size / 1e6).toFixed(1) };
+        } catch (error) { warn("test set could not be saved", error); T.saved = { error: String(error && error.message || error) }; }
+        finally { testsetSaving = false; }
+    }
+    function testsetStart() {
+        if (!W.confirm("Record a test set?\n\nThe page reloads, and from then on every game message is kept in memory until you press Stop and save (at most 25 minutes or 60 MB). Other players' chat is left out. The file also holds your Dungeon Stats record and settings.")) return;
+        try { localStorage.setItem(TESTSET_KEY, String(Date.now())); } catch (_e) { return; }
+        location.reload();
     }
     async function exportFrames() {
         if (!state.record) return;
