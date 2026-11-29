@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.17";
+    const BUILD = "2026-11-28.18";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -190,8 +190,15 @@
             }
         } catch (_e) { PERF.loaf = false; }
     }
+    // Clear (operator, 2026-11-28: so readings from before a change do not mix with the ones after). The page-load
+    // timeline stays: it happened once and does not come back without a reload.
+    function perfClear() {
+        PERF.since = performance.now(); PERF.stats.clear(); PERF.scripts.clear(); PERF.spans.length = 0;
+        const st = PERF.stalls; st.n = 0; st.ms = 0; st.worst = 0; st.list = []; st.longest = [];
+        state.counts.byType.clear();
+    }
     function perfReport() {
-        const mins = Math.max(1 / 60, (performance.now() - PERF.start) / 60000), m = perfMinute();
+        const mins = Math.max(1 / 60, (performance.now() - (PERF.since || PERF.start)) / 60000), m = perfMinute();
         const rows = [...PERF.stats.entries()].map(([label, st]) => ({ label, count: st.n, totalMs: Math.round(st.ms), perMinMs: +(st.ms / mins).toFixed(1), last5MinMs: Math.round([...st.min.entries()].filter(([k]) => k > m - 5).reduce((a, [, v]) => a + v, 0)), slowestMs: +st.max.toFixed(1) })).sort((a, b) => b.totalMs - a.totalMs);
         const busy = rows.reduce((a, r) => a + r.totalMs, 0);
         const scripts = [...PERF.scripts.entries()].map(([name, r]) => ({ name, longFrames: r.n, totalMs: Math.round(r.ms), slowestMs: Math.round(r.max) })).sort((a, b) => b.totalMs - a.totalMs);
@@ -4888,7 +4895,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <h4 data-noun="items">Review</h4>
 <div class="mds-wrap"><table><thead><tr><th>Time</th><th>What the script could not settle</th><th>Details</th><th></th></tr></thead><tbody id="mds-review"></tbody></table></div>
 <h4>Diagnostics</h4>
-<div class="mds-bar"><button id="mds-diag-copy" title="Copies everything in this section as text, ready to paste into a message">Copy diagnostics</button><button id="mds-diag-save">Save diagnostics as a file</button><span class="mds-note" id="mds-diag-msg"></span></div>
+<div class="mds-bar"><button id="mds-diag-copy" title="Copies everything in this section as text, ready to paste into a message">Copy diagnostics</button><button id="mds-diag-save">Save diagnostics as a file</button><button id="mds-diag-clear" title="Starts the timings, freezes and message counts again from now (the page load timeline stays)">Clear diagnostics</button><span class="mds-note" id="mds-diag-msg"></span></div>
 <div id="mds-diag" class="mds-diag" translate="no"></div>
 <h4 data-noun="events">Capture log</h4>
 <div class="mds-bar">
@@ -4934,6 +4941,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 try { await navigator.clipboard.writeText(text); } catch (_e) { ok = false; }
                 root.querySelector("#mds-diag-msg").textContent = ok ? `copied (${Math.round(text.length / 1024)} KB): paste it into the message` : "the browser blocked the clipboard: use Save diagnostics as a file";
             });
+            root.querySelector("#mds-diag-clear").addEventListener("click", () => { perfClear(); root.querySelector("#mds-diag-msg").textContent = `cleared at ${new Date().toLocaleTimeString()}`; render(); });
             root.querySelector("#mds-diag-save").addEventListener("click", () => { const d = new Date(); download(`metz-diagnostics-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`, JSON.stringify(diagExport(), null, 1)); });
             root.querySelector("#mds-prices").addEventListener("click", () => fetchPrices(true).then(() => render()));
             for (const b of root.querySelectorAll("button.mds-refresh-prices")) b.addEventListener("click", () => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = true; fetchPrices(true).then(() => render(), () => render()).then(() => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = false; }); });
@@ -6751,7 +6759,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // Everything in the Diagnostics section as one object, for Copy / Save (operator, 2026-11-28).
         function diagExport() {
             const r = perfReport();
-            return { kind: "metz-dungeon-stats diagnostics", at: new Date().toISOString(), version: VERSION, build: BUILD, browser: navigator.userAgent, language: uiLang(),
+            return { kind: "metz-dungeon-stats diagnostics", at: new Date().toISOString(), clearedAt: PERF.since ? new Date(Date.now() - (performance.now() - PERF.since)).toISOString() : null, version: VERSION, build: BUILD, browser: navigator.userAgent, language: uiLang(),
                 minutes: r.minutes, thisScript: r.thisScript,
                 freezes: { measured: r.page.source, count: r.page.stallsOver50ms, totalMs: r.page.stallMs, longestMs: r.page.worstMs, longest: r.page.longest, latest: r.page.list, load: PERF.stalls.all || [] },
                 loadSteps: PERF.marks.map(m => ({ atMs: Math.round(m.t), step: m.name, detail: m.extra || "" })),
