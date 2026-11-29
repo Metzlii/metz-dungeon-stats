@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.27";
+    const BUILD = "2026-11-28.28";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -224,6 +224,9 @@
     const fmtClock = ms => { const d = new Date(ms); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
     const fmtTime = ms => { const d = new Date(ms); return `${fmtDate(ms)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; };
     const fmtDur = ms => { if (!(ms >= 0)) return "?"; const s = Math.round(ms / 1000); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60; return h ? `${h}:${pad2(m)}:${pad2(r)}` : `${m}:${pad2(r)}`; };
+    // One number formatter, made once (2026-11-28: toLocaleString builds one on every call, about 20 times slower).
+    const NUM_FMT = (() => { try { return new Intl.NumberFormat(); } catch (_e) { return null; } })();
+    const fmtInt = v => (NUM_FMT && typeof v === "number" ? NUM_FMT.format(v) : Number(v).toLocaleString());
     const fmtCoins = n => { if (n == null) return "?"; const a = Math.abs(n); const sign = n < 0 ? "-" : ""; if (a >= 1e9) return `${sign}${(a / 1e9).toFixed(2)}b`; if (a >= 1e6) return `${sign}${(a / 1e6).toFixed(2)}m`; if (a >= 1e3) return `${sign}${(a / 1e3).toFixed(1)}k`; return `${sign}${Math.round(a)}`; };
     const parseServerTime = s => { if (!s) return null; const t = Date.parse(typeof s === "string" && s.length > 24 ? s.replace(/(\.\d{3})\d+Z$/, "$1Z") : s); return Number.isFinite(t) ? t : null; };
     const shortItem = hrid => (typeof hrid === "string" ? hrid.replace(/^\/items\//, "") : String(hrid));
@@ -1366,6 +1369,19 @@
             s.live = true; s.seq = ++seq;
             return s;
         }
+        // The battle in progress added into another total (the run so far, a fresh copy), with what snapshot() puts on
+        // its own copy: combat time and time down or out of mana up to now (2026-11-28, the operator's test set: the
+        // meter copied the battle twice a redraw). Nothing of the session is changed; a death record it shares with
+        // the total is replaced by a copy before its time down is set.
+        function addLive(t, now) {
+            if (!cur) return t;
+            meterAdd(t, cur);
+            if (battle) { const end = now != null && now - battle.lastAt < 15000 ? Math.max(now, battle.lastAt) : battle.lastAt; t.combatMs = (Number(t.combatMs) || 0) + Math.max(0, end - battle.startAt); }
+            const upTo = now != null && battle && now - battle.lastAt < 15000 ? Math.max(now, battle.lastAt) : cur.lastAt;
+            for (const [name, d] of Object.entries(down)) { const p = t.players[name]; if (!p) continue; const ms = Math.max(0, upTo - d.at); p.deadMs = (p.deadMs || 0) + ms; const log = p.deathLog || [], i = log.findIndex(x => x.at === d.rec.at && x.downMs == null); if (i >= 0) log[i] = { ...log[i], downMs: ms, open: true }; }
+            for (const [name, t0] of Object.entries(oomSince)) if (t0 != null && t.players[name]) t.players[name].oomMs = (t.players[name].oomMs || 0) + Math.min(15000, Math.max(0, upTo - t0));
+            return t;
+        }
         function restore(s) { cur = s && typeof s === "object" ? s : null; battle = null; down = {}; recent = {}; oomSince = {}; }
         // A piece of the same battle kept by an earlier page (a reload mid-run): joined to the session in progress, or
         // taken up as it when none is. Refused when the pieces overlap or belong to another battle.
@@ -1382,7 +1398,7 @@
         // Our own food, from the game's consumable messages (only our own are sent): the item and how long it heals.
         const foods = {};
         function food(name, item, at, overMs) { const l = foods[name] || (foods[name] = []); l.push({ item, at, overMs: Number(overMs) || 0 }); if (l.length > 6) l.shift(); }
-        return { newBattle, update, close, snapshot, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; } };
+        return { newBattle, update, close, snapshot, addLive, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; } };
     }
     // Adds one session's counts into another: a run stitched across a reload, or the all-seen total of a dungeon.
     function meterAdd(dst, src) {
@@ -2277,7 +2293,7 @@
         // The action queue first: battle messages keep coming while the record opens, and the damage meter and the
         // run tracker read the dungeon from the queue (0.2.1: sessions saved with no place after a reload).
         applyActions(m.characterActions);
-        if (!state.record || switched) { const t = performance.now(); await openRecord(id); perfMark("record opened", `${(state.counts.events || 0).toLocaleString()} events, ${Math.round(performance.now() - t).toLocaleString()} ms with the database waits`); }
+        if (!state.record || switched) { const t = performance.now(); await openRecord(id); perfMark("record opened", `${(state.counts.events || 0).toLocaleString()} events, ${fmtInt(Math.round(performance.now() - t))} ms with the database waits`); }
         perfTime("load: login, bag, skills and actions", () => {
         applyRows(m.characterItems, true);
         noteBuffs(m);
@@ -3723,7 +3739,7 @@
         msgType = type; clue({ kind: "msg", type, kb: Math.round(text.length / 1024) });
         if (TESTSET && !TESTSET.stopped) testsetAdd(type, m, text);
         if (!PERF.sawMsg) { PERF.sawMsg = true; perfMark("first game message", type); }
-        if (type === "init_client_data" || type === "init_character_data") perfMark(`game sent ${type}`, `${Math.round(text.length / 1024).toLocaleString()} KB`);
+        if (type === "init_client_data" || type === "init_character_data") perfMark(`game sent ${type}`, `${fmtInt(Math.round(text.length / 1024))} KB`);
         state.counts.frames++; state.counts.byType.set(type, (state.counts.byType.get(type) || 0) + 1);
         try {
             if (type === "init_client_data") { if (buildRef(m)) ref.source = "message"; return; }
@@ -5062,7 +5078,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-plan-prices").addEventListener("click", () => fetchPrices(true).then(() => render()));
             root.querySelector("#mds-plan-copy").addEventListener("click", async () => {
                 if (!lastPlanRows) return;
-                const lines = [`${it(plan.key)} × ${lastPlanWant != null ? lastPlanWant.toLocaleString() : "?"}`, ...lastPlanRows.filter(x => x.buy > 0).map(x => `- ${itemName(x.item)} × ${x.buy.toLocaleString()}${x.cost != null ? ` ≈ ${Math.round(x.cost).toLocaleString()} coins` : ""}`), `Total ≈ ${Math.round(lastPlanRows.reduce((s, x) => s + (x.buy > 0 && x.cost != null ? x.cost : 0), 0)).toLocaleString()} coins`].join("\n");
+                const lines = [`${it(plan.key)} × ${lastPlanWant != null ? lastPlanWant.toLocaleString() : "?"}`, ...lastPlanRows.filter(x => x.buy > 0).map(x => `- ${itemName(x.item)} × ${x.buy.toLocaleString()}${x.cost != null ? ` ≈ ${fmtInt(Math.round(x.cost))} coins` : ""}`), `Total ≈ ${fmtInt(Math.round(lastPlanRows.reduce((s, x) => s + (x.buy > 0 && x.cost != null ? x.cost : 0), 0)))} coins`].join("\n");
                 try { await navigator.clipboard.writeText(lines); } catch (_e) { W.prompt("Copy the shopping list:", lines); }
             });
             root.addEventListener("click", e => { const a = e.target.closest("a[data-market]"); if (a) { e.preventDefault(); goToMarket(a.dataset.market); return; } const b = e.target.closest("button[data-act=market]"); if (b) goToMarket(b.dataset.item); const by = e.target.closest("button[data-act=buy]"); if (by) openBuy(by.dataset.item, Number(by.dataset.qty)); const sh = e.target.closest("button[data-act=shop]"); if (sh) goToShop(); });
@@ -5869,7 +5885,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function meterHead(s) {
             if (!s) return "";
             const total = sessTotal(s), secs = sessSecs(s), c = s.check || {};
-            return `${meterWhere(s)} · ${esc(meterResult(s))} · ${esc(wavesText(s))} · ${esc(t("{time} in combat", { time: fmtDur(num(s.combatMs)) }))} · ${fixSlots(esc(t("{n} party damage ({dps} DPS)", { n: "\u00011\u0001", dps: "\u00012\u0001" })), [[fmtN(total), 6.2], [Math.round(total / secs).toLocaleString(), 5.2]])} · ${esc(t("checked {a} of {b} finished waves", { a: c.balanced || 0, b: c.waves || 0 }))}${c.gap ? ` · <span class="mds-flag" title="${esc(t("HP left standing or not credited, over the waves that did not check out"))}">${esc(t("{n} HP unexplained", { n: fmtN(c.gap) }))}</span>` : ""}${s.unassigned ? ` · ${esc(t("{n} not credited", { n: fmtN(s.unassigned) }))}` : ""}`;
+            return `${meterWhere(s)} · ${esc(meterResult(s))} · ${esc(wavesText(s))} · ${esc(t("{time} in combat", { time: fmtDur(num(s.combatMs)) }))} · ${fixSlots(esc(t("{n} party damage ({dps} DPS)", { n: "\u00011\u0001", dps: "\u00012\u0001" })), [[fmtN(total), 6.2], [fmtInt(Math.round(total / secs)), 5.2]])} · ${esc(t("checked {a} of {b} finished waves", { a: c.balanced || 0, b: c.waves || 0 }))}${c.gap ? ` · <span class="mds-flag" title="${esc(t("HP left standing or not credited, over the waves that did not check out"))}">${esc(t("{n} HP unexplained", { n: fmtN(c.gap) }))}</span>` : ""}${s.unassigned ? ` · ${esc(t("{n} not credited", { n: fmtN(s.unassigned) }))}` : ""}`;
         }
         // The battle meter's head, short (operator, 2026-11-23: the long line was too wordy): the party's damage and DPS
         // beside the title, then the place and the time in combat, and the check as a badge whose tooltip says the rest.
@@ -5878,7 +5894,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const span = s.streak || s.aggregate ? meterResult(s) : `${wavesText(s)}${s.stitched ? ", " + t("stitched after a reload") : ""}${s.live ? "" : `, ${meterResult(s)}`}`;
             const tip = `${span}. ${t("Checked {a} of {b} finished waves: every monster seen at 0 HP and every point credited to a player.", { a: c.balanced || 0, b: c.waves || 0 })}${c.gap ? " " + t("{n} HP unexplained.", { n: fmtN(c.gap) }) : ""}${s.unassigned ? " " + t("{n} not credited.", { n: fmtN(s.unassigned) }) : ""}`;
             const ok = !c.gap && !s.unassigned;
-            return { total: fmtN(total), dps: Math.round(total / secs).toLocaleString(), line: `${meterWhere(s)} · <span title="${esc(t("Time in combat the meter has counted"))}">${fmtDur(num(s.combatMs))}</span>${s.live || s.streak ? "" : ` · ${esc(meterResult(s))}`}`, badge: `<span class="mds-check${ok ? "" : " bad"}" title="${esc(tip)}">${ok ? "✓" : "!"} ${c.balanced || 0}/${c.waves || 0}</span>` };
+            return { total: fmtN(total), dps: fmtInt(Math.round(total / secs)), line: `${meterWhere(s)} · <span title="${esc(t("Time in combat the meter has counted"))}">${fmtDur(num(s.combatMs))}</span>${s.live || s.streak ? "" : ` · ${esc(meterResult(s))}`}`, badge: `<span class="mds-check${ok ? "" : " bad"}" title="${esc(tip)}">${ok ? "✓" : "!"} ${c.balanced || 0}/${c.waves || 0}</span>` };
         }
         // A player's XP/hr for the battle meter: the total, and a tooltip with each skill (and, for our own character,
         // the time to the next level from the game's own totals).
@@ -5906,8 +5922,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             { k: "xp", label: "XP/hr", title: "Experience per hour, all skills; hover a value for each skill", xpOnly: true, val: p => (partyXp(p.name) || { total: 0 }).total, cell: p => { const x = partyXp(p.name); return x ? `<td class="n" data-mds-tip="${esc(x.tip)}">${fmtCoins(x.total)}</td>` : `<td class="n">–</td>`; } },
             { k: "dealt", label: "Damage", left: true, val: p => p.dealt, cell: (p, c) => `<td class="mds-mbar"><span class="fill" style="width:${c.top > 0 ? (100 * p.dealt / c.top).toFixed(1) : 0}%"></span><span class="v">${fmtN(p.dealt)}</span></td>` },
             { k: "share", label: "Share", val: p => p.dealt, cell: (p, c) => `<td class="n">${pct1(p.dealt, c.total)}</td>` },
-            { k: "dps", label: "DPS", val: p => p.dealt, cell: (p, c) => `<td class="n">${Math.round(p.dealt / c.secs).toLocaleString()}</td>` },
-            { k: "edps", label: "eDPS", title: "Effective DPS, an estimate: this player's damage, less what the other players' buffs, debuffs and auras added to it, plus what theirs added to the others, per second. The column adds up to the party's DPS", val: p => edpsOf(p), cell: p => `<td class="n">${Math.round(edpsOf(p)).toLocaleString()}</td>` },
+            { k: "dps", label: "DPS", val: p => p.dealt, cell: (p, c) => `<td class="n">${fmtInt(Math.round(p.dealt / c.secs))}</td>` },
+            { k: "edps", label: "eDPS", title: "Effective DPS, an estimate: this player's damage, less what the other players' buffs, debuffs and auras added to it, plus what theirs added to the others, per second. The column adds up to the party's DPS", val: p => edpsOf(p), cell: p => `<td class="n">${fmtInt(Math.round(edpsOf(p)))}</td>` },
             { k: "crit", label: "Crit rate", title: "Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here", val: p => (p.critable > 0 ? (p.crits || 0) / p.critable : -1), cell: p => `<td class="n">${p.critable > 0 ? pct1(p.crits || 0, p.critable) : "–"}</td>` },
             { k: "taken", label: "Taken", val: p => p.taken, cell: p => `<td class="n">${fmtN(p.taken)}</td>` },
             { k: "healDone", label: "Healing done", title: "What this player's heal abilities and Life Drain restored", val: p => p.healDone, cell: p => `<td class="n">${fmtN(p.healDone)}</td>` },
@@ -6102,7 +6118,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // The total line (operator, 2026-11-24). Ctrl+click one of its figures: that column for every player, highest
             // first, as one line in the party chat's input.
             const sumOf = c => players.reduce((x, q) => x + num(c.val(q)), 0);
-            const totCell = c => { const v = c.k === "share" ? (total > 0 ? "100.0%" : "–") : c.k === "dealt" ? fmtN(total) : c.k === "dps" ? Math.round(total / secs).toLocaleString() : c.k === "edps" ? Math.round(sumOf(c)).toLocaleString() : c.k === "xp" ? fmtCoins(sumOf(c)) : c.k === "deaths" ? String(sumOf(c)) : c.k === "crit" ? (players.some(q => q.critable > 0) ? pct1(players.reduce((x, q) => x + num(q.crits), 0), players.reduce((x, q) => x + num(q.critable), 0)) : "–") : fmtN(sumOf(c)); return `<td class="${c.left ? "" : "n"}" data-mtot="${c.k}" title="${esc(t("Ctrl+click: every player's figure, in order, to the chat box"))}">${v}</td>`; };
+            const totCell = c => { const v = c.k === "share" ? (total > 0 ? "100.0%" : "–") : c.k === "dealt" ? fmtN(total) : c.k === "dps" ? fmtInt(Math.round(total / secs)) : c.k === "edps" ? fmtInt(Math.round(sumOf(c))) : c.k === "xp" ? fmtCoins(sumOf(c)) : c.k === "deaths" ? String(sumOf(c)) : c.k === "crit" ? (players.some(q => q.critable > 0) ? pct1(players.reduce((x, q) => x + num(q.crits), 0), players.reduce((x, q) => x + num(q.critable), 0)) : "–") : fmtN(sumOf(c)); return `<td class="${c.left ? "" : "n"}" data-mtot="${c.k}" title="${esc(t("Ctrl+click: every player's figure, in order, to the chat box"))}">${v}</td>`; };
             const foot = players.length > 1 ? `<tfoot><tr class="mds-mtotal"><td>${esc(t("Total"))}</td>${cols.map(totCell).join("")}</tr></tfoot>` : "";
             return `<table class="mds-meter"><thead><tr><th data-mcol="name" class="${sortCls("name").trim()}"${wd("name")}>Player <span class="mds-hint">· click for details</span>${grip}</th>${cols.map(c => `<th draggable="true" data-mcol="${c.k}" class="${c.left ? "" : "n"}${sortCls(c.k)}"${c.title ? ` title="${esc(c.title)}"` : ""}${c.left ? "" : wd(c.k)}>${c.label}${c.left ? "" : grip}</th>`).join("")}</tr></thead><tbody>${rows}</tbody>${foot}</table>`;
         }
@@ -6125,7 +6141,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // Drinks are one row (operator, 2026-11-23: the table was getting busy), open on a click into each drink.
             // A drink only ever helps the one drinking it, so its rows do not open into players.
             const isDrink = k => /^\/items\//.test(k), drinks = abs.filter(([k]) => isDrink(k));
-            const tail = v => `<td class="n">${v.add > 0 ? `≈ ${fmtN(v.add)}` : "–"}</td><td class="n">${v.add > 0 ? `≈ ${Math.round(v.add / secs).toLocaleString()}` : "–"}</td><td class="n">${v.prev > 0 ? `≈ ${fmtN(v.prev)}` : "–"}</td>`;
+            const tail = v => `<td class="n">${v.add > 0 ? `≈ ${fmtN(v.add)}` : "–"}</td><td class="n">${v.add > 0 ? `≈ ${fmtInt(Math.round(v.add / secs))}` : "–"}</td><td class="n">${v.prev > 0 ? `≈ ${fmtN(v.prev)}` : "–"}</td>`;
             const drinkRow = () => {
                 const each = drinks.map(([k, a]) => ({ k, add: Object.values(a.addedBy || {}).reduce((x, v) => x + v, 0), prev: num(a.prevented) })).filter(x => x.add > 0 || x.prev > 0).sort((x, y) => y.add - x.add);
                 if (!each.length) return [];
@@ -6145,11 +6161,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const addTot = Object.values(addBy).reduce((x, v) => x + v, 0), prevBy = a.preventedBy || {};
                 sumAdd += addTot; sumPrev += num(a.prevented);
                 const who = [...new Set([...Object.keys(addBy), ...Object.keys(prevBy)])].map(nm => [nm, addBy[nm] || 0, prevBy[nm] || 0]).filter(x => x[1] > 0 || x[2] > 0).sort((x, y) => (y[1] + y[2]) - (x[1] + x[2])), id = `abilities|${k}`, isOpen = who.length > 0 && metSubs.has(id);
-                const main = `<tr${who.length ? ` class="mds-subhead${isOpen ? " open" : ""}" data-sub="${esc(id)}" title="${esc(t("Click for which players it was for"))}"` : ""}><td translate="no">${meterKeyIcon(k)}${esc(meterKeyName(k))}</td><td class="n">${fmtN(a.dmg)}</td><td class="n">${pct1(a.dmg, p.dealt)}</td><td class="n">${Math.round(a.dmg / secs).toLocaleString()}</td><td class="n">${a.casts || "–"}</td><td class="n">${a.hits || 0}</td><td class="n">${a.misses || 0}</td><td class="n">${(a.hits || 0) + (a.misses || 0) > 0 ? pct1(a.hits || 0, (a.hits || 0) + (a.misses || 0)) : "–"}</td><td class="n">${a.critable > 0 ? pct1(a.crits || 0, a.critable) : "–"}</td><td class="n">${a.heal ? fmtN(a.heal) : "–"}</td><td class="n">${upOf(k)}</td><td class="n">${addTot > 0 ? `≈ ${fmtN(addTot)}` : "–"}</td><td class="n">${addTot > 0 ? `≈ ${Math.round(addTot / secs).toLocaleString()}` : "–"}</td><td class="n">${a.prevented > 0 ? `≈ ${fmtN(a.prevented)}` : "–"}</td></tr>`;
-                return isOpen ? main + who.map(([name, v, pv]) => `<tr class="mds-subrow"><td translate="no">${esc(name)}</td>${"<td></td>".repeat(10)}<td class="n">${v > 0 ? `≈ ${fmtN(v)}` : "–"}</td><td class="n">${v > 0 ? `≈ ${Math.round(v / secs).toLocaleString()}` : "–"}</td><td class="n">${pv > 0 ? `≈ ${fmtN(pv)}` : "–"}</td></tr>`).join("") : main;
+                const main = `<tr${who.length ? ` class="mds-subhead${isOpen ? " open" : ""}" data-sub="${esc(id)}" title="${esc(t("Click for which players it was for"))}"` : ""}><td translate="no">${meterKeyIcon(k)}${esc(meterKeyName(k))}</td><td class="n">${fmtN(a.dmg)}</td><td class="n">${pct1(a.dmg, p.dealt)}</td><td class="n">${fmtInt(Math.round(a.dmg / secs))}</td><td class="n">${a.casts || "–"}</td><td class="n">${a.hits || 0}</td><td class="n">${a.misses || 0}</td><td class="n">${(a.hits || 0) + (a.misses || 0) > 0 ? pct1(a.hits || 0, (a.hits || 0) + (a.misses || 0)) : "–"}</td><td class="n">${a.critable > 0 ? pct1(a.crits || 0, a.critable) : "–"}</td><td class="n">${a.heal ? fmtN(a.heal) : "–"}</td><td class="n">${upOf(k)}</td><td class="n">${addTot > 0 ? `≈ ${fmtN(addTot)}` : "–"}</td><td class="n">${addTot > 0 ? `≈ ${fmtInt(Math.round(addTot / secs))}` : "–"}</td><td class="n">${a.prevented > 0 ? `≈ ${fmtN(a.prevented)}` : "–"}</td></tr>`;
+                return isOpen ? main + who.map(([name, v, pv]) => `<tr class="mds-subrow"><td translate="no">${esc(name)}</td>${"<td></td>".repeat(10)}<td class="n">${v > 0 ? `≈ ${fmtN(v)}` : "–"}</td><td class="n">${v > 0 ? `≈ ${fmtInt(Math.round(v / secs))}` : "–"}</td><td class="n">${pv > 0 ? `≈ ${fmtN(pv)}` : "–"}</td></tr>`).join("") : main;
             }).concat(drinkRow());
             const totAb = abs.filter(([k]) => !TALISMAN_ROWS[k]).reduce((x, [, r]) => ({ uses: x.uses + num(r.casts), hits: x.hits + num(r.hits), misses: x.misses + num(r.misses), heal: x.heal + num(r.heal) }), { uses: 0, hits: 0, misses: 0, heal: 0 });
-            const footAb = abs.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.dealt)}</td><td class="n">${p.dealt > 0 ? "100.0%" : "–"}</td><td class="n">${Math.round(p.dealt / secs).toLocaleString()}</td><td class="n">${totAb.uses || "–"}</td><td class="n">${totAb.hits}</td><td class="n">${totAb.misses}</td><td class="n">${totAb.hits + totAb.misses > 0 ? pct1(totAb.hits, totAb.hits + totAb.misses) : "–"}</td><td class="n">${p.critable > 0 ? pct1(p.crits || 0, p.critable) : "–"}</td><td class="n">${totAb.heal ? fmtN(totAb.heal) : "–"}</td><td class="n">–</td>${tail({ add: sumAdd, prev: sumPrev })}</tr>` : "";
+            const footAb = abs.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.dealt)}</td><td class="n">${p.dealt > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.dealt / secs))}</td><td class="n">${totAb.uses || "–"}</td><td class="n">${totAb.hits}</td><td class="n">${totAb.misses}</td><td class="n">${totAb.hits + totAb.misses > 0 ? pct1(totAb.hits, totAb.hits + totAb.misses) : "–"}</td><td class="n">${p.critable > 0 ? pct1(p.crits || 0, p.critable) : "–"}</td><td class="n">${totAb.heal ? fmtN(totAb.heal) : "–"}</td><td class="n">–</td>${tail({ add: sumAdd, prev: sumPrev })}</tr>` : "";
             const healName = k => k === "regen" ? t("Regeneration, food and passives") : k.includes(": ") ? t("{name}'s {ability}", { name: k.slice(0, k.indexOf(": ")), ability: meterKeyName(k.slice(k.indexOf(": ") + 2)) }) : meterKeyName(k);
             const cnt = (o, k) => (o && o[k] != null ? Number(o[k]).toLocaleString() : "–");
             // Damage taken and healing, the abilities' format: a folded header with the total, open on a click.
@@ -6163,16 +6179,16 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const anyTaken = !!(p.takenSub && Object.keys(p.takenSub).length), anyHeal = !!(p.healSub && Object.keys(p.healSub).length);
             const taken = Object.entries(p.takenBy || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => {
                 const subs = withOld(p.takenSub && p.takenSub[k], v, anyTaken, { hits: 0, misses: 0 }), id = `taken|${k}`;
-                const row = head("taken", k, monsters[k] ? gameName("monsterNames", monsters[k], k) : k === "Own actions (HP cost)" || k === "Damage over time" ? t(k) : k, monsterIcon(monsters[k]), `<td class="n">${fmtN(v)}</td><td class="n">${pct1(v, p.taken)}</td><td class="n">${Math.round(v / secs).toLocaleString()}</td><td class="n">${cnt(p.takenHits, k)}</td><td class="n">${p.takenHits && p.takenHits[k] != null ? Number((p.takenMiss || {})[k] || 0).toLocaleString() : "–"}</td>`, subs);
+                const row = head("taken", k, monsters[k] ? gameName("monsterNames", monsters[k], k) : k === "Own actions (HP cost)" || k === "Damage over time" ? t(k) : k, monsterIcon(monsters[k]), `<td class="n">${fmtN(v)}</td><td class="n">${pct1(v, p.taken)}</td><td class="n">${fmtInt(Math.round(v / secs))}</td><td class="n">${cnt(p.takenHits, k)}</td><td class="n">${p.takenHits && p.takenHits[k] != null ? Number((p.takenMiss || {})[k] || 0).toLocaleString() : "–"}</td>`, subs);
                 if (!subs || !metSubs.has(id)) return row;
-                return row + Object.entries(subs).sort((a, b) => b[1].amt - a[1].amt || b[1].misses - a[1].misses).map(([sk, r]) => `<tr class="mds-subrow"><td translate="no">${takenSubIcon(sk)}${esc(takenSubName(sk))}</td><td class="n">${fmtN(r.amt)}</td><td class="n">${pct1(r.amt, p.taken)}</td><td class="n">${Math.round(r.amt / secs).toLocaleString()}</td><td class="n">${(r.hits || 0).toLocaleString()}</td><td class="n">${(r.misses || 0).toLocaleString()}</td></tr>`).join("");
+                return row + Object.entries(subs).sort((a, b) => b[1].amt - a[1].amt || b[1].misses - a[1].misses).map(([sk, r]) => `<tr class="mds-subrow"><td translate="no">${takenSubIcon(sk)}${esc(takenSubName(sk))}</td><td class="n">${fmtN(r.amt)}</td><td class="n">${pct1(r.amt, p.taken)}</td><td class="n">${fmtInt(Math.round(r.amt / secs))}</td><td class="n">${(r.hits || 0).toLocaleString()}</td><td class="n">${(r.misses || 0).toLocaleString()}</td></tr>`).join("");
             });
             const healIcon = k => { const h = k.includes(": ") ? k.slice(k.indexOf(": ") + 2) : k; return h === "bloom" ? icon("/items/blooming_trident") : meterKeyIcon(h); };
             const healed = Object.entries(p.healBy || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => {
                 const subs = (p.healSub && p.healSub[k]) || k === "regen" ? withOld(p.healSub && p.healSub[k], v, anyHeal, { n: 0 }) : null, id = `healed|${k}`;
-                const row = head("healed", k, healName(k), healIcon(k), `<td class="n">${fmtN(v)}</td><td class="n">${pct1(v, p.healed)}</td><td class="n">${Math.round(v / secs).toLocaleString()}</td><td class="n">${cnt(p.healHits, k)}</td>`, subs);
+                const row = head("healed", k, healName(k), healIcon(k), `<td class="n">${fmtN(v)}</td><td class="n">${pct1(v, p.healed)}</td><td class="n">${fmtInt(Math.round(v / secs))}</td><td class="n">${cnt(p.healHits, k)}</td>`, subs);
                 if (!subs || !metSubs.has(id)) return row;
-                return row + Object.entries(subs).sort((a, b) => b[1].amt - a[1].amt).map(([sk, r]) => `<tr class="mds-subrow"><td translate="no">${healSubIcon(sk)}${esc(healSubName(sk))}</td><td class="n">${fmtN(r.amt)}</td><td class="n">${pct1(r.amt, p.healed)}</td><td class="n">${Math.round(r.amt / secs).toLocaleString()}</td><td class="n">${(r.n || 0).toLocaleString()}</td></tr>`).join("");
+                return row + Object.entries(subs).sort((a, b) => b[1].amt - a[1].amt).map(([sk, r]) => `<tr class="mds-subrow"><td translate="no">${healSubIcon(sk)}${esc(healSubName(sk))}</td><td class="n">${fmtN(r.amt)}</td><td class="n">${pct1(r.amt, p.healed)}</td><td class="n">${fmtInt(Math.round(r.amt / secs))}</td><td class="n">${(r.n || 0).toLocaleString()}</td></tr>`).join("");
             });
             // Mana (0.2.8): spent by ability, gained by kind. Absent on sessions saved before it was recorded.
             const manaName = k => k === "regen" ? t("Regeneration (every 10 s)") : k === "food" ? t("Food and drinks") : k === "other" ? t("Other (unidentified)") : k === "leech" ? t("Mana leech") : meterKeyName(k);
@@ -6199,7 +6215,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             });
             const deathsHtml = fold2("deaths", t("Deaths {n}", { n: p.deaths || 0 }), p.deaths ? t("down for {time}", { time: fmtDur(p.deadMs || 0) }) : t("none in this fight"), deathRows.length || !p.deaths ? deathRows : [`<tr><td colspan="7">${esc(t("Recorded before deaths were detailed (update 0.2.12)"))}</td></tr>`], `<th>When</th><th class="n">Wave</th><th>Killed by</th><th>With</th><th class="n">Hit</th><th class="n" title="HP just before the killing hit">HP before</th><th class="n" title="Until the player was above 0 HP again">Down for</th>`);
             const oomHtml = (p.oomMs || 0) >= 1000 ? `<p class="mds-note${oomShown(p, secs) ? " mds-oom" : ""}">${esc(oomText(p, secs))}</p>` : "";
-            return `${fold("abilities", "Damage dealt", p.dealt, rowList, `<th>Ability</th><th class="n">Damage</th><th class="n">Share</th><th class="n">DPS</th><th class="n" title="Times used. Parry, thorns and damage over time are not cast">Uses</th><th class="n" title="Enemies hit: an area ability counts each enemy it hits">Hits</th><th class="n">Misses</th><th class="n" title="Hits out of hits and misses">Accuracy</th><th class="n" title="Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here">Crit rate</th><th class="n">Healing</th><th class="n" title="Share of the fight this ability's buff was on the player, from the game's buff list at each wave start and the casts between. For a debuff: the share with a living monster carrying it, kept from the casts that hit">Uptime</th><th class="n" title="An estimate: the damage this ability's buff or debuff added to the hits it was on, the whole party's for an aura or a debuff, by the game's damage formula. Gross: the cast's time and mana are not taken off. A speed buff is counted by the time it saved: more auto attacks or no-cooldown casts, and with a Ripple weapon the cooldown casts those bring">Added</th><th class="n" title="Effective DPS: the Added figure per second of the fight">eDPS</th><th class="n" title="An estimate: the damage this ability's defensive buff, or its debuff on a monster, kept off the players. A dodged attack counts for that attack's average damage so far">Prevented</th>`, "ability", "abilities", footAb)}${fold("taken", "Damage taken", p.taken, taken, `<th>Source</th><th class="n">Damage</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Attacks or ticks that took HP">Hits</th><th class="n" title="Attacks that took no HP: missed, dodged or blocked">Misses</th>`, "source", "sources", taken.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.taken)}</td><td class="n">${p.taken > 0 ? "100.0%" : "–"}</td><td class="n">${Math.round(p.taken / secs).toLocaleString()}</td><td class="n">${Object.values(p.takenHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td><td class="n">${Object.values(p.takenMiss || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${fold("healed", "Healed", p.healed, healed, `<th>Source</th><th class="n">Healing</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Times this source restored HP">Times</th>`, "source", "sources", healed.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.healed)}</td><td class="n">${p.healed > 0 ? "100.0%" : "–"}</td><td class="n">${Math.round(p.healed / secs).toLocaleString()}</td><td class="n">${Object.values(p.healHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${deathsHtml}${manaHtml}${oomHtml}`;
+            return `${fold("abilities", "Damage dealt", p.dealt, rowList, `<th>Ability</th><th class="n">Damage</th><th class="n">Share</th><th class="n">DPS</th><th class="n" title="Times used. Parry, thorns and damage over time are not cast">Uses</th><th class="n" title="Enemies hit: an area ability counts each enemy it hits">Hits</th><th class="n">Misses</th><th class="n" title="Hits out of hits and misses">Accuracy</th><th class="n" title="Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here">Crit rate</th><th class="n">Healing</th><th class="n" title="Share of the fight this ability's buff was on the player, from the game's buff list at each wave start and the casts between. For a debuff: the share with a living monster carrying it, kept from the casts that hit">Uptime</th><th class="n" title="An estimate: the damage this ability's buff or debuff added to the hits it was on, the whole party's for an aura or a debuff, by the game's damage formula. Gross: the cast's time and mana are not taken off. A speed buff is counted by the time it saved: more auto attacks or no-cooldown casts, and with a Ripple weapon the cooldown casts those bring">Added</th><th class="n" title="Effective DPS: the Added figure per second of the fight">eDPS</th><th class="n" title="An estimate: the damage this ability's defensive buff, or its debuff on a monster, kept off the players. A dodged attack counts for that attack's average damage so far">Prevented</th>`, "ability", "abilities", footAb)}${fold("taken", "Damage taken", p.taken, taken, `<th>Source</th><th class="n">Damage</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Attacks or ticks that took HP">Hits</th><th class="n" title="Attacks that took no HP: missed, dodged or blocked">Misses</th>`, "source", "sources", taken.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.taken)}</td><td class="n">${p.taken > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.taken / secs))}</td><td class="n">${Object.values(p.takenHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td><td class="n">${Object.values(p.takenMiss || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${fold("healed", "Healed", p.healed, healed, `<th>Source</th><th class="n">Healing</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Times this source restored HP">Times</th>`, "source", "sources", healed.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.healed)}</td><td class="n">${p.healed > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.healed / secs))}</td><td class="n">${Object.values(p.healHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${deathsHtml}${manaHtml}${oomHtml}`;
         }
         let dmgPick = "live", dmgHtml = "", dmgSessKey = "";
         // Ctrl+click (Cmd on a Mac) on a table row, the meters' player rows included (operator, 2026-11-23): the row as
@@ -6286,7 +6302,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 dmgSessKey = sessKey;
                 els["mds-dmg-sessions"].innerHTML = list.map(e => {
                     const total = sessTotal(e), mine = e.players && e.players[me] ? e.players[me].dealt : null, c = e.check || {};
-                    return `<tr data-sid="${esc(e.id)}" class="${e.id === dmgPick ? "sel" : ""}"><td class="t">${fmtTime(num(e.endAt || e.at))}</td><td class="t">${meterWhere(e)}</td><td>${esc(meterResult(e))}</td><td>${fmtDur(num(e.combatMs))}</td><td>${e.waves}</td><td>${fmtN(total)}</td><td>${Math.round(total / sessSecs(e)).toLocaleString()}</td><td>${mine == null ? "–" : fmtN(mine)}</td><td>${mine == null ? "–" : pct1(mine, total)}</td><td>${c.balanced || 0}/${c.waves || 0}</td></tr>`;
+                    return `<tr data-sid="${esc(e.id)}" class="${e.id === dmgPick ? "sel" : ""}"><td class="t">${fmtTime(num(e.endAt || e.at))}</td><td class="t">${meterWhere(e)}</td><td>${esc(meterResult(e))}</td><td>${fmtDur(num(e.combatMs))}</td><td>${e.waves}</td><td>${fmtN(total)}</td><td>${fmtInt(Math.round(total / sessSecs(e)))}</td><td>${mine == null ? "–" : fmtN(mine)}</td><td>${mine == null ? "–" : pct1(mine, total)}</td><td>${c.balanced || 0}/${c.waves || 0}</td></tr>`;
                 }).join("") || `<tr><td colspan="10" class="t">No sessions saved yet.</td></tr>`;
                 changed.push(els["mds-dmg-sessions"]);
             }
@@ -6346,7 +6362,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 document.body.appendChild(bmPop);
             }
             const p = s && s.players && s.players[bmPopName], secs = sessSecs(s), total = sessTotal(s);
-            const sub = p ? fixSlots(esc(t("{dmg} damage · {share} of the party · {dps} DPS · {taken} taken · {healed} healed", { dmg: "\u00011\u0001", share: "\u00012\u0001", dps: "\u00013\u0001", taken: "\u00014\u0001", healed: "\u00015\u0001" })), [[fmtN(p.dealt), 6.2], [pct1(p.dealt, total), 5.2], [Math.round(p.dealt / secs).toLocaleString(), 5.2], [fmtN(p.taken), 5.4], [fmtN(p.healed), 5.4]]) + esc(p.deaths ? " · " + t(p.deaths === 1 ? "{n} death" : "{n} deaths", { n: p.deaths }) : "") : "";
+            const sub = p ? fixSlots(esc(t("{dmg} damage · {share} of the party · {dps} DPS · {taken} taken · {healed} healed", { dmg: "\u00011\u0001", share: "\u00012\u0001", dps: "\u00013\u0001", taken: "\u00014\u0001", healed: "\u00015\u0001" })), [[fmtN(p.dealt), 6.2], [pct1(p.dealt, total), 5.2], [fmtInt(Math.round(p.dealt / secs)), 5.2], [fmtN(p.taken), 5.4], [fmtN(p.healed), 5.4]]) + esc(p.deaths ? " · " + t(p.deaths === 1 ? "{n} death" : "{n} deaths", { n: p.deaths }) : "") : "";
             const html = `<div class="mds-pop-card" role="dialog" aria-label="${esc(bmPopName)}'s damage" style="transform:translate(${bmPopPos.x}px,${bmPopPos.y}px);${bmPopSize.w ? `width:${bmPopSize.w};` : ""}${bmPopSize.h ? `height:${bmPopSize.h};` : ""}"><div class="mds-pop-head"><strong translate="no">${esc(bmPopName)}</strong><small>${sub}</small><button type="button" data-pop="close" title="Close (Esc)">×</button></div>${p ? meterDetail(p, secs, s) : `<p>Nothing for ${esc(bmPopName)} in this session.</p>`}</div>`;
             if (html !== bmPopHtml) { morph(bmPop, html); bmPopHtml = html; localize(bmPop); }
             bmPop.hidden = false;
@@ -6539,7 +6555,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const names = [...new Set([...Object.keys(all), ...Object.keys(pk || {})])];
             const time = sec => `<small style="color:${sec == null ? "#888" : runwayColor(sec, "#8fa3b0")}">${sec == null ? "–" : runwayText(sec)}</small>`;
             // A day of it (operator, 2026-11-23): the number used a day at the tracked rate and its cost at the ask.
-            const perDayText = v => (v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1));
+            const perDayText = v => (v >= 10 ? fmtInt(Math.round(v)) : v.toFixed(1));
             const daily = (perDay, price) => (perDay == null ? "" : `<small style="color:#8fa3b0">${esc(t("{n}/day", { n: perDayText(perDay) }))}${price != null ? " · " + fmtCoins(perDay * price) : ""}</small>`);
             const keyItem = inDungeon ? ref.dungeons[zone].keyItem : null, keyNow = keyItem && askOf(keyItem) == null ? recipePriceNow(keyItem) : null;
             // Entry keys at each player's crafted cost; the key's own ask only when a material has none.
@@ -6765,16 +6781,17 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
             const info = [...host.children].find(c => /BattlePanel_infoArea__/.test(c.className || ""));
             if (info) { if (info.nextElementSibling !== bmEl) info.after(bmEl); } else if (bmEl.parentNode !== host) host.appendChild(bmEl);
-            let s = perfTime("  └ meter: this battle's totals", () => state.meter.snapshot(serverNow()));
-            const st = state.streak, tq = performance.now();
-            if (!bmPerRun() && st) {
+            const st = state.streak, streakView = !bmPerRun() && !!st, live0 = state.meter.session;
+            let s = streakView ? live0 : perfTime("  └ meter: this battle's totals", () => state.meter.snapshot(serverNow()));
+            const tq = performance.now();
+            if (streakView) {
                 // The run so far as text, made once per change of it (a battle's end), not on every redraw (2026-11-28,
                 // operator's diagnostics: this copy was half the meter's time). Each redraw still reads a fresh copy,
                 // since the current battle is added into it.
                 const stKey = `${st.key}|${st.lastAt}|${st.waves}|${st.runs}|${(st.ids || []).length}`;
                 if (!bmStreakText || bmStreakText.st !== st || bmStreakText.key !== stKey) bmStreakText = { st, key: stKey, text: JSON.stringify(st) };
                 const same = !!(s && `${s.zone || "?"}|${s.tier ?? ""}` === st.key), t = JSON.parse(bmStreakText.text);
-                if (same) { const gap = num(s.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) t.combatMs = num(t.combatMs) + gap; t.liveNew = !(t.ids || []).includes(s.battleId); meterAdd(t, s); }
+                if (same) { const gap = num(s.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) t.combatMs = num(t.combatMs) + gap; t.liveNew = !(t.ids || []).includes(s.battleId); state.meter.addLive(t, serverNow()); }
                 t.live = same; s = t;
             }
             perfAdd("  └ meter: adding the run so far", performance.now() - tq, false, tq);
@@ -6792,7 +6809,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // One change of a change-log row, in words.
         const gearText = v => { if (!v) return t("empty"); const [h, lvl] = String(v).split("::"); return itemName(h) + (Number(lvl) > 0 ? ` +${lvl}` : ""); };
         const slotText = loc => { const sl = String(loc).split("/").pop().replace(/_/g, " "); return sl.charAt(0).toUpperCase() + sl.slice(1); };
-        const statText = v => (Math.abs(v) < 10 && v % 1 ? Number(v.toFixed(4)).toString() : Math.round(v).toLocaleString());
+        const statText = v => (Math.abs(v) < 10 && v % 1 ? Number(v.toFixed(4)).toString() : fmtInt(Math.round(v)));
         function changeText(x) {
             switch (x.k) {
                 case "ability+": return `+ ${abilityName(x.to)}`;
@@ -6881,7 +6898,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // then what the script has read, then the session's message counts and the bag.
         let diagSrc = { size: -1, list: [] };
         function diagStatus() {
-            const n = v => Math.round(v).toLocaleString();
+            const n = v => fmtInt(Math.round(v));
             if (diagSrc.size !== state.marketHistory.size) diagSrc = { size: state.marketHistory.size, list: [...new Set(marketHistoryRows().map(l => l.src).filter(Boolean))] };
             const st = state.record ? state.record.stats() : null;
             const art = new Map(); for (const [k, v] of Object.entries(state.artisan)) if (v.rate > 0) { const key = `${(v.rate * 100).toFixed(2)}% (${v.tea ? itemName(v.tea) : "?"})`; art.set(key, [...(art.get(key) || []), k.split("/").pop()]); }
@@ -6938,7 +6955,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 ].join("");
                 host.__mdsFrame = Object.fromEntries([...host.querySelectorAll("[data-d]")].map(e => [e.dataset.d, e]));
             }
-            const F = host.__mdsFrame, r = perfReport(), n = v => Math.round(v).toLocaleString(), ms = v => `${n(v)} ms`;
+            const F = host.__mdsFrame, r = perfReport(), n = v => fmtInt(Math.round(v)), ms = v => `${n(v)} ms`;
             const grid = pairs => pairs.length ? `<div class="mds-diag-grid">${pairs.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}</div>` : `<div class="mds-diag-note">none</div>`;
             const T = r.thisScript;
             put(F.lead, `Over the last <b>${r.minutes} min</b> this script was busy <b>${(T.busyMs / 1000).toFixed(1)} s</b>: <b>${T.shareOfTime}</b> of the time, ${n(T.busyPerMinMs)} ms a minute.`);
