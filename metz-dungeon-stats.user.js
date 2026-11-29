@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.26";
+    const BUILD = "2026-11-28.27";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5785,6 +5785,51 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             };
             walk(el, t.content);
         }
+        // The meter's numbers in place (operator, 2026-11-28: "the shape should not be changing"). The markup is read as
+        // text, tags and text in order; while its shape (the tags and their attribute names) is the one on the page, only
+        // the text and attribute values that changed are set, on nodes held from the last full update. A new shape
+        // (rows reordered, a player joining, other columns, a warning line) takes the full update, and the nodes are
+        // held again only when the page has exactly the nodes the markup describes.
+        const FM_TOK = /<[^>]*>|[^<]+/g, FM_ATTR = /([^\s"'=<>\/]+)(?:\s*=\s*"([^"]*)")?/g, FM_ENT = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " };
+        const fmText = v => (v.indexOf("&") < 0 ? v : /&(?!(?:amp|lt|gt|quot|#39|nbsp);)/.test(v) ? null : v.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_x, e) => FM_ENT[e]));
+        function fmTokens(html) {
+            const list = []; let shape = "";
+            for (const m of html.matchAll(FM_TOK)) {
+                const tk = m[0];
+                if (tk.charCodeAt(0) !== 60) { const v = fmText(tk); if (v == null) return null; list.push({ t: 3, v }); shape += "#"; continue; }
+                if (tk.charCodeAt(1) === 47) { shape += tk; continue; }
+                const nm = /^<([a-zA-Z][\w-]*)/.exec(tk); if (!nm) return null;
+                const raw = tk.slice(nm[0].length, tk.length - 1).replace(/\/$/, ""), attrs = [];
+                for (const a of raw.matchAll(FM_ATTR)) { const v = a[2] === undefined ? "" : fmText(a[2]); if (v == null) return null; attrs.push([a[1], v]); }
+                list.push({ t: 1, name: nm[1].toUpperCase(), raw, attrs }); shape += "<" + nm[1]; for (const a of attrs) shape += " " + a[0]; shape += ">";
+            }
+            return { list, shape };
+        }
+        function fastMorph(el, html) {
+            const tk = fmTokens(html), F = el.__fm;
+            if (tk && F && F.shape === tk.shape && F.nodes.length && el.contains(F.nodes[F.nodes.length - 1])) {
+                const L = tk.list, N = F.nodes;
+                for (let i = 0; i < L.length; i++) {
+                    const x = L[i], nd = N[i];
+                    if (x.t === 3) { if (nd.data !== x.v) nd.data = x.v; continue; }
+                    if (x.raw === F.raw[i]) continue;
+                    for (const [k, v] of x.attrs) if (nd.getAttribute(k) !== v) nd.setAttribute(k, v);
+                    F.raw[i] = x.raw;
+                }
+                return true;
+            }
+            morph(el, html); el.__fm = null;
+            if (!tk) return false;
+            const nodes = [], walk = n => { for (let c = n.firstChild; c; c = c.nextSibling) { if (c.nodeType === 3 || c.nodeType === 1) nodes.push(c); if (c.nodeType === 1) walk(c); } };
+            walk(el);
+            if (nodes.length !== tk.list.length) return false;
+            for (let i = 0; i < nodes.length; i++) {
+                const x = tk.list[i], nd = nodes[i];
+                if (x.t === 3 ? nd.nodeType !== 3 || nd.data !== x.v : nd.nodeType !== 1 || nd.nodeName.toUpperCase() !== x.name || nd.attributes.length !== x.attrs.length || x.attrs.some(([k, v]) => nd.getAttribute(k) !== v)) return false;
+            }
+            el.__fm = { shape: tk.shape, nodes, raw: tk.list.map(x => (x.t === 1 ? x.raw : null)) };
+            return false;
+        }
         // A battle message changed the meter: redraw on a frame, at most twice a second however many messages came in
         // (2026-11-28, operator's diagnostics: about five redraws a second at 4 ms each was the script's largest cost).
         let meterFrame = 0, meterLast = 0, meterRev = 0, meterTickKey = "";
@@ -6737,7 +6782,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (!s) { const last = damageSessions()[0]; if (last && serverNow() - num(last.endAt || last.at) < 10 * 60e3) s = last; }
             const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${bmWarnings()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button><button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="hide" title="Hide the meter here; Dungeon Stats Settings brings it back">Hide</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
             perfAdd("  └ meter: building the markup", performance.now() - tm, false, tm);
-            if (html !== bmHtml || !bmEl.firstChild) perfTime("  └ meter: updating the page", () => { morph(bmEl, html); bmHtml = html; localize(bmEl); });
+            if (html !== bmHtml || !bmEl.firstChild) perfTime("  └ meter: updating the page", () => { fastMorph(bmEl, html); bmHtml = html; localize(bmEl); });
             // Players' details open in a popup, so the meter is only ever its rows high. Never more than half the battle
             // panel, whose height is what the chat panel leaves (a dump 2026-11-23: window 1197 px, panel 424 px).
             const want = `${Math.max(140, Math.round(bmHostHeight(host) * 0.5))}px`;
