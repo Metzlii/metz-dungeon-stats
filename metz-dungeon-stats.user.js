@@ -44,7 +44,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.13";
+    const BUILD = "2026-11-28.14";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -97,27 +97,86 @@
     //     reports long animation frames (Chrome 123+), each long frame's script time is credited to the script it
     //     came from, so other userscripts show by name; Firefox has no such report, so there only the stalls show.
     // Read it in Data > Diagnostics, or window.__mds.perf() in the console.
-    const PERF = { start: performance.now(), stats: new Map(), stalls: { n: 0, ms: 0, worst: 0, list: [] }, scripts: new Map(), loaf: false };
+    // 2026-11-28 (operator: "it saw a 600 ms freeze but not when or by what"): every freeze keeps its time, how much of
+    // it was this script's own work and which of its steps took the most, and the ten longest are kept apart from the
+    // latest ones so a long freeze does not scroll away.
+    const PERF = { start: performance.now(), startAt: Date.now(), stats: new Map(), stalls: { n: 0, ms: 0, worst: 0, list: [], longest: [] }, scripts: new Map(), loaf: false, depth: 0, spans: [] };
     const perfMinute = () => Math.floor(performance.now() / 60000);
-    function perfAdd(label, ms) {
+    function perfAdd(label, ms, top, t0) {
+        if (t0 != null) { PERF.spans.push({ t0, t1: t0 + ms, label, top: !!top }); if (PERF.spans.length > 800) PERF.spans.splice(0, 200); }
         let st = PERF.stats.get(label); if (!st) PERF.stats.set(label, st = { n: 0, ms: 0, max: 0, min: new Map() });
         st.n++; st.ms += ms; if (ms > st.max) st.max = ms;
         const m = perfMinute(); st.min.set(m, (st.min.get(m) || 0) + ms); if (st.min.size > 6) for (const k of st.min.keys()) if (k < m - 5) st.min.delete(k);
     }
-    function perfTime(label, fn) { const t = performance.now(); try { return fn(); } finally { perfAdd(label, performance.now() - t); } }
+    function perfTime(label, fn) { const t = performance.now(), top = PERF.depth++ === 0; try { return fn(); } finally { PERF.depth--; perfAdd(label, performance.now() - t, top, t); } }
+    // This script's work inside [from, to] (performance.now() clock): its outermost steps' time, and the steps that took
+    // the most (inner ones too, so "panel redraw" can show the run summary under it).
+    function perfWithin(from, to) {
+        let own = 0; const by = new Map();
+        for (const sp of PERF.spans) { if (sp.t1 < from || sp.t0 > to) continue; const ms = Math.min(sp.t1, to) - Math.max(sp.t0, from); if (ms <= 0) continue; if (sp.top) own += ms; by.set(sp.label, (by.get(sp.label) || 0) + ms); }
+        return { own: Math.round(own), steps: [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([label, ms]) => ({ label, ms: Math.round(ms) })) };
+    }
+    // Clues for what froze the page when it was not this script (Firefox cannot say which script ran): the game's
+    // messages as they arrive (type and size), page changes by the area they hit, the player's clicks and keys, the tab
+    // coming back to the front, and downloads finishing. Kept for ten seconds.
+    const CLUES = [];
+    const clue = c => { c.t = performance.now(); CLUES.push(c); if (CLUES.length > 600) CLUES.splice(0, 150); };
+    const areaSeen = new WeakMap();
+    const areaOf = el => { if (!el) return "page"; let a = areaSeen.get(el); if (!a) { a = areaFind(el); areaSeen.set(el, a); } return a; };
+    const areaFind = el => {
+        for (let n = el && el.nodeType === 1 ? el : el && el.parentElement, i = 0; n && i < 4; n = n.parentElement, i++) {
+            const c = typeof n.className === "string" ? n.className.trim().split(/\s+/)[0] : ""; if (!c) continue;
+            if (/^mds/.test(c) || n.id === "mds-root") return "Dungeon Stats panel";
+            const mod = c.match(/^([A-Z][A-Za-z0-9]+)_/); if (mod) return `game ${mod[1]}`;
+            return c.slice(0, 40);
+        }
+        return "page";
+    };
+    try {
+        new MutationObserver(recs => perfTime("freeze clues (watching page changes)", () => { const areas = new Map(); let n = 0; for (let i = 0; i < recs.length; i++) { const r = recs[i]; const k = r.addedNodes.length + r.removedNodes.length || 1; n += k; const a = areaOf(r.target); areas.set(a, (areas.get(a) || 0) + k); } clue({ kind: "dom", n, areas }); }))
+            .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+        const said = e => { const el = e.target && e.target.closest ? e.target.closest("button, a, [role=button], [role=tab], [class]") : null; return el ? (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 30) || areaOf(el) : ""; };
+        document.addEventListener("pointerdown", e => clue({ kind: "input", what: `click on "${said(e)}"` }), true);
+        document.addEventListener("keydown", e => clue({ kind: "input", what: `key ${e.key && e.key.length === 1 ? "press" : e.key}` }), true);
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) clue({ kind: "front" }); });
+        if (typeof PerformanceObserver === "function" && (PerformanceObserver.supportedEntryTypes || []).includes("resource"))
+            new PerformanceObserver(l => { for (const e of l.getEntries()) if ((e.transferSize || e.encodedBodySize || 0) > 100000) clue({ kind: "download", what: String(e.name).split(/[?#]/)[0].split("/").pop().slice(0, 40), kb: Math.round((e.encodedBodySize || e.transferSize) / 1024) }); }).observe({ type: "resource", buffered: false });
+    } catch (_e) { /* clues are best effort */ }
+    // The likeliest causes of a freeze over [from, to], strongest first.
+    function perfCauses(ms, from, to, own, steps, loading) {
+        const near = CLUES.filter(c => c.t >= from - 300 && c.t <= to), out = [];
+        if (loading) out.push("the page loading");
+        if (near.some(c => c.kind === "front")) out.push("the tab coming back to the front (the browser catching up)");
+        if (own >= ms * 0.4 && steps[0]) out.push(`this script: ${steps[0].label}`);
+        const msgs = near.filter(c => c.kind === "msg" && c.t >= from - 50).sort((a, b) => b.kb - a.kb);
+        if (msgs[0] && (msgs[0].kb >= 100 || /^init_|market|loot_log|guild_/.test(msgs[0].type))) out.push(`the game handling ${msgs[0].type} (${msgs[0].kb.toLocaleString()} KB)`);
+        const dom = near.filter(c => c.kind === "dom" && c.t >= from); const changes = dom.reduce((a, c) => a + c.n, 0);
+        if (changes >= 200) { const areas = new Map(); for (const c of dom) for (const [k, v] of c.areas) areas.set(k, (areas.get(k) || 0) + v); const top = [...areas.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => k).join(" and "); out.push(`a page redraw: ${changes.toLocaleString()} changes, mostly ${top}`); }
+        const dl = near.find(c => c.kind === "download"); if (dl) out.push(`a ${dl.kb.toLocaleString()} KB download finishing (${dl.what})`);
+        const inp = near.filter(c => c.kind === "input").pop(); if (inp) out.push(`right after a ${inp.what}`);
+        if (!out.length) out.push(msgs[0] ? `the game handling ${msgs[0].type}` : "nothing the page could see: likely the browser itself (memory clean-up) or another tab or extension");
+        return out.slice(0, 3);
+    }
     {
         let last = 0;
         // Frame gaps stand in only where the browser does not report long frames itself: a background window gets one
         // frame a second, which a gap cannot tell from a freeze (the browser's own report counts only blocked time).
-        const stall = ms => { const st = PERF.stalls; st.n++; st.ms += ms; if (ms > st.worst) st.worst = ms; st.list.push({ at: Date.now(), ms: Math.round(ms) }); if (st.list.length > 50) st.list.shift(); };
-        const frame = now => { if (PERF.loaf) return; if (last && !document.hidden) { const gap = now - last; if (gap > 50) stall(gap); } last = document.hidden ? 0 : now; requestAnimationFrame(frame); };
+        const stall = (ms, from, to, by) => {
+            const st = PERF.stalls; st.n++; st.ms += ms; if (ms > st.worst) st.worst = ms;
+            const w = perfWithin(from, to);
+            const loading = from - PERF.start < 20000;
+            const x = { at: Date.now() - Math.max(0, performance.now() - to), ms: Math.round(ms), own: w.own, steps: w.steps, by: by || null, loading, causes: perfCauses(ms, from, to, w.own, w.steps, loading) };
+            st.list.push(x); if (st.list.length > 50) st.list.shift();
+            st.longest.push(x); st.longest.sort((a, b) => b.ms - a.ms); if (st.longest.length > 10) st.longest.length = 10;
+        };
+        const frame = now => { if (PERF.loaf) return; if (last && !document.hidden) { const gap = now - last; if (gap > 50) stall(gap, last, now); } last = document.hidden ? 0 : now; requestAnimationFrame(frame); };
         try { requestAnimationFrame(frame); } catch (_e) { /* no frames, no stall reading */ }
         document.addEventListener("visibilitychange", () => { last = 0; });
         const nameOf = url => { const u = String(url || ""); const q = u.match(/[?&]name=([^&#]+)/); if (q) { try { return decodeURIComponent(q[1].replace(/\+/g, " ")); } catch (_e) { return q[1]; } } if (!u) return "(page or browser)"; if (/milkywayidle/.test(u)) return "the game"; return u.replace(/^[a-z-]+:\/\/[^/]+\//, "").split(/[?#]/)[0].split("/").pop() || u; };
         try {
             if (typeof PerformanceObserver === "function" && (PerformanceObserver.supportedEntryTypes || []).includes("long-animation-frame")) {
                 PERF.loaf = true;
-                new PerformanceObserver(list => { for (const e of list.getEntries()) { const blocked = Number(e.blockingDuration) || 0; if (blocked > 0) stall(blocked + 50); } /* blockingDuration: the part past 50 ms that blocked input; waiting in a background window is not in it */ for (const e of list.getEntries()) for (const sc of e.scripts || []) { const k = nameOf(sc.sourceURL); const r = PERF.scripts.get(k) || { n: 0, ms: 0, max: 0 }; r.n++; r.ms += sc.duration; if (sc.duration > r.max) r.max = sc.duration; PERF.scripts.set(k, r); } }).observe({ type: "long-animation-frame", buffered: true });
+                new PerformanceObserver(list => { for (const e of list.getEntries()) { const blocked = Number(e.blockingDuration) || 0; if (blocked > 0) { const per = new Map(); for (const sc of e.scripts || []) { const k = nameOf(sc.sourceURL); per.set(k, (per.get(k) || 0) + sc.duration); } const top = [...per.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, v]) => `${k} ${Math.round(v)} ms`).join(", "); stall(blocked + 50, e.startTime, e.startTime + e.duration, top || null); } } /* blockingDuration: the part past 50 ms that blocked input; waiting in a background window is not in it */ for (const e of list.getEntries()) for (const sc of e.scripts || []) { const k = nameOf(sc.sourceURL); const r = PERF.scripts.get(k) || { n: 0, ms: 0, max: 0 }; r.n++; r.ms += sc.duration; if (sc.duration > r.max) r.max = sc.duration; PERF.scripts.set(k, r); } }).observe({ type: "long-animation-frame", buffered: true });
             }
         } catch (_e) { PERF.loaf = false; }
     }
@@ -127,7 +186,7 @@
         const busy = rows.reduce((a, r) => a + r.totalMs, 0);
         const scripts = [...PERF.scripts.entries()].map(([name, r]) => ({ name, longFrames: r.n, totalMs: Math.round(r.ms), slowestMs: Math.round(r.max) })).sort((a, b) => b.totalMs - a.totalMs);
         return { minutes: +mins.toFixed(1), thisScript: { busyMs: busy, busyPerMinMs: +(busy / mins).toFixed(1), shareOfTime: `${(100 * busy / (mins * 60000)).toFixed(2)}%`, rows },
-            page: { source: PERF.loaf ? "the browser's long-frame report" : "frame gaps (only true while the game tab is in front)", stallsOver50ms: PERF.stalls.n, stallMs: Math.round(PERF.stalls.ms), worstMs: Math.round(PERF.stalls.worst), recent: PERF.stalls.list.slice(-10).map(x => `${new Date(x.at).toLocaleTimeString()} ${x.ms} ms`) },
+            page: { source: PERF.loaf ? "the browser's long-frame report" : "frame gaps (only true while the game tab is in front)", stallsOver50ms: PERF.stalls.n, stallMs: Math.round(PERF.stalls.ms), worstMs: Math.round(PERF.stalls.worst), recent: PERF.stalls.list.slice(-10).map(x => `${new Date(x.at).toLocaleTimeString()} ${x.ms} ms`), list: PERF.stalls.list.slice(), longest: PERF.stalls.longest.slice() },
             byScript: PERF.loaf ? scripts : "this browser does not report which script a long frame came from (Chrome 123+ does); use the browser's profiler for that" };
     }
     const info = (...a) => { try { console.info(LOG, ...a); } catch (_e) { /* quiet */ } };
@@ -3574,11 +3633,16 @@
     // ---------------------------------------------------------------------------------------------------------------
     // Dispatcher
     // ---------------------------------------------------------------------------------------------------------------
+    let msgType = null;
     function onMessage(text) {
+        const t0 = performance.now(), top = PERF.depth++ === 0; msgType = null;
+        try { handleMessage(text); } finally { PERF.depth--; if (msgType) perfAdd(`message ${msgType}`, performance.now() - t0, top, t0); }
+    }
+    function handleMessage(text) {
         if (typeof text !== "string" || text.length < 10 || text.charCodeAt(0) !== 123) return;
         let m; try { m = JSON.parse(text); } catch (_e) { return; }
         const type = m && m.type; if (!type) return;
-        const perfT0 = performance.now();
+        msgType = type; clue({ kind: "msg", type, kb: Math.round(text.length / 1024) });
         state.counts.frames++; state.counts.byType.set(type, (state.counts.byType.get(type) || 0) + 1);
         try {
             if (type === "init_client_data") { if (buildRef(m)) ref.source = "message"; return; }
@@ -3615,7 +3679,6 @@
             }
         } catch (error) { warn(`handler for ${type} failed`, error); }
         panel.touch();
-        perfAdd(`message ${type}`, performance.now() - perfT0);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -6626,6 +6689,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                     `<div class="mds-diag-lead" data-d="lead"></div>`,
                     block("Where this script spends its time", `<div class="mds-wrap"><table>${thead(["Part", "Times", "Total", "Average", "Slowest", "Last 5 min"], 1)}<tbody data-d="parts"></tbody></table></div>`, "Slowest over 50 ms shows in amber: that one step held the page long enough to notice."),
                     block("Page freezes over 50 ms (the game, every script and the browser together)", `<div class="mds-diag-lead" data-d="freeze"></div><div class="mds-diag-chips" style="margin-top:6px" data-d="recent"></div>`, `<span data-d="source"></span>`),
+                    block("Longest freezes", `<div data-d="longest"></div>`, "Likely cause is read from what the page saw during the freeze: game messages and their size, page redraws and where they hit, clicks, the tab coming back to the front, downloads. This script = its own share of the freeze, with its biggest steps under it."),
                     block("Time in long frames, by script", `<div data-d="scripts"></div>`),
                     block("What the script has read", `<div class="mds-wrap"><table>${thead(["Source", "Reading"], 9)}<tbody data-d="status"></tbody></table></div>`),
                     block("Game messages this session", `<div data-d="msgs"></div>`),
@@ -6642,6 +6706,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             put(F.freeze, `<b>${n(P.stallsOver50ms)}</b> freezes, <b>${ms(P.stallMs)}</b> in all, longest <b>${ms(P.worstMs)}</b>`);
             put(F.recent, P.recent.slice().reverse().map(x => `<span${parseInt(x.split(" ").slice(-2)[0], 10) >= 200 ? ' class="warn"' : ""}>${esc(x)}</span>`).join(""));
             put(F.source, `Newest first. Measured ${esc(P.source)}.`);
+            const when = x => `${fmtTime(x.at)}${x.loading ? " (page loading)" : ""}`;
+            put(F.longest, P.longest.length ? `<div class="mds-wrap"><table>${thead(["When", "Length", "Likely cause", "This script", ...(PERF.loaf ? ["Biggest scripts"] : [])], 1)}<tbody>${P.longest.map(x => `<tr><td class="t">${esc(when(x))}</td><td class="num${x.ms >= 200 ? " warn" : ""}">${ms(x.ms)}</td><td>${(x.causes || []).map(esc).join("<br>")}</td><td>${ms(x.own)}${x.steps.length ? `<small>${esc(x.steps.map(y => `${y.label} ${y.ms} ms`).join(" · "))}</small>` : ""}</td>${PERF.loaf ? `<td>${esc(x.by || "")}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<div class="mds-diag-note">none yet</div>`);
             put(F.scripts, Array.isArray(r.byScript)
                 ? (r.byScript.length ? `<div class="mds-wrap"><table>${thead(["Script", "Long frames", "Total", "Slowest"], 1)}<tbody>${r.byScript.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${n(x.longFrames)}</td><td class="num">${ms(x.totalMs)}</td><td class="num">${ms(x.slowestMs)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="mds-diag-note">no long frames yet</div>`)
                 : `<div class="mds-diag-note">${esc(r.byScript)}. In Firefox, record with the browser's profiler (profiler.firefox.com) and invert the call tree to see each script by name.</div>`);
