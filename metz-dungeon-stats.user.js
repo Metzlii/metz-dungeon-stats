@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.16";
+    const BUILD = "2026-11-28.17";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5693,6 +5693,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             return `${mine}${theirs}`;
         };
         function renderSessions(d) {
+            // Rebuilt when the log, the run summary or the language changed, and once a minute for "running at".
+            const key = [state.lootLogRev, uiLang(), Math.floor(serverNow() / 60000)].join("|");
+            if (els["mds-sessions"].__mdsD === d && els["mds-sessions"].__mdsKey === key) return;
+            els["mds-sessions"].__mdsD = d; els["mds-sessions"].__mdsKey = key;
             const list = sessionsOf().slice(0, 60);
             const xpSumAll = x => Object.values(x || {}).reduce((s, v) => s + v, 0);
             els["mds-sessions"].innerHTML = list.map(e => {
@@ -5731,11 +5735,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             };
             walk(el, t.content);
         }
-        // A battle message changed the meter: redraw on the next frame, once however many messages came in it.
-        let meterFrame = 0;
+        // A battle message changed the meter: redraw on a frame, at most twice a second however many messages came in
+        // (2026-11-28, operator's diagnostics: about five redraws a second at 4 ms each was the script's largest cost).
+        let meterFrame = 0, meterLast = 0;
         function meterPing() {
             if (meterFrame || document.hidden) return;
-            meterFrame = requestAnimationFrame(() => { meterFrame = 0; perfTime("meter redraw after a battle message", () => { try { renderBattleMeter(); if (open && tab === "damage") renderDamage(); } catch (error) { warn("damage meter view", error); } }); });
+            meterFrame = 1;
+            setTimeout(() => requestAnimationFrame(() => { meterFrame = 0; meterLast = performance.now(); perfTime("meter redraw after a battle message", () => { try { renderBattleMeter(); if (open && tab === "damage") renderDamage(); } catch (error) { warn("damage meter view", error); } }); }), Math.max(0, meterLast + 500 - performance.now()));
         }
         // -----------------------------------------------------------------------------------------------------------
         // Damage meter views (0.2.0): one table for the Damage tab and the block under the battle cards.
@@ -6697,6 +6703,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (!force && els.runsWrap.scrollTop > 8) { runsHeld = true; return; }
             runsHeld = false;
             const d = getDerived(); const now = serverNow();
+            // 2026-11-28 (operator's diagnostics): the 300-row table was rebuilt every second, about 6,700 page changes and
+            // a 200 ms freeze each time with the tab open. Rebuilt now only when what it shows changed.
+            const runsKey = [state.lootLogRev, uiLang(), prices.at, colVisible("runs", 9, "Seen by")].join("|");
+            const tickSince = () => { for (const sp of els["mds-runs"].querySelectorAll("span[data-mds-since]")) { const v = `${fmtDur(serverNow() - Number(sp.dataset.mdsSince))} so far`; if (sp.textContent !== v) sp.textContent = v; } };
+            if (!force && els["mds-runs"].__mdsD === d && els["mds-runs"].__mdsKey === runsKey) { tickSince(); renderSessions(d); return; }
+            els["mds-runs"].__mdsD = d; els["mds-runs"].__mdsKey = runsKey;
             const items = [...d.runs.map(r => ({ t: r.startAt, run: r })), ...d.offline.map(b => ({ t: b.to, block: b }))].sort((a, b) => b.t - a.t).slice(0, 300);
             // "1 Chest, 1 Refine": the dungeon is in its own column, and a refinement chest is the only other kind.
             const chestWord = h => (/refinement/.test(h) ? "Refine" : ref.chestItems[h] ? "Chest" : it(h));
@@ -6704,13 +6716,14 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // T2D4: tier from the run, else from the game's loot log session that covers it; D from the game's dungeon order.
             const sessionTier = t => { const e = [...state.lootLog.values()].find(x => ref.dungeons[x.action] && x.start <= t && t <= (isRunning(x) ? serverNow() : x.end) + 5000); return e ? e.tier : null; };
             const dungeonCode = (zone, tier, at) => { const dg = ref.dungeons[zone]; const tr = tier != null ? tier : sessionTier(at); return `<span title="${esc(dg ? dg.name : shortAction(zone || ""))}">${tr != null ? `T${tr}` : ""}${dg && dg.index ? `D${dg.index}` : esc(shortAction(zone || "?"))}</span>`; };
-            els["mds-runs"].innerHTML = items.map(x => {
+            put(els["mds-runs"], items.map(x => {
                 if (x.block) { const b = x.block; return `<tr class="offline"><td class="t">${fmtTime(b.from)}</td><td class="k">offline</td><td class="t">–</td><td>${fmtDur(b.ms)}</td><td>–</td><td>${b.chestTotal ? Object.entries(b.chests).map(([h, q]) => `${q} ${chestWord(h)}`).join(", ") : "none"}</td><td>${Object.values(b.keys).reduce((s, v) => s + -v, 0) || "–"}</td><td>–</td><td>${fmtCoins(xpSum(b.xp))}</td><td class="t">login summary · ${b.runsInLedger} runs in the chat ledger</td></tr>`; }
                 const r = x.run;
-                const dur = r.result === "open" ? `${fmtDur(now - r.startAt)} so far` : (r.durationMs != null ? fmtDur(r.durationMs) : "–");
+                const dur = r.result === "open" ? `<span data-mds-since="${r.startAt}"></span>` : (r.durationMs != null ? fmtDur(r.durationMs) : "–");
                 const result = resultWord(r.result);
                 return `<tr class="${r.result}"><td class="t">${fmtTime(r.startAt)}${r.spansRecordStart ? " ↰" : ""}</td><td class="k">${result}${!colVisible("runs", 9, "Seen by") && r.note ? ` <span class="mds-flag" title="${esc(r.note)}">?</span>` : ""}</td><td class="t">${dungeonCode(r.zone, r.tier, r.startAt)}</td><td>${dur}</td><td>${r.waves ?? "–"}</td><td>${chestText(r)}</td><td>${r.keysCharged ?? "–"}${r.keysSrc === "key count" ? "*" : ""}</td><td>${r.deaths ?? "–"}</td><td>${r.xpBySkill ? fmtCoins(xpSum(r.xpBySkill)) + (r.xpPartial ? "†" : "") : "–"}</td><td class="t">${r.source}${r.note ? ` · <span class="mds-flag" title="${esc(r.note)}">${esc(noteLabel(r.note))}</span>` : ""}</td></tr>`;
-            }).join("") || `<tr><td colspan="10" class="t">No runs yet.</td></tr>`;
+            }).join("") || `<tr><td colspan="10" class="t">No runs yet.</td></tr>`);
+            tickSince();
             renderSessions(d);
             els["mds-runsnote"].textContent = "Newest first. * keys charged read from the party key counts (no clear message seen). † XP counted from when the script joined the run. ↰ the run was under way when the record started.";
         }
