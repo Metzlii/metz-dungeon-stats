@@ -44,7 +44,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.11";
+    const BUILD = "2026-11-28.12";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -90,6 +90,46 @@
     // Small helpers
     // ---------------------------------------------------------------------------------------------------------------
     const warn = (...a) => { try { console.warn(LOG, ...a); } catch (_e) { /* quiet */ } };
+    // Performance monitor (operator, 2026-11-28, after a 927 ms run summary froze every sale). Two readings:
+    //   this script: every message handler, redraw and calculation is timed, per label: count, total, slowest, and
+    //     the last 5 minutes in one-minute buckets;
+    //   the page: every frame later than 50 ms (the game, every script and the browser together). Where the browser
+    //     reports long animation frames (Chrome 123+), each long frame's script time is credited to the script it
+    //     came from, so other userscripts show by name; Firefox has no such report, so there only the stalls show.
+    // Read it in Data > Diagnostics, or window.__mds.perf() in the console.
+    const PERF = { start: performance.now(), stats: new Map(), stalls: { n: 0, ms: 0, worst: 0, list: [] }, scripts: new Map(), loaf: false };
+    const perfMinute = () => Math.floor(performance.now() / 60000);
+    function perfAdd(label, ms) {
+        let st = PERF.stats.get(label); if (!st) PERF.stats.set(label, st = { n: 0, ms: 0, max: 0, min: new Map() });
+        st.n++; st.ms += ms; if (ms > st.max) st.max = ms;
+        const m = perfMinute(); st.min.set(m, (st.min.get(m) || 0) + ms); if (st.min.size > 6) for (const k of st.min.keys()) if (k < m - 5) st.min.delete(k);
+    }
+    function perfTime(label, fn) { const t = performance.now(); try { return fn(); } finally { perfAdd(label, performance.now() - t); } }
+    {
+        let last = 0;
+        // Frame gaps stand in only where the browser does not report long frames itself: a background window gets one
+        // frame a second, which a gap cannot tell from a freeze (the browser's own report counts only blocked time).
+        const stall = ms => { const st = PERF.stalls; st.n++; st.ms += ms; if (ms > st.worst) st.worst = ms; st.list.push({ at: Date.now(), ms: Math.round(ms) }); if (st.list.length > 50) st.list.shift(); };
+        const frame = now => { if (PERF.loaf) return; if (last && !document.hidden) { const gap = now - last; if (gap > 50) stall(gap); } last = document.hidden ? 0 : now; requestAnimationFrame(frame); };
+        try { requestAnimationFrame(frame); } catch (_e) { /* no frames, no stall reading */ }
+        document.addEventListener("visibilitychange", () => { last = 0; });
+        const nameOf = url => { const u = String(url || ""); const q = u.match(/[?&]name=([^&#]+)/); if (q) { try { return decodeURIComponent(q[1].replace(/\+/g, " ")); } catch (_e) { return q[1]; } } if (!u) return "(page or browser)"; if (/milkywayidle/.test(u)) return "the game"; return u.replace(/^[a-z-]+:\/\/[^/]+\//, "").split(/[?#]/)[0].split("/").pop() || u; };
+        try {
+            if (typeof PerformanceObserver === "function" && (PerformanceObserver.supportedEntryTypes || []).includes("long-animation-frame")) {
+                PERF.loaf = true;
+                new PerformanceObserver(list => { for (const e of list.getEntries()) { const blocked = Number(e.blockingDuration) || 0; if (blocked > 0) stall(blocked + 50); } /* blockingDuration: the part past 50 ms that blocked input; waiting in a background window is not in it */ for (const e of list.getEntries()) for (const sc of e.scripts || []) { const k = nameOf(sc.sourceURL); const r = PERF.scripts.get(k) || { n: 0, ms: 0, max: 0 }; r.n++; r.ms += sc.duration; if (sc.duration > r.max) r.max = sc.duration; PERF.scripts.set(k, r); } }).observe({ type: "long-animation-frame", buffered: true });
+            }
+        } catch (_e) { PERF.loaf = false; }
+    }
+    function perfReport() {
+        const mins = Math.max(1 / 60, (performance.now() - PERF.start) / 60000), m = perfMinute();
+        const rows = [...PERF.stats.entries()].map(([label, st]) => ({ label, count: st.n, totalMs: Math.round(st.ms), perMinMs: +(st.ms / mins).toFixed(1), last5MinMs: Math.round([...st.min.entries()].filter(([k]) => k > m - 5).reduce((a, [, v]) => a + v, 0)), slowestMs: +st.max.toFixed(1) })).sort((a, b) => b.totalMs - a.totalMs);
+        const busy = rows.reduce((a, r) => a + r.totalMs, 0);
+        const scripts = [...PERF.scripts.entries()].map(([name, r]) => ({ name, longFrames: r.n, totalMs: Math.round(r.ms), slowestMs: Math.round(r.max) })).sort((a, b) => b.totalMs - a.totalMs);
+        return { minutes: +mins.toFixed(1), thisScript: { busyMs: busy, busyPerMinMs: +(busy / mins).toFixed(1), shareOfTime: `${(100 * busy / (mins * 60000)).toFixed(2)}%`, rows },
+            page: { source: PERF.loaf ? "the browser's long-frame report" : "frame gaps (only true while the game tab is in front)", stallsOver50ms: PERF.stalls.n, stallMs: Math.round(PERF.stalls.ms), worstMs: Math.round(PERF.stalls.worst), recent: PERF.stalls.list.slice(-10).map(x => `${new Date(x.at).toLocaleTimeString()} ${x.ms} ms`) },
+            byScript: PERF.loaf ? scripts : "this browser does not report which script a long frame came from (Chrome 123+ does); use the browser's profiler for that" };
+    }
     const info = (...a) => { try { console.info(LOG, ...a); } catch (_e) { /* quiet */ } };
     const num = v => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
     const isObj = v => v !== null && typeof v === "object";
@@ -3538,6 +3578,7 @@
         if (typeof text !== "string" || text.length < 10 || text.charCodeAt(0) !== 123) return;
         let m; try { m = JSON.parse(text); } catch (_e) { return; }
         const type = m && m.type; if (!type) return;
+        const perfT0 = performance.now();
         state.counts.frames++; state.counts.byType.set(type, (state.counts.byType.get(type) || 0) + 1);
         try {
             if (type === "init_client_data") { if (buildRef(m)) ref.source = "message"; return; }
@@ -3574,6 +3615,7 @@
             }
         } catch (error) { warn(`handler for ${type} failed`, error); }
         panel.touch();
+        perfAdd(`message ${type}`, performance.now() - perfT0);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -4595,13 +4637,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             heldKeys: () => [...state.inventory.values()].filter(r => r.itemLocationHrid === INV && ref.realKeys.has(r.itemHrid)).map(r => r.itemHrid),
         });
         function getMoney() {
-            if (!money || moneyRev !== state.timelineRev || moneyPrices !== prices.at || Date.now() - moneyAt > 5000) { money = deriveMoney(state.timeline, moneyCtx()); moneyAt = Date.now(); moneyRev = state.timelineRev; moneyPrices = prices.at; }
+            if (!money || moneyRev !== state.timelineRev || moneyPrices !== prices.at || Date.now() - moneyAt > 5000) { money = perfTime("money (deriveMoney)", () => deriveMoney(state.timeline, moneyCtx())); moneyAt = Date.now(); moneyRev = state.timelineRev; moneyPrices = prices.at; }
             return money;
         }
         const deriveCfg = () => ({ selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null,
             logSessions: [...state.lootLog.values()], isDungeon: a => !!ref.dungeons[a], isKeyCraft: a => !!ref.keyActions[a] });
         function getDerived() {
-            if (!derived || derivedRev !== `${state.timelineRev}|${state.lootLogRev}` || Date.now() - derivedAt > 30000) { derived = derive(state.timeline, serverNow(), deriveCfg()); derivedAt = Date.now(); derivedRev = `${state.timelineRev}|${state.lootLogRev}`; }
+            if (!derived || derivedRev !== `${state.timelineRev}|${state.lootLogRev}` || Date.now() - derivedAt > 30000) { derived = perfTime("run summary (derive)", () => derive(state.timeline, serverNow(), deriveCfg())); derivedAt = Date.now(); derivedRev = `${state.timelineRev}|${state.lootLogRev}`; }
             return derived;
         }
         function ensure() {
@@ -4846,7 +4888,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             { const lb = root.querySelector("#mds-lab-on"); lb.checked = labOn(); lb.addEventListener("change", () => labSet(lb.checked)); }
             { const ls = root.querySelector("#mds-lab-show"); ls.checked = !labHidden(); ls.addEventListener("change", () => labShow(ls.checked)); }
             { const bm = root.querySelector("#mds-bm-on"); bm.checked = bmOn(); bm.addEventListener("change", () => { try { localStorage.setItem(BM_KEY, bm.checked ? "on" : "off"); } catch (_e) { /* fine */ } renderBattleMeter(); }); }
-            setInterval(() => { try { if (!document.hidden) { battleSplit(); battleKeys(); consTips(); trialGrid(); renderBattleMeter(); if (tipFor) tipPlace(); if (open && tab === "damage") renderDamage(); if (open && tab === "party") renderParty(); } } catch (error) { warn("damage meter view", error); } }, 1000);
+            setInterval(() => { try { if (!document.hidden) perfTime("battle screen, every second", () => { battleSplit(); battleKeys(); consTips(); trialGrid(); renderBattleMeter(); if (tipFor) tipPlace(); if (open && tab === "damage") renderDamage(); if (open && tab === "party") renderParty(); }); } catch (error) { warn("damage meter view", error); } }, 1000);
             setInterval(() => { if (open && tab === "xp") touch(); }, 5000);
             els["mds-plan-owned"].addEventListener("change", e => { plan.owned = !!e.target.checked; savePlan(); renderPlan(); });
             root.querySelector("#mds-plan-craft").addEventListener("click", () => { const p = plan.key && planRecipe(plan.key); if (p) goToAction(p.action); });
@@ -5569,7 +5611,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         let meterFrame = 0;
         function meterPing() {
             if (meterFrame || document.hidden) return;
-            meterFrame = requestAnimationFrame(() => { meterFrame = 0; try { renderBattleMeter(); if (open && tab === "damage") renderDamage(); } catch (error) { warn("damage meter view", error); } });
+            meterFrame = requestAnimationFrame(() => { meterFrame = 0; perfTime("meter redraw after a battle message", () => { try { renderBattleMeter(); if (open && tab === "damage") renderDamage(); } catch (error) { warn("damage meter view", error); } }); });
         }
         // -----------------------------------------------------------------------------------------------------------
         // Damage meter views (0.2.0): one table for the Damage tab and the block under the battle cards.
@@ -6548,7 +6590,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             renderSessions(d);
             els["mds-runsnote"].textContent = "Newest first. * keys charged read from the party key counts (no clear message seen). † XP counted from when the script joined the run. ↰ the run was under way when the record started.";
         }
-        function render() {
+        function render() { perfTime(`panel redraw (${tab} tab)`, renderPanel); }
+        function renderPanel() {
             ensure(); if (!root) return;
             if (!prices.map && !prices.fetching && !prices.error) fetchPrices(false).then(() => touch(), () => {});
             const used = state.events.filter(e => e.kind === "consume").reduce((s, e) => { s.n += e.qty; s.cost += e.unitCost != null ? e.unitCost * e.qty : 0; return s; }, { n: 0, cost: 0 });
@@ -6556,7 +6599,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             els["mds-status"].setAttribute("translate", "no"); // put together from translated parts here; the name stays as it is
             els["mds-status"].textContent = `${state.characterName || t("waiting for login")}${state.meta.recordStart ? " · " + t("record since {date}", { date: fmtTime(state.meta.recordStart) }) : " · " + t("no record yet")} · ${t("{n} events", { n: state.counts.events })}${state.reviews ? " · " + t("{n} for review", { n: state.reviews }) : ""} · ${runLine}${used.n ? " · " + t("consumables used {n} ({cost} at purchase price, recent events)", { n: used.n, cost: fmtCoins(used.cost) }) : ""}`;
             root.querySelector("#mds-banner").hidden = bannerDismissed || state.lootLogReadThisSession || !state.ready;
-            setTimeout(() => { foldSummaries(); localize(root); }, 0);
+            setTimeout(() => perfTime("panel translate and fold counts", () => { foldSummaries(); localize(root); }), 0);
             for (const n of root.querySelectorAll(".mds-prices-note")) n.textContent = prices.fetching ? t("fetching…") : prices.at ? t("prices as of {date}", { date: fmtTime(prices.at) }) : prices.error ? t("prices: {error}", { error: prices.error }) : t("prices not fetched yet");
             if (tab === "overview") renderOverview();
             else if (tab === "runs") renderRuns(false);
@@ -6581,6 +6624,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                     `record: ${state.record ? JSON.stringify(state.record.stats()) : "none"} · timeline ${state.timeline.length} events · device ${DEVICE} · v${VERSION}`,
                     `held keys and chests: ${[...state.inventory.values()].filter(r => r.itemLocationHrid === INV && (ref.keyItems.has(r.itemHrid) || ref.chestItems[r.itemHrid])).map(r => `${r.count}× ${itemName(r.itemHrid)}`).join(", ") || "none"}`,
                     `messages this session: ${byType || "none yet"}`,
+                    ...(r => [
+                        `performance over ${r.minutes} min: this script ${(r.thisScript.busyMs / 1000).toFixed(1)} s busy (${r.thisScript.shareOfTime} of the time, ${r.thisScript.busyPerMinMs} ms a minute)`,
+                        `  slowest parts: ${r.thisScript.rows.slice(0, 6).map(x => `${x.label} ${x.totalMs} ms over ${x.count} (slowest ${x.slowestMs} ms)`).join(" · ") || "none yet"}`,
+                        `  page freezes over 50 ms (game + all scripts, from ${r.page.source}): ${r.page.stallsOver50ms}, longest ${r.page.worstMs} ms${r.page.recent.length ? `, latest: ${r.page.recent.slice(-5).join(", ")}` : ""}`,
+                        `  by script: ${Array.isArray(r.byScript) ? r.byScript.slice(0, 6).map(x => `${x.name} ${x.totalMs} ms (slowest ${x.slowestMs} ms)`).join(" · ") || "no long frames yet" : r.byScript}`,
+                    ])(perfReport()),
                 ].join("\n");
             }
         }
@@ -6838,6 +6887,6 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
     const boot = () => { panel.refresh(); try { labMount(); } catch (error) { warn("lab panel", error); } };
     if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot, { once: true });
     // Diagnostics and the replay harness (test/index.html): feed() takes a frame as the game would send it.
-    W.__mds = { talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
+    W.__mds = { perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
     info(`v${VERSION} loaded`);
 })();
