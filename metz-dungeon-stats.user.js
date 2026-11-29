@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.24";
+    const BUILD = "2026-11-28.25";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -887,50 +887,58 @@
         // the crit chance: with less crit chance p' it stays a crit with probability p'/p exactly, else it is an
         // ordinary roll (half the maximum on average). A hit that did not crit owes crit buffs nothing. The same for
         // accuracy: a hit that landed stays landed with probability h'/h.
+        // The same Shapley split, worked out without repeating itself (2026-11-28, operator's test set: this was 85% of
+        // the meter's work on each battle message). The product reads 17 sums (a buff type and field on the hitter or
+        // the target); each contributor's share of each sum is taken once, the subsets are visited in Gray-code order
+        // so each differs from the last by one contributor and the sums move by that one's share, and the Shapley sum
+        // is one pass over the subsets with the weights worked out once.
         function hitShares(src, tgt, key, at, isCrit) {
             if (!src.fx || !tgt.debuffs) return [];
             const hk = /^dot:/.test(key) ? key.slice(4) : key; if (hk !== "auto" && !/^\/abilities\//.test(hk)) return [];
             const info = hk === "auto" ? null : abilityOf(hk);
             const d = String((info && info.dtype) || src.cs.damageType || "").split("/").pop(), st = String((info && info.style) || (src.cs.combatStyleHrids || [])[0] || "").split("/").pop();
             const rk0 = RES[d] || RES.physical, lvKey0 = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel";
-            // Only what this hit's product reads takes one of the places (a buff of another kind changes nothing here).
             const readM = new Set([AMP[d], "damage", lvKey0, "attackLevel", "accuracy", "criticalRate", "criticalDamage"]), readT = new Set(["evasion", rk0[0], "damageTaken"]);
             const mine = [...src.fx.list.values()].filter(x => x.until > at && readM.has(x.type)), theirs = [...tgt.debuffs.values()].filter(x => x.until > at && readT.has(x.type));
-            // Talisman lines that are part of the hit itself (test server, 2026-11-25; the simulator's attack.rs):
-            // Smite multiplies a direct hit on a boss; Shatter is added to penetration on a crit; Consistency is a
-            // floor on an auto attack's roll, so an ordinary roll averages (1 + it) / 2 of the top one, not half.
             const tal = (k, on) => { const v = on ? Number(src.cs[k]) || 0 : 0; if (v > 0) mine.push({ type: k, flat: v, ratio: 0, until: Infinity, src: k, by: src.name }); };
             tal("smite", tgt.boss); tal("shatter", isCrit); tal("consistency", hk === "auto");
             const ids = [], seen = new Map();
             for (const x of mine.concat(theirs)) { x.bit = -1; if (!x.src || !x.by) continue; const k = x.src + "|" + x.by; if (!seen.has(k)) { if (ids.length >= 14) continue; seen.set(k, ids.length); ids.push(x); } x.bit = seen.get(k); }
             const n = ids.length; if (!n) return [];
             const rk = RES[d] || RES.physical, lvKey = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel", pen = Number(src.cs[rk[2]]) || 0, baseRes = Number(tgt.res[rk[1]]) || 0;
-            const prod = mask => {
-                const sum = (l, type, f) => { let a = 0; for (const x of l) if (x.type === type && (x.bit < 0 || (mask >> x.bit) & 1)) a += x[f]; return a; };
-                const lv = k => (src.fx.lvBase[k] || 0) * (1 + sum(mine, k, "ratio")) + sum(mine, k, "flat");
-                const acc = (src.acc[st] || 0) * (10 + lv("attackLevel")) / (10 + (src.lv.attackLevel || 0)) * (1 + sum(mine, "accuracy", "ratio")) / (1 + src.fx.acc0);
-                const eva = (tgt.eva[st] || 0) * (1 + sum(theirs, "evasion", "ratio")) + sum(theirs, "evasion", "flat");
-                const h = hitChance(acc, eva);
-                let pc = (src.fx.base.criticalRate || 0) + sum(mine, "criticalRate", "flat"); if (st === "ranged") pc += 0.3 * h;
-                const r = baseRes * (1 + sum(theirs, rk[0], "ratio")) + sum(theirs, rk[0], "flat");
-                const v0 = (1 + (src.fx.base[AMP[d]] || 0) + sum(mine, AMP[d], "flat")) * (1 + sum(mine, "damage", "ratio")) * (10 + lv(lvKey)) * h * (1 + sum(theirs, "damageTaken", "flat")) * (1 + sum(mine, "smite", "flat"));
-                return { v: v0 * resistRatio(r, pen), vc: v0 * resistRatio(r, pen + sum(mine, "shatter", "flat")), roll: 1 + sum(mine, "consistency", "flat"),
-                    pc: Math.max(0, Math.min(1, pc)), cd: (src.fx.base.criticalDamage || 0) + sum(mine, "criticalDamage", "flat") };
+            const C = [[mine, AMP[d], "flat"], [mine, "damage", "ratio"], [mine, lvKey, "ratio"], [mine, lvKey, "flat"], [mine, "attackLevel", "ratio"], [mine, "attackLevel", "flat"], [mine, "accuracy", "ratio"],
+                [mine, "criticalRate", "flat"], [mine, "criticalDamage", "flat"], [mine, "smite", "flat"], [mine, "shatter", "flat"], [mine, "consistency", "flat"],
+                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"]];
+            const nc = C.length, base = new Float64Array(nc), coef = new Float64Array(nc * n);
+            for (let c = 0; c < nc; c++) { const l = C[c][0], type = C[c][1], f = C[c][2]; for (const x of l) if (x.type === type) { if (x.bit < 0) base[c] += x[f]; else coef[c * n + x.bit] += x[f]; } }
+            const lvBase = src.fx.lvBase, fb = src.fx.base, accSt = src.acc[st] || 0, accDen = (10 + (src.lv.attackLevel || 0)) * (1 + src.fx.acc0), evaSt = tgt.eva[st] || 0;
+            const ampBase = 1 + (fb[AMP[d]] || 0), lvB = lvBase[lvKey] || 0, atkB = lvBase.attackLevel || 0, crB = fb.criticalRate || 0, cdB = fb.criticalDamage || 0;
+            const val = S => {
+                const acc = accSt * (10 + atkB * (1 + S[4]) + S[5]) / accDen * (1 + S[6]);
+                const h = hitChance(acc, evaSt * (1 + S[12]) + S[13]);
+                let pc = crB + S[7]; if (st === "ranged") pc += 0.3 * h;
+                const r = baseRes * (1 + S[14]) + S[15];
+                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]);
+                return { v: v0 * resistRatio(r, pen), vc: v0 * resistRatio(r, pen + S[10]), roll: 1 + S[11], pc: Math.max(0, Math.min(1, pc)), cd: cdB + S[8] };
             };
-            const all = (1 << n) - 1, top = prod(all);
-            const M = new Array(1 << n);
-            for (let mask = 0; mask <= all; mask++) { const r = mask === all ? top : prod(mask), q = isCrit && top.pc > 0 ? Math.min(1, r.pc / top.pc) : 0; M[mask] = isCrit ? q * (1 + r.cd) * r.vc + (1 - q) * 0.5 * r.roll * r.v : r.v * r.roll; }
-            const full = M[all]; if (!(full > 0)) return [];
-            // Each one's Shapley value: its marginal gain averaged over every order they could be added in, so the
-            // shares add up to exactly 1 - the product with none of them / the product with all.
-            const fact = [1]; for (let i = 1; i <= n; i++) fact[i] = fact[i - 1] * i;
-            const bits = m => { let c = 0; for (; m; m &= m - 1) c++; return c; };
-            const out = [];
-            for (let i = 0; i < n; i++) {
-                let phi = 0;
-                for (let mask = 0; mask <= all; mask++) { if ((mask >> i) & 1) continue; const k = bits(mask); phi += fact[k] * fact[n - k - 1] / fact[n] * (M[mask | (1 << i)] - M[mask]); }
-                if (phi > 0) out.push({ by: ids[i].by, src: ids[i].src, frac: phi / full });
+            const all = (1 << n) - 1, Sall = base.slice(); for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) Sall[c] += coef[c * n + i];
+            const top = val(Sall), crit = isCrit && top.pc > 0;
+            const worth = r => { const q = crit ? Math.min(1, r.pc / top.pc) : 0; return isCrit ? q * (1 + r.cd) * r.vc + (1 - q) * 0.5 * r.roll * r.v : r.v * r.roll; };
+            const M = new Float64Array(all + 1), S = base.slice();
+            M[0] = worth(val(S));
+            for (let g = 1, mask = 0; g <= all; g++) {
+                const b = 31 - Math.clz32(g & -g); mask ^= 1 << b;
+                if ((mask >> b) & 1) for (let c = 0; c < nc; c++) S[c] += coef[c * n + b]; else for (let c = 0; c < nc; c++) S[c] -= coef[c * n + b];
+                M[mask] = mask === all ? worth(top) : worth(val(S));
             }
+            const full = M[all]; if (!(full > 0)) return [];
+            const fact = [1]; for (let i = 1; i <= n; i++) fact[i] = fact[i - 1] * i;
+            const w = new Float64Array(n); for (let k = 0; k < n; k++) w[k] = fact[k] * fact[n - k - 1] / fact[n];
+            const phi = new Float64Array(n);
+            for (let mask = 0; mask < all; mask++) { let k = 0; for (let x = mask; x; x &= x - 1) k++; const wk = w[k], here = M[mask]; for (let i = 0; i < n; i++) if (!((mask >> i) & 1)) phi[i] += wk * (M[mask | (1 << i)] - here); }
+            const out = [];
+            // Above rounding: a contributor that adds nothing comes out at about 1e-17 rather than 0 here.
+            for (let i = 0; i < n; i++) { const frac = phi[i] / full; if (frac > 1e-15) out.push({ by: ids[i].by, src: ids[i].src, frac }); }
             return out;
         }
         // Speed (operator, 2026-11-23). The game sends how long each action takes as it starts (`int`, nanoseconds: in
