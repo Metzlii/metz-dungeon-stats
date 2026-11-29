@@ -44,7 +44,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.12";
+    const BUILD = "2026-11-28.13";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -4233,6 +4233,19 @@
 #mds-root .mds-fold-body > .mds-set:first-child{margin-top:0}
 #mds-root details{margin:8px 0}
 #mds-root summary{cursor:pointer;color:#a9e9f1}
+#mds-root .mds-diag{display:flex;flex-direction:column;gap:12px}
+#mds-root .mds-diag-lead{font-size:1em;color:#e6eff3;line-height:1.45}
+#mds-root .mds-diag-lead b{color:#a9e9f1;font-weight:600}
+#mds-root .mds-diag-h{font-size:.714em;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:rgba(230,239,243,.6);margin:0 0 5px}
+#mds-root .mds-diag-note{color:#c5d4de;font-size:.857em;margin:5px 0 0;line-height:1.45}
+#mds-root .mds-diag td.num,#mds-root .mds-diag th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#mds-root .mds-diag td.warn{color:#e6be62}
+#mds-root .mds-diag-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:2px 18px;background:#1c2a35;border-radius:8px;padding:8px 10px;box-shadow:0 0 0 1px #3f424d;font-size:.929em}
+#mds-root .mds-diag-grid > div{display:flex;justify-content:space-between;gap:10px;padding:2px 0;border-bottom:1px solid rgba(230,239,243,.06)}
+#mds-root .mds-diag-grid > div span:last-child{font-variant-numeric:tabular-nums;color:#a9e9f1}
+#mds-root .mds-diag-chips{display:flex;flex-wrap:wrap;gap:5px}
+#mds-root .mds-diag-chips span{background:#1c2a35;box-shadow:0 0 0 1px #3f424d;border-radius:999px;padding:2px 9px;font-size:.857em;font-variant-numeric:tabular-nums}
+#mds-root .mds-diag-chips span.warn{color:#e6be62}
 #mds-root pre{white-space:pre-wrap;word-break:break-word;background:#1c2a35;padding:8px 10px;border-radius:8px;max-height:220px;overflow:auto;font-size:.857em;box-shadow:0 0 0 1px #3f424d}
 #mds-root .mds-flag{border-bottom:1px dotted rgba(230,239,243,.5);cursor:help;white-space:nowrap}
 #mds-root .mds-card{cursor:grab}
@@ -4777,6 +4790,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <div class="mds-pane" data-pane="data" hidden>
 <h4 data-noun="items">Review</h4>
 <div class="mds-wrap"><table><thead><tr><th>Time</th><th>What the script could not settle</th><th>Details</th><th></th></tr></thead><tbody id="mds-review"></tbody></table></div>
+<h4>Diagnostics</h4>
+<div id="mds-diag" class="mds-diag" translate="no"></div>
 <h4 data-noun="events">Capture log</h4>
 <div class="mds-bar">
  <label>Show <select id="mds-filter">${KINDS.map(k => `<option value="${k}">${k}</option>`).join("")}</select></label>
@@ -4790,7 +4805,6 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
  <span class="mds-note">Newest first. Source = the game message the event came from. Consumable uses are recorded but shown only under "consume".</span>
 </div>
 <div class="mds-wrap"><table><thead><tr><th>Time</th><th>Kind</th><th>What</th><th>Source</th></tr></thead><tbody id="mds-tbody"></tbody></table></div>
-<details><summary>Diagnostics</summary><pre id="mds-diag"></pre></details>
 </div>
 </div>`;
             for (const id of ["mds-restock", "mds-restock-days", "mds-wavetimes", "mds-wavenote", "mds-changes", "mds-status", "mds-cards", "mds-ovnote", "mds-runs", "mds-runsnote", "mds-sessions", "mds-sessionsnote", "mds-tbody", "mds-diag", "mds-filter", "mds-keys", "mds-mats", "mds-keysnote", "mds-consumables", "mds-plan", "mds-plan-key", "mds-plan-qty", "mds-plan-budget", "mds-plan-owned", "mds-plan-sum", "mds-xpcards", "mds-xp-skills", "mds-xp-days", "mds-xp-abilities", "mds-life-skills", "mds-review", "mds-loot", "mds-tokens", "mds-supplies", "mds-missing", "mds-lootnote", "mds-chestcards", "mds-chests", "mds-chestsnote", "mds-life-dungeons", "mds-life-keys", "mds-lifenote", "mds-dmg-pick", "mds-dmg-head", "mds-dmg-meter", "mds-dmg-sessions", "mds-partycons"]) els[id] = root.querySelector("#" + id);
@@ -5112,8 +5126,14 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             rowsHeld = false;
             // The default feed leaves consumable uses out: they are kept for cost tracking, not for reading.
             renderReview();
+            // 2026-11-28: this table was rebuilt (200 rows, then re-sorted by the column observer) on every redraw, about
+            // 12 ms a second while the Data tab was open. Events are only ever added at the front, so the newest one, the
+            // count and the filter say whether anything changed.
+            const key = [filter, state.events.length, state.events[0] && state.events[0].id, state.counts.events, state.timelineRev, prices.at, uiLang()].join("|");
+            if (!force && els["mds-tbody"].__mdsKey === key) return;
+            els["mds-tbody"].__mdsKey = key;
             const rows = state.events.filter(e => filter === "all" ? e.kind !== "consume" : e.kind === filter).slice(0, 200);
-            els["mds-tbody"].innerHTML = rows.map(ev => `<tr class="${ev.kind}"><td class="t">${fmtTime(ev.at)}</td><td class="k">${ev.kind}</td><td class="d">${describe(ev)}</td><td class="t">${esc(ev.src || "")}</td></tr>`).join("") || `<tr><td colspan="4" class="t">Nothing recorded yet.</td></tr>`;
+            put(els["mds-tbody"], rows.map(ev => `<tr class="${ev.kind}"><td class="t">${fmtTime(ev.at)}</td><td class="k">${ev.kind}</td><td class="d">${describe(ev)}</td><td class="t">${esc(ev.src || "")}</td></tr>`).join("") || `<tr><td colspan="4" class="t">Nothing recorded yet.</td></tr>`);
         }
         const cardKey = label => String(label).replace(/<[^>]*>/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
         function card(label, value, sub) { const text = Array.isArray(sub) ? sub.filter(Boolean).join("<br>") : sub; return `<div class="mds-card" data-card="${cardKey(label)}" draggable="true"><div class="l">${label}</div><div class="n">${value}</div>${text ? `<small>${text}</small>` : ""}</div>`; }
@@ -5434,7 +5454,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const rows = [];
             if (lootReview.length) rows.push(`<tr><td class="t">now</td><td>${lootReview.length} loot item${lootReview.length === 1 ? "" : "s"} no longer held with a bid that moved more than 50% since the open: value ${lootReview.length === 1 ? "it" : "them"} on the Loot tab</td><td class="d">${lootReview.map(r => itIcon(r.item) + " ×" + fmtQ(r.remaining)).join(", ")}</td><td></td></tr>`);
             for (const e of evs) rows.push(`<tr><td class="t">${fmtTime(e.at)}</td><td>${esc(e.reason || "")}${e.fromRecord ? ` <small>from ${esc(String(e.fromRecord))}</small>` : ""}</td><td class="d"><code title="${esc(JSON.stringify(e))}">${esc(detail(e))}</code></td><td><button class="mds-act" data-dismiss="${esc(e.id)}" title="Hide this item">Done</button></td></tr>`);
-            els["mds-review"].innerHTML = rows.join("") || `<tr><td colspan="4" class="t">Nothing to review.</td></tr>`;
+            put(els["mds-review"], rows.join("") || `<tr><td colspan="4" class="t">Nothing to review.</td></tr>`);
         }
         function renderXp() {
             const now = serverNow(); const S = xpSummary(now);
@@ -6591,6 +6611,58 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             els["mds-runsnote"].textContent = "Newest first. * keys charged read from the party key counts (no clear message seen). † XP counted from when the script joined the run. ↰ the run was under way when the record started.";
         }
         function render() { perfTime(`panel redraw (${tab} tab)`, renderPanel); }
+        // Diagnostics, laid out (operator, 2026-11-28: it was one text dump under the capture log). Performance first,
+        // then what the script has read, then the session's message counts and the bag.
+        let diagSrc = { size: -1, list: [] };
+        function renderDiag() {
+            const host = els["mds-diag"]; if (!host) return;
+            const fold = host.closest("details.mds-fold");
+            if (fold && !fold.__mdsDiag) { fold.__mdsDiag = true; fold.addEventListener("toggle", () => { if (fold.open) renderDiag(); }); }
+            if (fold && !fold.open) return;
+            const thead = (head, numFrom) => `<thead><tr>${head.map((h, i) => `<th${i >= numFrom ? ' class="num"' : ""}>${esc(h)}</th>`).join("")}</tr></thead>`;
+            const block = (title, html, note) => `<div><div class="mds-diag-h">${esc(title)}</div>${html}${note ? `<div class="mds-diag-note">${note}</div>` : ""}</div>`;
+            if (!host.__mdsFrame) {
+                host.innerHTML = [
+                    `<div class="mds-diag-lead" data-d="lead"></div>`,
+                    block("Where this script spends its time", `<div class="mds-wrap"><table>${thead(["Part", "Times", "Total", "Average", "Slowest", "Last 5 min"], 1)}<tbody data-d="parts"></tbody></table></div>`, "Slowest over 50 ms shows in amber: that one step held the page long enough to notice."),
+                    block("Page freezes over 50 ms (the game, every script and the browser together)", `<div class="mds-diag-lead" data-d="freeze"></div><div class="mds-diag-chips" style="margin-top:6px" data-d="recent"></div>`, `<span data-d="source"></span>`),
+                    block("Time in long frames, by script", `<div data-d="scripts"></div>`),
+                    block("What the script has read", `<div class="mds-wrap"><table>${thead(["Source", "Reading"], 9)}<tbody data-d="status"></tbody></table></div>`),
+                    block("Game messages this session", `<div data-d="msgs"></div>`),
+                    block("Keys and chests in the bag", `<div data-d="bag"></div>`),
+                ].join("");
+                host.__mdsFrame = Object.fromEntries([...host.querySelectorAll("[data-d]")].map(e => [e.dataset.d, e]));
+            }
+            const F = host.__mdsFrame, r = perfReport(), n = v => Math.round(v).toLocaleString(), ms = v => `${n(v)} ms`;
+            const grid = pairs => pairs.length ? `<div class="mds-diag-grid">${pairs.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}</div>` : `<div class="mds-diag-note">none</div>`;
+            const T = r.thisScript;
+            put(F.lead, `Over the last <b>${r.minutes} min</b> this script was busy <b>${(T.busyMs / 1000).toFixed(1)} s</b>: <b>${T.shareOfTime}</b> of the time, ${n(T.busyPerMinMs)} ms a minute.`);
+            put(F.parts, T.rows.map(x => `<tr><td>${esc(x.label)}</td><td class="num">${n(x.count)}</td><td class="num">${ms(x.totalMs)}</td><td class="num">${(x.totalMs / Math.max(1, x.count)).toFixed(1)} ms</td><td class="num${x.slowestMs >= 50 ? " warn" : ""}">${x.slowestMs} ms</td><td class="num">${ms(x.last5MinMs)}</td></tr>`).join("") || `<tr><td colspan="6" class="t">Nothing timed yet.</td></tr>`);
+            const P = r.page;
+            put(F.freeze, `<b>${n(P.stallsOver50ms)}</b> freezes, <b>${ms(P.stallMs)}</b> in all, longest <b>${ms(P.worstMs)}</b>`);
+            put(F.recent, P.recent.slice().reverse().map(x => `<span${parseInt(x.split(" ").slice(-2)[0], 10) >= 200 ? ' class="warn"' : ""}>${esc(x)}</span>`).join(""));
+            put(F.source, `Newest first. Measured ${esc(P.source)}.`);
+            put(F.scripts, Array.isArray(r.byScript)
+                ? (r.byScript.length ? `<div class="mds-wrap"><table>${thead(["Script", "Long frames", "Total", "Slowest"], 1)}<tbody>${r.byScript.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${n(x.longFrames)}</td><td class="num">${ms(x.totalMs)}</td><td class="num">${ms(x.slowestMs)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="mds-diag-note">no long frames yet</div>`)
+                : `<div class="mds-diag-note">${esc(r.byScript)}. In Firefox, record with the browser's profiler (profiler.firefox.com) and invert the call tree to see each script by name.</div>`);
+            if (diagSrc.size !== state.marketHistory.size) diagSrc = { size: state.marketHistory.size, list: [...new Set(marketHistoryRows().map(l => l.src).filter(Boolean))] };
+            const st = state.record ? state.record.stats() : null;
+            const art = new Map(); for (const [k, v] of Object.entries(state.artisan)) if (v.rate > 0) { const key = `${(v.rate * 100).toFixed(2)}% (${v.tea ? itemName(v.tea) : "?"})`; art.set(key, [...(art.get(key) || []), k.split("/").pop()]); }
+            const status = [
+                ["Game connection", `${n(state.counts.frames)} frames heard · ${state.sockets} socket${state.sockets === 1 ? "" : "s"}${state.viaData ? ` · ${n(state.viaData)} via data getter` : ""}`],
+                ["Game data", `${ref.ready ? Object.keys(ref.dungeons).length + " dungeons" : "not loaded"} · ${ref.source || "waiting"}${ref.version ? " · " + ref.version : ""}`],
+                ["Record", `${st ? `${n(st.written || 0)} written, ${n(st.pending || 0)} pending` : "none"} · timeline ${n(state.timeline.length)} events`],
+                ["Script", `v${VERSION} · build ${BUILD} · device ${DEVICE}`],
+                ["Loot & XP Log", `${n(state.lootLog.size)} sessions${state.lootLogAt ? ` · last read ${fmtTime(state.lootLogAt)}` : ""}${TOOLASHA.sessions ? ` · ${n(TOOLASHA.sessions)} from Toolasha` : ""}`],
+                ["Market history", `${n(state.marketHistory.size)} listings${diagSrc.list.length ? " from " + diagSrc.list.join(", ") : ""}`],
+                ["Toolasha history", `${TOOLASHA.status}${TOOLASHA.listings ? ` · ${n(TOOLASHA.listings)} listings · ${TOOLASHA.seeded} items seeded · ${TOOLASHA.imported} fills imported` : ""}${state.meta.toolashaSeeded ? ` · seeded ${fmtTime(state.meta.toolashaSeeded)}` : ""}`],
+                ["Prices", `${prices.map ? n(Object.keys(prices.map).length) : 0} items · ${prices.at ? "fetched " + fmtTime(prices.at) : "not fetched this session"}${prices.error ? " · " + prices.error : ""}`],
+                ["Artisan", [...art.entries()].map(([k, v]) => `${k}: ${v.join(", ")}`).join(" · ") || "none seen"],
+            ];
+            put(F.status, status.map(([k, v]) => `<tr><td class="k">${esc(k)}</td><td class="d">${esc(v)}</td></tr>`).join(""));
+            put(F.msgs, grid([...state.counts.byType.entries()].sort((x, y) => y[1] - x[1]).map(([t, c]) => [t, n(c)])));
+            put(F.bag, grid([...state.inventory.values()].filter(x => x.itemLocationHrid === INV && (ref.keyItems.has(x.itemHrid) || ref.chestItems[x.itemHrid])).sort((x, y) => y.count - x.count).map(x => [itemName(x.itemHrid), n(x.count)])));
+        }
         function renderPanel() {
             ensure(); if (!root) return;
             if (!prices.map && !prices.fetching && !prices.error) fetchPrices(false).then(() => touch(), () => {});
@@ -6612,25 +6684,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             else if (tab === "xp") renderXp();
             else {
                 renderRows(false);
-                const byType = [...state.counts.byType.entries()].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`).join(" · ");
-                els["mds-diag"].textContent = [
-                    `frames heard ${state.counts.frames} · ${state.sockets} socket${state.sockets === 1 ? "" : "s"}${state.viaData ? ` · ${state.viaData} via data getter` : ""}`,
-                    `game data: ${ref.ready ? Object.keys(ref.dungeons).length + " dungeons" : "not loaded"} · ${ref.source || "waiting"}${ref.version ? " · " + ref.version : ""}`,
-                    `loot log: ${state.lootLog.size} sessions${state.lootLogAt ? ` · last read ${fmtTime(state.lootLogAt)}` : ""}${TOOLASHA.sessions ? ` · ${TOOLASHA.sessions} from Toolasha` : ""}`,
-                    `market history: ${state.marketHistory.size} listings merged${[...new Set(marketHistoryRows().map(l => l.src).filter(Boolean))].length ? " from " + [...new Set(marketHistoryRows().map(l => l.src).filter(Boolean))].join(", ") : ""}`,
-                    `toolasha history: ${TOOLASHA.status}${TOOLASHA.listings ? ` · ${TOOLASHA.listings} listings · ${TOOLASHA.seeded} items seeded · ${TOOLASHA.imported} fills imported` : ""}${state.meta.toolashaSeeded ? ` · seeded ${fmtTime(state.meta.toolashaSeeded)}` : ""}`,
-                    `artisan: ${Object.entries(state.artisan).filter(([, a]) => a.rate > 0).map(([t, a]) => `${t.split("/").pop()} ${(a.rate * 100).toFixed(2)}% (${a.tea ? itemName(a.tea) : "?"})`).join(", ") || "none seen"}`,
-                    `prices: ${prices.map ? Object.keys(prices.map).length : 0} items · ${prices.at ? "fetched " + fmtTime(prices.at) : "not fetched this session"}${prices.error ? " · " + prices.error : ""}`,
-                    `record: ${state.record ? JSON.stringify(state.record.stats()) : "none"} · timeline ${state.timeline.length} events · device ${DEVICE} · v${VERSION}`,
-                    `held keys and chests: ${[...state.inventory.values()].filter(r => r.itemLocationHrid === INV && (ref.keyItems.has(r.itemHrid) || ref.chestItems[r.itemHrid])).map(r => `${r.count}× ${itemName(r.itemHrid)}`).join(", ") || "none"}`,
-                    `messages this session: ${byType || "none yet"}`,
-                    ...(r => [
-                        `performance over ${r.minutes} min: this script ${(r.thisScript.busyMs / 1000).toFixed(1)} s busy (${r.thisScript.shareOfTime} of the time, ${r.thisScript.busyPerMinMs} ms a minute)`,
-                        `  slowest parts: ${r.thisScript.rows.slice(0, 6).map(x => `${x.label} ${x.totalMs} ms over ${x.count} (slowest ${x.slowestMs} ms)`).join(" · ") || "none yet"}`,
-                        `  page freezes over 50 ms (game + all scripts, from ${r.page.source}): ${r.page.stallsOver50ms}, longest ${r.page.worstMs} ms${r.page.recent.length ? `, latest: ${r.page.recent.slice(-5).join(", ")}` : ""}`,
-                        `  by script: ${Array.isArray(r.byScript) ? r.byScript.slice(0, 6).map(x => `${x.name} ${x.totalMs} ms (slowest ${x.slowestMs} ms)`).join(" · ") || "no long frames yet" : r.byScript}`,
-                    ])(perfReport()),
-                ].join("\n");
+                renderDiag();
             }
         }
         return { refresh, touch, render, moneyCtx, meterPing, dock: () => ({ docked: !!dock.strip, active: dock.active, worked: dock.worked }), show: () => setOpen(true) };
