@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.24";
+    const VERSION = "0.2.25";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.29";
+    const BUILD = "2026-11-29.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
