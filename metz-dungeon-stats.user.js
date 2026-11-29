@@ -44,7 +44,7 @@
     const VERSION = "0.2.23";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.10";
+    const BUILD = "2026-11-28.11";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3683,15 +3683,21 @@
         for (const x of markers) { if (x.type === "began" && x.zone) curZone = x.zone; if (x.type === "start") x.zone = curZone; }
         const usedLive = new Set();
         const runs = [];
+        // liveStarts, liveEnds and keyMoves are in time order (pushed while walking the sorted events), so each run
+        // jumps to its stretch of them instead of scanning from the start: the scans made this loop grow with runs x
+        // events (operator's record, 2026-11-28: 9,854 events, 927 ms a pass, run on every sale).
+        const firstAt = (list, t, key) => { let lo = 0, hi = list.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][key] < t) lo = mid + 1; else hi = mid; } return lo; };
+        const firstAfter = (list, t, key) => { let lo = 0, hi = list.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid][key] <= t) lo = mid + 1; else hi = mid; } return lo; };
+        const ownStart = new Map(); for (const e of liveStarts) if (!e.partial && e.runId && !ownStart.has(e.runId)) ownStart.set(e.runId, e);
         for (let i = 0; i < markers.length; i++) {
             const s = markers[i]; if (s.type !== "start") continue;
             let end = null; for (let j = i + 1; j < markers.length; j++) { const x = markers[j]; if (x.type === "start" || x.type === "fail" || x.type === "ended") { end = x; break; } }
             const limit = end ? end.t + (end.type === "ended" ? 60e3 : 5e3) : nowMs; // a live stop trails the chat's ended message
-            const liveStart = liveStarts.find(e => !usedLive.has(e.id) && Math.abs(e.at - s.t) <= 10e3) || null;
-            let liveEnd = liveEnds.find(e => !usedLive.has(e.id) && e.at > s.t && e.at <= limit) || null;
-            if (liveEnd && !liveStart) { const own = liveStarts.find(e => !e.partial && e.runId && e.runId === liveEnd.runId); if (own && Math.abs(own.at - s.t) > 10e3) liveEnd = null; } // that clear has a start of its own elsewhere
+            let liveStart = null; for (let k = firstAt(liveStarts, s.t - 10e3, "at"); k < liveStarts.length && liveStarts[k].at <= s.t + 10e3; k++) if (!usedLive.has(liveStarts[k].id)) { liveStart = liveStarts[k]; break; }
+            let liveEnd = null; for (let k = firstAfter(liveEnds, s.t, "at"); k < liveEnds.length && liveEnds[k].at <= limit; k++) if (!usedLive.has(liveEnds[k].id)) { liveEnd = liveEnds[k]; break; }
+            if (liveEnd && !liveStart) { const own = liveEnd.runId ? ownStart.get(liveEnd.runId) : null; if (own && Math.abs(own.at - s.t) > 10e3) liveEnd = null; } // that clear has a start of its own elsewhere
             if (liveStart) usedLive.add(liveStart.id); if (liveEnd) usedLive.add(liveEnd.id);
-            for (const e of liveStarts) if (e.partial && e.at > s.t && e.at < limit) usedLive.add(e.id); // a join mid-run is not a run
+            for (let k = firstAfter(liveStarts, s.t, "at"); k < liveStarts.length && liveStarts[k].at < limit; k++) if (liveStarts[k].partial) usedLive.add(liveStarts[k].id); // a join mid-run is not a run
             const zone = (liveEnd && liveEnd.zone) || (liveStart && liveStart.zone) || s.zone || zoneSeen;
             const run = { zone, startAt: s.t, endAt: null, durationMs: null, result: null, waves: null, chests: null, keysCharged: null, keysSrc: null, deaths: null, xpBySkill: null, xpPartial: !liveStart || !!liveStart.partial, battleId: liveStart ? liveStart.battleId : (liveEnd ? liveEnd.battleId : null), tier: liveStart && liveStart.tier != null ? liveStart.tier : (liveEnd && liveEnd.tier != null ? liveEnd.tier : null), source: liveEnd ? "chat+live" : "chat", keysBefore: s.keys, keysAfter: null, clearAt: null, note: null };
             if (end && end.type === "start") {
@@ -3715,7 +3721,7 @@
             }
             if (run.result === "clear" && run.keysCharged == null && run.keysBefore != null && run.keysAfter != null && end) {
                 const keyItem = C.keyOf(zone);
-                const adj = keyMoves.filter(k => (!keyItem || k.item === keyItem) && k.t > s.t && k.t <= end.t).reduce((a, k) => a + k.delta, 0);
+                let adj = 0; for (let k = firstAfter(keyMoves, s.t, "t"); k < keyMoves.length && keyMoves[k].t <= end.t; k++) if (!keyItem || keyMoves[k].item === keyItem) adj += keyMoves[k].delta;
                 const charged = run.keysBefore - run.keysAfter + adj;
                 if (charged >= 0) { run.keysCharged = charged; run.keysSrc = "key count"; }
             }
@@ -3724,10 +3730,11 @@
         }
         // Live runs the ledger does not cover (solo, or history lost).
         const inside = (t, slack) => runs.some(r => r.result !== "unknown" && t >= r.startAt - 10e3 && (r.endAt == null ? t <= nowMs : t < r.endAt + slack));
+        const endsByRun = new Map(); for (const e of liveEnds) if (e.runId) { const l = endsByRun.get(e.runId); if (l) l.push(e); else endsByRun.set(e.runId, [e]); }
         for (const ls of liveStarts) {
             if (usedLive.has(ls.id)) continue; usedLive.add(ls.id);
             if (inside(ls.at, 0)) continue;
-            const le = liveEnds.find(e => !usedLive.has(e.id) && e.runId && e.runId === ls.runId) || null; if (le) usedLive.add(le.id);
+            const le = ls.runId ? (endsByRun.get(ls.runId) || []).find(e => !usedLive.has(e.id)) || null : null; if (le) usedLive.add(le.id);
             const result = le ? (le.kind === "stop" ? "cancelled" : le.kind) : (nowMs - ls.at <= C.maxRunMs ? "open" : "unknown");
             runs.push({ zone: ls.zone, tier: ls.tier != null ? ls.tier : (le ? le.tier : null), startAt: ls.at, endAt: le ? le.at : null, durationMs: le ? le.at - ls.at : null, result, waves: le ? le.waves : null, chests: le && Array.isArray(le.chests) ? le.chests : null, keysCharged: le && le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le && le.keysCharged != null ? "clear message" : null, deaths: le ? deathsOf.get(le.id) ?? null : null, xpBySkill: le ? le.xpBySkill || null : null, xpPartial: !!ls.partial, battleId: ls.battleId, source: "live", partial: !!ls.partial, clearAt: le && le.kind === "clear" ? le.at : null, note: ls.partial ? "seen from a join, start time is the join" : null });
         }
@@ -3755,7 +3762,8 @@
         const merge = ivs => { const s = ivs.filter(iv => iv[1] > iv[0]).sort((x, y) => x[0] - y[0]); const out = []; for (const iv of s) { const last = out[out.length - 1]; if (last && iv[0] <= last[1]) last[1] = Math.max(last[1], iv[1]); else out.push([iv[0], iv[1]]); } return out; };
         const sum = ivs => ivs.reduce((s, iv) => s + (iv[1] - iv[0]), 0);
         const complement = (ivs, a, b) => { const out = []; let cur = a; for (const iv of ivs) { if (iv[0] > cur) out.push([cur, Math.min(iv[0], b)]); cur = Math.max(cur, iv[1]); if (cur >= b) break; } if (cur < b) out.push([cur, b]); return out.filter(iv => iv[1] > iv[0]); };
-        const intersect = (A, B) => { const out = []; for (const a of A) for (const b of B) { const x = Math.max(a[0], b[0]), y = Math.min(a[1], b[1]); if (y > x) out.push([x, y]); } return merge(out); };
+        // Both sides come out of merge or complement: sorted and non-overlapping, so one sweep finds every overlap.
+        const intersect = (A, B) => { const out = []; let i = 0, j = 0; while (i < A.length && j < B.length) { const x = Math.max(A[i][0], B[j][0]), y = Math.min(A[i][1], B[j][1]); if (y > x) out.push([x, y]); if (A[i][1] < B[j][1]) i++; else j++; } return merge(out); };
         const dungeonIv = [], unknownIv = [];
         for (const r of kept) { if (r.result === "unknown") unknownIv.push(clip(r.startAt, r.gapTo || nowMs)); else dungeonIv.push(clip(r.startAt, r.endAt == null ? nowMs : r.endAt)); }
         // The game's Loot & XP Log fills the time this record did not watch (operator, 2026-11-22). A log session is one
@@ -4539,6 +4547,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
         }
         // The count in each fold's header: real table rows, or cards, or tiles.
+        // A table rewritten only when its markup changed (2026-11-28: the Loot tab rebuilt every table on each redraw,
+        // about 23,000 page changes in one sell-and-close loop).
+        function put(el, html) { if (!el || el.__mdsHtml === html) return; el.innerHTML = html; el.__mdsHtml = html; }
         function foldSummaries() {
             for (const d of root.querySelectorAll("details.mds-fold")) {
                 const el = d.querySelector(".mds-fold-sum"); if (!el) continue;
@@ -4546,7 +4557,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const tb = body.querySelector("tbody"); if (tb) n = [...tb.rows].filter(r => !(r.cells.length === 1 && r.cells[0].colSpan > 1)).length;
                 else if (body.querySelector(".mds-card")) n = body.querySelectorAll(".mds-card").length;
                 else if (body.querySelector(".mds-tile")) n = body.querySelectorAll(".mds-tile").length;
-                el.textContent = n != null && d.dataset.noun ? `${n.toLocaleString()} ${n === 1 ? d.dataset.noun.replace(/ies$/, "y").replace(/s$/, "") : d.dataset.noun}` : "";
+                const txt = n != null && d.dataset.noun ? `${n.toLocaleString()} ${n === 1 ? d.dataset.noun.replace(/ies$/, "y").replace(/s$/, "") : d.dataset.noun}` : "";
+                if (el.__mdsTxt !== txt) { el.textContent = txt; el.__mdsTxt = txt; }
             }
         }
         function setScale(v) { scale = Math.max(0.7, Math.min(1.8, Math.round(v * 20) / 20)); try { localStorage.setItem(SCALE_KEY, String(scale)); } catch (_e) { /* fine */ } applyScale(); }
@@ -5350,22 +5362,22 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function renderLoot() {
             const M = getMoney();
             const lootRows = M.rows.filter(r => r.kind === "loot" || r.kind === "container");
-            els["mds-loot"].innerHTML = lootRows.map(r => `<tr><td class="k">${itemLink(r.item)}${r.kind === "container" ? `<small> opened ${r.opened}</small>` : ""}</td><td>${fmtQ(r.gained)}${r.redeemed ? `<small> ${r.redeemed} redeemed</small>` : ""}</td><td>${r.sold ? fmtQ(r.sold) : "–"}</td><td>${r.sold ? fmtCoins(r.soldNet) : "–"}</td><td>${fmtQ(r.held)}</td><td>${r.holdover ? fmtQ(r.holdover) : "–"}</td><td>${r.listed || "–"}</td><td>${r.kept || "–"}</td><td>${coinsOr(r.heldValue, "no bid")}</td><td class="mds-acts">${r.bag > 0 && !(ref.items[r.item] && ref.items[r.item].tradable === false) ? `<button class="mds-act" data-act="market" data-item="${esc(r.item)}" title="Open this item in the marketplace">Sell</button>` : ""}${r.bag > 0 || r.kept > 0 ? `<button class="mds-act" data-act="keep" data-item="${esc(r.item)}" data-kept="${r.kept}">Keep…</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="10" class="t">No loot opened yet.</td></tr>`;
+            put(els["mds-loot"], lootRows.map(r => `<tr><td class="k">${itemLink(r.item)}${r.kind === "container" ? `<small> opened ${r.opened}</small>` : ""}</td><td>${fmtQ(r.gained)}${r.redeemed ? `<small> ${r.redeemed} redeemed</small>` : ""}</td><td>${r.sold ? fmtQ(r.sold) : "–"}</td><td>${r.sold ? fmtCoins(r.soldNet) : "–"}</td><td>${fmtQ(r.held)}</td><td>${r.holdover ? fmtQ(r.holdover) : "–"}</td><td>${r.listed || "–"}</td><td>${r.kept || "–"}</td><td>${coinsOr(r.heldValue, "no bid")}</td><td class="mds-acts">${r.bag > 0 && !(ref.items[r.item] && ref.items[r.item].tradable === false) ? `<button class="mds-act" data-act="market" data-item="${esc(r.item)}" title="Open this item in the marketplace">Sell</button>` : ""}${r.bag > 0 || r.kept > 0 ? `<button class="mds-act" data-act="keep" data-item="${esc(r.item)}" data-kept="${r.kept}">Keep…</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="10" class="t">No loot opened yet.</td></tr>`);
             const tok = Object.entries(M.tokens);
-            els["mds-tokens"].innerHTML = tok.map(([h, t]) => `<tr><td class="k">${itIcon(h)}</td><td>${fmtQ(t.gained)}</td><td>${t.redeemed ? fmtQ(t.redeemed) : "–"}</td><td>${Object.entries(t.received).map(([i, q]) => `${q} ${it(i)}`).join(", ") || "–"}</td><td>${fmtQ(t.held)}</td><td>${t.holdover ? fmtQ(t.holdover) : "–"}</td><td>${t.perToken != null ? `${fmtCoins(t.perToken)}<small> via ${esc(it(t.via))}, ${fmtQ(t.viaTokens)} tokens</small>` : "<small>no shop item with a bid</small>"}</td><td>${t.heldValue != null ? `${fmtCoins(t.heldValue)}${t.holdover ? `<small> + holdover ${fmtCoins(t.holdoverValue)}</small>` : ""}` : "–"}</td><td class="mds-acts">${t.bag > 0 ? `<button class="mds-act" data-act="shop" data-item="${esc(h)}" title="Open the game's shop">Shop</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="9" class="t">No tokens yet.</td></tr>`;
+            put(els["mds-tokens"], tok.map(([h, t]) => `<tr><td class="k">${itIcon(h)}</td><td>${fmtQ(t.gained)}</td><td>${t.redeemed ? fmtQ(t.redeemed) : "–"}</td><td>${Object.entries(t.received).map(([i, q]) => `${q} ${it(i)}`).join(", ") || "–"}</td><td>${fmtQ(t.held)}</td><td>${t.holdover ? fmtQ(t.holdover) : "–"}</td><td>${t.perToken != null ? `${fmtCoins(t.perToken)}<small> via ${esc(it(t.via))}, ${fmtQ(t.viaTokens)} tokens</small>` : "<small>no shop item with a bid</small>"}</td><td>${t.heldValue != null ? `${fmtCoins(t.heldValue)}${t.holdover ? `<small> + holdover ${fmtCoins(t.holdoverValue)}</small>` : ""}` : "–"}</td><td class="mds-acts">${t.bag > 0 ? `<button class="mds-act" data-act="shop" data-item="${esc(h)}" title="Open the game's shop">Shop</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="9" class="t">No tokens yet.</td></tr>`);
             const sup = [];
             for (const [h, k] of Object.entries(M.keys)) if (k.held > 0 || k.used > 0) sup.push({ item: h, kind: "key", held: k.held, cost: k.costPerKey, used: `${k.used} used` });
             for (const [h, c] of Object.entries(M.consumables)) if (c.held > 0 || c.used > 0) sup.push({ item: h, kind: "consumable", held: c.held, cost: c.avg, used: `${c.used} used${c.offline ? ` (${c.offline} offline)` : ""}${c.unknown ? ` · ${c.unknown} unpriced` : ""}` });
             for (const m of Object.values(M.materials)) if (m.held > 0) sup.push({ item: m.item, kind: "key material", held: m.held, cost: m.avg, used: m.consumed ? `${m.consumed} in crafts` : "–" });
             for (const k of M.kept) sup.push({ item: k.item, kind: "kept loot", held: k.qty, cost: k.bidNow, used: `${k.held} in the bag` });
             sup.sort((a, b) => (b.held * (b.cost || 0)) - (a.held * (a.cost || 0)));
-            els["mds-supplies"].innerHTML = sup.map(r => `<tr><td class="k">${itIcon(r.item)}</td><td class="t">${r.kind}</td><td>${fmtQ(r.held)}</td><td>${coinsOr(r.cost, "?")}</td><td>${r.cost != null ? fmtCoins(r.held * r.cost) : "?"}</td><td class="t">${r.used}</td></tr>`).join("") || `<tr><td colspan="6" class="t">Nothing on hand.</td></tr>`;
+            put(els["mds-supplies"], sup.map(r => `<tr><td class="k">${itIcon(r.item)}</td><td class="t">${r.kind}</td><td>${fmtQ(r.held)}</td><td>${coinsOr(r.cost, "?")}</td><td>${r.cost != null ? fmtCoins(r.held * r.cost) : "?"}</td><td class="t">${r.used}</td></tr>`).join("") || `<tr><td colspan="6" class="t">Nothing on hand.</td></tr>`);
             const miss = M.rows.filter(r => r.missing > 0 && (r.kind === "loot" || r.kind === "container"));
-            els["mds-missing"].innerHTML = miss.map(r => {
+            put(els["mds-missing"], miss.map(r => {
                 const status = r.acceptedQty >= r.missing ? `accepted ${fmtQ(r.acceptedQty)}` : r.review ? (r.bidNow == null ? "review: no bid now" : `review: bid moved ${Math.round(r.drift * 100)}%`) : "valued at bid now";
                 const act = r.remaining > 0 && r.netBid != null ? `<button class="mds-act" data-act="accept" data-item="${esc(r.item)}" data-qty="${r.remaining}" data-unit="${r.netBid}" data-bid="${r.bidNow}" data-open="${r.bidAtOpen || ""}" data-tax="${M.tax.rate}">Accept ${fmtCoins(r.remaining * r.netBid)}</button>` : "";
                 return `<tr class="${r.review ? "review" : ""}"><td class="k">${itemLink(r.item)}</td><td>${fmtQ(r.missing)}${r.acceptedQty ? `<small> ${r.acceptedQty} accepted</small>` : ""}</td><td>${coinsOr(r.bidAtOpen)}</td><td>${coinsOr(r.bidNow, "none")}</td><td>${fmtCoins(r.missingValue)}</td><td class="t">${status}</td><td>${act}</td></tr>`;
-            }).join("") || `<tr><td colspan="7" class="t">Everything gained is sold, held, listed or kept.</td></tr>`;
+            }).join("") || `<tr><td colspan="7" class="t">Everything gained is sold, held, listed or kept.</td></tr>`);
             els["mds-lootnote"].textContent = `Loot = what this record saw come out of a chest or a token redemption. Held = in the bag now; Listed = on your sell orders. No longer held = gained − sold − opened − held − listed − kept, valued at the current bid less ${(M.tax.rate * 100).toFixed(1)}% tax; a bid that moved more than 50% since opening (or no bid) is marked for review and left out of the totals until accepted. Accepting freezes that value as a recorded event.`;
         }
         // Chests held before the record began (the baseline stock), shown as their own block.
