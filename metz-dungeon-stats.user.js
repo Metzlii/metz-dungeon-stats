@@ -46,7 +46,7 @@
     const VERSION = "0.2.24";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-28.22";
+    const BUILD = "2026-11-28.23";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6666,6 +6666,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             meterTickKey = key; meterLast = performance.now();
             renderBattleMeter(); if (open && tab === "damage") renderDamage();
         }
+        let bmStreakText = null;
         function renderBattleMeter() {
             const host = battlePanel();
             if (!host || !bmOn() || !meterEnabled()) { if (bmEl && bmEl.isConnected) bmEl.remove(); bmPopClose(); document.documentElement.removeAttribute("data-mds-xp"); return; }
@@ -6687,7 +6688,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             let s = perfTime("  └ meter: this battle's totals", () => state.meter.snapshot(serverNow()));
             const st = state.streak, tq = performance.now();
             if (!bmPerRun() && st) {
-                const same = !!(s && `${s.zone || "?"}|${s.tier ?? ""}` === st.key), t = JSON.parse(JSON.stringify(st));
+                // The run so far as text, made once per change of it (a battle's end), not on every redraw (2026-11-28,
+                // operator's diagnostics: this copy was half the meter's time). Each redraw still reads a fresh copy,
+                // since the current battle is added into it.
+                const stKey = `${st.key}|${st.lastAt}|${st.waves}|${st.runs}|${(st.ids || []).length}`;
+                if (!bmStreakText || bmStreakText.st !== st || bmStreakText.key !== stKey) bmStreakText = { st, key: stKey, text: JSON.stringify(st) };
+                const same = !!(s && `${s.zone || "?"}|${s.tier ?? ""}` === st.key), t = JSON.parse(bmStreakText.text);
                 if (same) { const gap = num(s.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) t.combatMs = num(t.combatMs) + gap; t.liveNew = !(t.ids || []).includes(s.battleId); meterAdd(t, s); }
                 t.live = same; s = t;
             }
