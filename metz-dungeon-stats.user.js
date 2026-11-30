@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.25
+// @version      0.2.26
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.25";
+    const VERSION = "0.2.26";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-11-29.1";
+    const BUILD = "2026-11-30.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5076,7 +5076,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 }
             }
             { const box = root.querySelector("#mds-metercols"); for (const c of METER_COLS) { const lab = document.createElement("label"), inp = document.createElement("input"); inp.type = "checkbox"; inp.id = "mds-mcol-" + c.k; inp.checked = !meterCols.hidden.includes(c.k); inp.addEventListener("change", () => { meterCols.hidden = meterCols.hidden.filter(k => k !== c.k); if (!inp.checked) meterCols.hidden.push(c.k); meterColsChanged(); }); lab.appendChild(inp); lab.appendChild(document.createTextNode(" " + c.label)); box.appendChild(lab); } }
-            for (const which of ["amber", "red"]) { const inp = root.querySelector("#mds-key-" + which); inp.value = String(keyHours(which)); inp.addEventListener("change", () => { const v = Number(inp.value); try { if (inp.value !== "" && v >= 0) localStorage.setItem(KEYH_KEY + which, String(v)); else localStorage.removeItem(KEYH_KEY + which); } catch (_e) { /* fine */ } inp.value = String(keyHours(which)); bkHtml = ""; bmHtml = ""; battleKeys(); renderBattleMeter(); }); }
+            for (const which of ["amber", "red"]) { const inp = root.querySelector("#mds-key-" + which); inp.value = String(keyHours(which)); inp.addEventListener("change", () => { const v = Number(inp.value); try { if (inp.value !== "" && v >= 0) localStorage.setItem(KEYH_KEY + which, String(v)); else localStorage.removeItem(KEYH_KEY + which); } catch (_e) { /* fine */ } inp.value = String(keyHours(which)); bkHtml = ""; bkSig = ""; bmHtml = ""; battleKeys(); renderBattleMeter(); }); }
             for (const [id, key, get] of [["#mds-tg-on", TG_KEY, tgOn], ["#mds-tg-sort", TG_SORT_KEY, tgSort]]) { const cb = root.querySelector(id); cb.checked = get(); cb.addEventListener("change", () => { try { localStorage.setItem(key, cb.checked ? "on" : "off"); } catch (_e) { /* fine */ } trialGrid(); }); }
             { const lb = root.querySelector("#mds-lab-on"); lb.checked = labOn(); lb.addEventListener("change", () => labSet(lb.checked)); }
             { const ls = root.querySelector("#mds-lab-show"); ls.checked = !labHidden(); ls.addEventListener("change", () => labShow(ls.checked)); }
@@ -6428,7 +6428,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // (10 px, grey; amber and red by the hours in Settings). An entry key goes one a chest award (keysPerRun, Drop Quantity included); a chest key goes one a chest,
         // at the chests per run this record has seen for that key (1 until a run is seen). Hovering the entry key
         // lists the party's counts from the newest party key-count message. Dungeons only.
-        let bkEl = null, bkHtml = "";
+        let bkEl = null, bkHtml = "", bkSig = "";
         function runwayText(sec) {
             if (!Number.isFinite(sec)) return "–"; if (sec <= 0) return "0m";
             if (sec < 3600) return `${Math.ceil(sec / 60)}m`;
@@ -6456,7 +6456,17 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const chests = (ref.dungeons[zone] && ref.dungeons[zone].chests) || [];
             const awards = r => Math.max(0, ...chests.map(c => (r.chests || []).filter(x => x.item === c).reduce((a, x) => a + (Number(x.qty) || 0), 0)));
             const keysPerRun = used.length ? used.reduce((a, r) => a + awards(r), 0) / used.length || 1 : 1;
-            return { used, avgMs: used.length ? used.reduce((a, r) => a + r.durationMs, 0) / used.length : null, keysPerRun };
+            // Chest keys a run takes, by key: the chests these runs got that each key opens (1 until a run is seen).
+            // Here so it is worked out once per change of the record, not on every battle-screen second (2026-11-30,
+            // operator's diagnostics: the key tiles were 58 ms a minute, mostly this scan and an unchanged rebuild).
+            const chestKeys = [];
+            for (const c of chests) {
+                const key = ref.chestItems[c] && ref.chestItems[c].key; if (!key) continue;
+                let row = chestKeys.find(x => x.item === key); if (!row) { row = { item: key, chests: 0, perRun: 1 }; chestKeys.push(row); }
+                for (const r of used) for (const ch of (r.chests || [])) if (ch.item === c) row.chests += Number(ch.qty) || 0;
+            }
+            for (const x of chestKeys) x.perRun = used.length && x.chests > 0 ? x.chests / used.length : 1;
+            return { used, avgMs: used.length ? used.reduce((a, r) => a + r.durationMs, 0) / used.length : null, keysPerRun, chestKeys };
         }
         // Who in the party runs out of entry keys first, and when (operator, 2026-11-23): the fewest keys in the newest
         // party key-count message, at the dungeon's average run time. Amber under 72 hours and red under 24 unless changed in Settings (red at 3 keys or fewer while no run time is known).
@@ -6624,17 +6634,18 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const cons = dz && battleFind('[class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]');
             const base = cons && spriteBase();
             if (!cons || !base) { if (bkEl && bkEl.isConnected) bkEl.remove(); return; }
-            const { used, avgMs, keysPerRun } = zoneRuns(zone);
+            const { avgMs, keysPerRun, chestKeys } = zoneRuns(zone);
             const items = []; if (dz.keyItem) items.push({ item: dz.keyItem, perRun: keysPerRun, entry: true });
-            for (const c of dz.chests || []) {
-                const key = ref.chestItems[c] && ref.chestItems[c].key; if (!key) continue;
-                let row = items.find(x => x.item === key && !x.entry); if (!row) { row = { item: key, perRun: 0, chests: 0 }; items.push(row); }
-                for (const r of used) for (const ch of (r.chests || [])) if (ch.item === c) row.chests += Number(ch.qty) || 0;
-            }
-            for (const x of items) if (!x.entry) x.perRun = used.length && x.chests > 0 ? x.chests / used.length : 1;
+            for (const x of chestKeys) items.push({ item: x.item, perRun: x.perRun });
             const pk = state.partyKeys ? state.partyKeys.counts : null; // the newest message; a run joined part-way starts later than its key-count message, so no time guard
-            const html = `<div class="mds-bk-label">${esc(t("Keys"))}${bmOn() && meterEnabled() ? "" : keysWarning() + consWarning()}</div><div class="mds-bk-grid">` + items.map(x => {
-                const n = held(x.item), sec = avgMs != null ? n / x.perRun * avgMs / 1000 : NaN;
+            // Everything the tiles show; when none of it changed since the last second, the markup is not built again.
+            const warn = bmOn() && meterEnabled() ? "" : keysWarning() + consWarning();
+            const counts = items.map(x => held(x.item));
+            const sig = [zone, base, uiLang(), keyHours("amber"), keyHours("red"), avgMs, keysPerRun, warn, items.map(x => x.perRun).join(","), counts.join(","), pk ? JSON.stringify(pk) : ""].join("|");
+            if (sig === bkSig && bkEl && bkEl.firstChild) { if (cons.previousElementSibling !== bkEl) cons.before(bkEl); return; }
+            bkSig = sig;
+            const html = `<div class="mds-bk-label">${esc(t("Keys"))}${warn}</div><div class="mds-bk-grid">` + items.map((x, i) => {
+                const n = counts[i], sec = avgMs != null ? n / x.perRun * avgMs / 1000 : NaN;
                 const tip = [itemName(x.item), avgMs != null ? t("Lasts about {time} at {run} a run", { time: runwayText(sec), run: fmtDur(avgMs) }) : t("No run time for this dungeon yet")];
                 if (x.entry && keysPerRun !== 1) tip.push(t("{n} entry keys a run (one for every chest award)", { n: keysPerRun.toFixed(2) }));
                 if (x.entry && pk && Object.keys(pk).length) { tip.push("", t("Party entry keys")); for (const [name, k] of Object.entries(pk)) tip.push(`${name}: ${k.toLocaleString()}${avgMs != null ? ` (${runwayText(k / keysPerRun * avgMs / 1000)})` : ""}`); }
