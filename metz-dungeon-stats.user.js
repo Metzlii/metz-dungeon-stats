@@ -6658,7 +6658,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function tgClear() {
             const html = document.documentElement;
             html.removeAttribute("data-mds-tg");
-            for (const el of document.querySelectorAll("[data-mds-tgo]")) { el.style.order = ""; el.removeAttribute("data-mds-tgo"); }
+            // a card the Export script has ordered keeps its order (blanking it undid that script's sort until its next pass)
+            for (const el of document.querySelectorAll("[data-mds-tgo]")) { if (!el.hasAttribute("data-mwi-export-tgo")) el.style.order = ""; el.removeAttribute("data-mds-tgo"); }
             for (const el of document.querySelectorAll("[data-mds-tgh],[data-mds-tgh2]")) { el.removeAttribute("data-mds-tgh"); el.removeAttribute("data-mds-tgh2"); for (const v of ["--mds-tgo", "--mds-tgo2", "--mds-tgc", "--mds-tgc2"]) el.style.removeProperty(v); }
             const heads = document.getElementById("mds-tg-heads"); if (heads) heads.remove();
             tgHeadsHtml = "";
@@ -6676,7 +6677,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (!grid && performance.now() - tgScanAt > 5000) { tgScanAt = performance.now(); grid = document.querySelector(GRID); }
             tgGridEl = grid;
             // The Export script groups the same cards from the published plan (2026-11-28); while it does, this stands down.
-            if (!grid || !tgOn() || html.hasAttribute("data-mwi-export-tg")) { if (html.hasAttribute("data-mds-tg")) tgClear(); return; }
+            // Its marker drops for a moment when the game rebuilds the panel between waves, so its style element (installed
+            // once, never removed) is the test: taking over in that moment made the two scripts trade the sort (2026-11-30).
+            if (!grid || !tgOn() || html.hasAttribute("data-mwi-export-tg") || document.getElementById("mwi-export-tg-style")) { if (html.hasAttribute("data-mds-tg")) tgClear(); return; }
             const cols = [...grid.children].filter(el => /MiniUnitGrid_miniUnitColumn/.test(String(el.className)));
             if (!cols.length) return;
             const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
