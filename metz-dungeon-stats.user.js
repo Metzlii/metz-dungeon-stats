@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.26
+// @version      0.2.27
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@3ada4b4018d98c29946191e9f3b89dec5c02d545/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@5fc2f6b8579df56c84969e1a39054a5ad1acf5ba/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.26";
+    const VERSION = "0.2.27";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-01.1";
@@ -1426,7 +1426,7 @@
             const q = dst.players[name] || (dst.players[name] = { name, id: p.id || null, dealt: 0, hits: 0, misses: 0, casts: 0, taken: 0, healed: 0, healDone: 0, deaths: 0, abilities: {}, takenBy: {}, healBy: {}, takenHits: {}, takenMiss: {}, healHits: {} });
             sum(q, p, ["dealt", "hits", "misses", "casts", "taken", "healed", "healDone", "deaths", "deadMs", "oomMs", "savedFill", "crits", "critable"]);
             if (p.ripple != null) { q.ripple = p.ripple; q.haste = p.haste; }
-            if (p.deathLog && p.deathLog.length) q.deathLog = (q.deathLog || []).concat(p.deathLog).sort((a, b) => a.at - b.at).slice(-200);
+            if (p.deathLog && p.deathLog.length) q.deathLog = (q.deathLog || []).concat(p.deathLog).sort((a, b) => a.at - b.at).slice(-500);
             // A window still running at the piece's end counts only up to that end.
             for (const o of ["buffs", "debuffs"]) for (const [k, r] of Object.entries(p[o] || {})) { q[o] = q[o] || {}; const t = q[o][k] || (q[o][k] = { ms: 0, until: 0 }); const end = srcEnd ? Math.min(r.until, srcEnd) : r.until; t.ms += Math.max(0, r.ms - Math.max(0, r.until - end)); t.until = Math.max(t.until, end); }
             if (p.mana) { sum(q, p, ["mpSpent", "mpGain"]); q.mana = q.mana || { spent: {}, gain: {} }; for (const side of ["spent", "gain"]) for (const [k, r] of Object.entries(p.mana[side] || {})) sum(q.mana[side][k] || (q.mana[side][k] = {}), r, ["amt", "n"]); }
@@ -4875,7 +4875,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 </div>
 <div class="mds-pane" data-pane="damage" hidden>
  <h4>Damage meter</h4>
- <div class="mds-bar"><label>Session <select id="mds-dmg-pick"></select></label><button id="mds-dmg-reset" class="danger" title="Delete every saved damage session and total; the rest of the record stays">Reset damage data</button></div>
+ <div class="mds-bar"><label>Session <select id="mds-dmg-pick"></select></label><button id="mds-dmg-export" title="Save the session picked here with every detail the meter keeps, as a JSON file">Export session (JSON)</button><button id="mds-dmg-reset" class="danger" title="Delete every saved damage session and total; the rest of the record stays">Reset damage data</button></div>
  <p class="mds-dmg-head" id="mds-dmg-head"></p>
  <div id="mds-dmg-meter"></div>
  <h4 data-noun="sessions">Sessions</h4>
@@ -5013,6 +5013,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-prices").addEventListener("click", () => fetchPrices(true).then(() => render()));
             for (const b of root.querySelectorAll("button.mds-refresh-prices")) b.addEventListener("click", () => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = true; fetchPrices(true).then(() => render(), () => render()).then(() => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = false; }); });
             root.querySelector("#mds-reset").addEventListener("click", resetRecord);
+            root.querySelector("#mds-dmg-export").addEventListener("click", exportDamageSession);
             root.querySelector("#mds-dmg-reset").addEventListener("click", () => resetDamage().then(() => { dmgPick = "live"; dmgHtml = ""; dmgSessKey = ""; renderDamage(); }));
             root.querySelector("#mds-toolasha").addEventListener("click", () => importToolasha("manual").then(() => render()));
             root.querySelector("#mds-history-file").addEventListener("click", () => root.querySelector("#mds-history-input").click());
@@ -6227,7 +6228,16 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const oomHtml = (p.oomMs || 0) >= 1000 ? `<p class="mds-note${oomShown(p, secs) ? " mds-oom" : ""}">${esc(oomText(p, secs))}</p>` : "";
             return `${fold("abilities", "Damage dealt", p.dealt, rowList, `<th>Ability</th><th class="n">Damage</th><th class="n">Share</th><th class="n">DPS</th><th class="n" title="Times used. Parry, thorns and damage over time are not cast">Uses</th><th class="n" title="Enemies hit: an area ability counts each enemy it hits">Hits</th><th class="n">Misses</th><th class="n" title="Hits out of hits and misses">Accuracy</th><th class="n" title="Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here">Crit rate</th><th class="n">Healing</th><th class="n" title="Share of the fight this ability's buff was on the player, from the game's buff list at each wave start and the casts between. For a debuff: the share with a living monster carrying it, kept from the casts that hit">Uptime</th><th class="n" title="An estimate: the damage this ability's buff or debuff added to the hits it was on, the whole party's for an aura or a debuff, by the game's damage formula. Gross: the cast's time and mana are not taken off. A speed buff is counted by the time it saved: more auto attacks or no-cooldown casts, and with a Ripple weapon the cooldown casts those bring">Added</th><th class="n" title="Effective DPS: the Added figure per second of the fight">eDPS</th><th class="n" title="An estimate: the damage this ability's defensive buff, or its debuff on a monster, kept off the players. A dodged attack counts for that attack's average damage so far">Prevented</th>`, "ability", "abilities", footAb)}${fold("taken", "Damage taken", p.taken, taken, `<th>Source</th><th class="n">Damage</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Attacks or ticks that took HP">Hits</th><th class="n" title="Attacks that took no HP: missed, dodged or blocked">Misses</th>`, "source", "sources", taken.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.taken)}</td><td class="n">${p.taken > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.taken / secs))}</td><td class="n">${Object.values(p.takenHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td><td class="n">${Object.values(p.takenMiss || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${fold("healed", "Healed", p.healed, healed, `<th>Source</th><th class="n">Healing</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Times this source restored HP">Times</th>`, "source", "sources", healed.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.healed)}</td><td class="n">${p.healed > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.healed / secs))}</td><td class="n">${Object.values(p.healHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${deathsHtml}${manaHtml}${oomHtml}`;
         }
-        let dmgPick = "live", dmgHtml = "", dmgSessKey = "";
+        let dmgPick = "live", dmgHtml = "", dmgSessKey = "", dmgShown = null;
+        // The session picked in the damage tab, with every detail the meter keeps (the popup's too: each death with its
+        // wave, source and the hits before it; damage taken and healing by source and ability; mana; buff uptimes), as
+        // the meter stores it (2026-12-02, operator: the record for comparing with the simulator).
+        function exportDamageSession() {
+            const sess = dmgShown; if (!sess) return;
+            const where = String(sess.zone || "session").split("/").pop().replace(/[^\w-]+/g, "_"), tier = sess.tier != null ? `-T${sess.tier}` : "";
+            download(`metz-damage-${where}${tier}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/damage-session-1", version: VERSION, exportedAt: serverNow(),
+                character: state.characterName || null, picked: dmgPick, session: sess }));
+        }
         // Ctrl+click (Cmd on a Mac) on a table row, the meters' player rows included (operator, 2026-11-23): the row as
         // one line in the game's chat input, from the visible column headers and values in the order shown.
         let chatOut = null;
@@ -6304,6 +6314,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const sel = els["mds-dmg-pick"], optKey = opts.map(o => o.join("|")).join("\n") + "\n" + dmgPick;
             if (sel.dataset.key !== optKey) { sel.innerHTML = groups.filter(g => g[1].length).map(([name, o]) => `<optgroup label="${esc(name)}">${o.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</optgroup>`).join("") || `<option value="live">No sessions yet</option>`; sel.value = dmgPick; sel.dataset.key = optKey; changed.push(sel); }
             const s = dmgPick === "live" ? live : list.find(e => e.id === dmgPick) || totals.find(t => t.id === dmgPick) || null;
+            dmgShown = s;
             const html = meterView(s, dmgExpanded), head = s ? meterHead(s) : "No battle seen yet. Fight a wave with the script running and the meter fills in.";
             if (html + head !== dmgHtml) { morph(els["mds-dmg-meter"], html); morph(els["mds-dmg-head"], head); dmgHtml = html + head; changed.push(els["mds-dmg-meter"], els["mds-dmg-head"]); }
             const me = state.characterName, sessKey = `${list.length}|${list.length ? list[0].id : ""}|${dmgPick}|${me}`;
