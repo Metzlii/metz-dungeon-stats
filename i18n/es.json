@@ -626,5 +626,6 @@
  "{rate} per second · gained {pct} of what was spent": "{rate} por segundo · se ganó el {pct} de lo gastado",
  "Export session (JSON)": "Exportar sesión (JSON)",
  "Save the session picked here with every detail the meter keeps, as a JSON file": "Guarda la sesión elegida aquí con todos los detalles que guarda el medidor, como archivo JSON",
- "Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})": "HP bajo: por debajo de la mitad durante {a} ({pa} del tiempo con vida), por debajo de un cuarto durante {b} ({pb})"
+ "Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})": "HP bajo: por debajo de la mitad durante {a} ({pa} del tiempo con vida), por debajo de un cuarto durante {b} ({pb})",
+ "below half HP {pa} of the time alive, below a quarter {pb}": "HP bajo la mitad {pa} del tiempo con vida, bajo un cuarto {pb}"
 }

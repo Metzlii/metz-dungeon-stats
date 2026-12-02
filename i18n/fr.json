@@ -626,5 +626,6 @@
  "{rate} per second · gained {pct} of what was spent": "{rate} par seconde · {pct} du mana dépensé regagné",
  "Export session (JSON)": "Exporter la session (JSON)",
  "Save the session picked here with every detail the meter keeps, as a JSON file": "Enregistre la session choisie ici avec tous les détails que garde le compteur, en fichier JSON",
- "Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})": "PV bas : sous la moitié pendant {a} ({pa} du temps en vie), sous le quart pendant {b} ({pb})"
+ "Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})": "PV bas : sous la moitié pendant {a} ({pa} du temps en vie), sous le quart pendant {b} ({pb})",
+ "below half HP {pa} of the time alive, below a quarter {pb}": "PV sous la moitié {pa} du temps en vie, sous le quart {pb}"
 }

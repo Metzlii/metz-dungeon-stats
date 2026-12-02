@@ -626,5 +626,6 @@
  "{rate} per second · gained {pct} of what was spent": "{rate} в секунду · восполнено {pct} от потраченного",
  "Export session (JSON)": "Экспорт сессии (JSON)",
  "Save the session picked here with every detail the meter keeps, as a JSON file": "Сохранить выбранную здесь сессию со всеми подробностями, которые хранит счётчик, в файл JSON",
- "Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})": "Мало HP: ниже половины {a} ({pa} времени жизни), ниже четверти {b} ({pb})"
+ "Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})": "Мало HP: ниже половины {a} ({pa} времени жизни), ниже четверти {b} ({pb})",
+ "below half HP {pa} of the time alive, below a quarter {pb}": "HP ниже половины {pa} времени жизни, ниже четверти {pb}"
 }
