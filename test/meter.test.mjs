@@ -306,3 +306,20 @@ if (capture) {
         console.log(`capture battle ${x.battleId}: waves ${x.firstWave}-${x.lastWave}, ${credited} HP credited, ${x.check.balanced}/${x.check.waves} waves checked`);
     }
 }
+
+// Low HP time (0.2.28): the time between messages, credited by the HP each living player held; overall and per wave.
+{
+    const lp = (name, id, hp) => ({ isPlayer: true, character: { id, name }, name, currentHitpoints: hp, maxHitpoints: hp, attackAttemptCounter: 0, damageSplatCounter: 0, preparingAbilityHrid: "", isPreparingAutoAttack: true, combatDetails: { combatStats: {} } });
+    const lm = createMeter({ ability: () => null });
+    lm.newBattle({ type: "new_battle", battleId: 90, wave: 7, players: [lp("A", 1, 1000)], monsters: [monster("Imp", 5000)] }, 0);
+    const lu = (pMap, mMap, at) => lm.update({ type: "battle_updated", battleId: 90, pMap, mMap }, at);
+    lu({ 0: { cHP: 1000 } }, { 0: { cHP: 4900, dmgCounter: 1 } }, 10000);
+    lu({ 0: { cHP: 400 } }, { 0: { cHP: 4900, atkCounter: 1 } }, 20000);
+    lu({ 0: { cHP: 400 } }, { 0: { cHP: 4800, dmgCounter: 2 } }, 30000);
+    lu({ 0: { cHP: 200 } }, { 0: { cHP: 4800, atkCounter: 2 } }, 40000);
+    lu({ 0: { cHP: 200 } }, { 0: { cHP: 4700, dmgCounter: 3 } }, 50000);
+    const lowA = lm.snapshot(50000).players.A;
+    assert.deepEqual(lowA.lowHp, [50000, 30000, 10000]);
+    assert.deepEqual(lowA.lowByWave, { 7: [50000, 30000, 10000] });
+    console.log("low HP time: ok");
+}

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.27
+// @version      0.2.28
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@5fc2f6b8579df56c84969e1a39054a5ad1acf5ba/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@4abd4566cf1aa41c6e40ccb7aaaf8b7d050c5178/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.27";
+    const VERSION = "0.2.28";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-01.1";
@@ -1174,6 +1174,19 @@
             if (!battle || !cur || m.battleId !== cur.battleId) return false;
             const prevAt = battle.lastAt;
             battle.lastAt = at; cur.lastAt = at;
+            // Low HP time (2026-12-02, ZONE-185: the game has the simulator's damage taken and healing per hour and twice
+            // its deaths, so where the HP bar sits is the comparison): the time since the last message, credited by the HP
+            // each living player held in it, overall and per wave. Capped at 15 s a gap like the other timers.
+            if (prevAt != null && at > prevAt) {
+                const dt = Math.min(15000, at - prevAt), wave = battle.wave;
+                for (const ps of battle.p) {
+                    if (!ps || !(ps.hp > 0) || !(ps.mhp > 0)) continue;
+                    const pl = cur.players[ps.name]; if (!pl) continue;
+                    const f = ps.hp / ps.mhp, add = [dt, f < 0.5 ? dt : 0, f < 0.25 ? dt : 0];
+                    const l = pl.lowHp || (pl.lowHp = [0, 0, 0]), byW = pl.lowByWave || (pl.lowByWave = {}), w = byW[wave] || (byW[wave] = [0, 0, 0]);
+                    for (let k = 0; k < 3; k++) { l[k] += add[k]; w[k] += add[k]; }
+                }
+            }
             // A debuff's uptime (operator, 2026-11-23: a monster dying drops it): the time since the last message
             // during which a monster still alive carried it. Nothing runs on with a dead monster or between waves.
             {
@@ -1403,7 +1416,7 @@
     // What the meter's table and header read (2026-11-28, operator: the run total on every redraw): every total and
     // ability row, without the detail only a player's popup shows (deaths, damage taken and healing by source and
     // ability, mana, buff uptimes, monsters by wave). Shallow: the detail is left out, nothing is copied.
-    const METER_DETAIL = ["deathLog", "takenSub", "healSub", "takenBy", "healBy", "takenHits", "takenMiss", "healHits", "mana", "buffs", "debuffs"];
+    const METER_DETAIL = ["lowByWave", "deathLog", "takenSub", "healSub", "takenBy", "healBy", "takenHits", "takenMiss", "healHits", "mana", "buffs", "debuffs"];
     function meterLight(o) {
         if (!o) return o;
         const out = { ...o, monsters: undefined, waveT: undefined, players: {} };
@@ -1426,6 +1439,8 @@
             const q = dst.players[name] || (dst.players[name] = { name, id: p.id || null, dealt: 0, hits: 0, misses: 0, casts: 0, taken: 0, healed: 0, healDone: 0, deaths: 0, abilities: {}, takenBy: {}, healBy: {}, takenHits: {}, takenMiss: {}, healHits: {} });
             sum(q, p, ["dealt", "hits", "misses", "casts", "taken", "healed", "healDone", "deaths", "deadMs", "oomMs", "savedFill", "crits", "critable"]);
             if (p.ripple != null) { q.ripple = p.ripple; q.haste = p.haste; }
+            if (p.lowHp) { const l = q.lowHp || (q.lowHp = [0, 0, 0]); for (let k = 0; k < 3; k++) l[k] += Number(p.lowHp[k]) || 0; }
+            for (const [w, r] of Object.entries(p.lowByWave || {})) { const o = q.lowByWave || (q.lowByWave = {}), t = o[w] || (o[w] = [0, 0, 0]); for (let k = 0; k < 3; k++) t[k] += Number(r[k]) || 0; }
             if (p.deathLog && p.deathLog.length) q.deathLog = (q.deathLog || []).concat(p.deathLog).sort((a, b) => a.at - b.at).slice(-500);
             // A window still running at the piece's end counts only up to that end.
             for (const o of ["buffs", "debuffs"]) for (const [k, r] of Object.entries(p[o] || {})) { q[o] = q[o] || {}; const t = q[o][k] || (q[o][k] = { ms: 0, until: 0 }); const end = srcEnd ? Math.min(r.until, srcEnd) : r.until; t.ms += Math.max(0, r.ms - Math.max(0, r.until - end)); t.until = Math.max(t.until, end); }
@@ -6225,8 +6240,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 return row + rc.map(x => `<tr class="mds-subrow"><td>${esc(x.ago > 0 ? t("{n} s before", { n: (x.ago / 1000).toFixed(1) }) : t("The killing hit"))}</td><td></td><td translate="no">${monsterIcon(monsters[x.src])}${esc(srcName(x.src))}</td><td translate="no">${takenSubIcon(x.how)}${esc(takenSubName(x.how))}</td><td class="n">${fmtN(x.dmg)}</td><td></td><td></td></tr>`).join("");
             });
             const deathsHtml = fold2("deaths", t("Deaths {n}", { n: p.deaths || 0 }), p.deaths ? t("down for {time}", { time: fmtDur(p.deadMs || 0) }) : t("none in this fight"), deathRows.length || !p.deaths ? deathRows : [`<tr><td colspan="7">${esc(t("Recorded before deaths were detailed (update 0.2.12)"))}</td></tr>`], `<th>When</th><th class="n">Wave</th><th>Killed by</th><th>With</th><th class="n">Hit</th><th class="n" title="HP just before the killing hit">HP before</th><th class="n" title="Until the player was above 0 HP again">Down for</th>`);
+            const low = p.lowHp, lowHtml = low && low[0] >= 60000 ? `<p class="mds-note">${esc(t("Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})", { a: fmtDur(low[1]), pa: pct1(low[1], low[0]), b: fmtDur(low[2]), pb: pct1(low[2], low[0]) }))}</p>` : "";
             const oomHtml = (p.oomMs || 0) >= 1000 ? `<p class="mds-note${oomShown(p, secs) ? " mds-oom" : ""}">${esc(oomText(p, secs))}</p>` : "";
-            return `${fold("abilities", "Damage dealt", p.dealt, rowList, `<th>Ability</th><th class="n">Damage</th><th class="n">Share</th><th class="n">DPS</th><th class="n" title="Times used. Parry, thorns and damage over time are not cast">Uses</th><th class="n" title="Enemies hit: an area ability counts each enemy it hits">Hits</th><th class="n">Misses</th><th class="n" title="Hits out of hits and misses">Accuracy</th><th class="n" title="Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here">Crit rate</th><th class="n">Healing</th><th class="n" title="Share of the fight this ability's buff was on the player, from the game's buff list at each wave start and the casts between. For a debuff: the share with a living monster carrying it, kept from the casts that hit">Uptime</th><th class="n" title="An estimate: the damage this ability's buff or debuff added to the hits it was on, the whole party's for an aura or a debuff, by the game's damage formula. Gross: the cast's time and mana are not taken off. A speed buff is counted by the time it saved: more auto attacks or no-cooldown casts, and with a Ripple weapon the cooldown casts those bring">Added</th><th class="n" title="Effective DPS: the Added figure per second of the fight">eDPS</th><th class="n" title="An estimate: the damage this ability's defensive buff, or its debuff on a monster, kept off the players. A dodged attack counts for that attack's average damage so far">Prevented</th>`, "ability", "abilities", footAb)}${fold("taken", "Damage taken", p.taken, taken, `<th>Source</th><th class="n">Damage</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Attacks or ticks that took HP">Hits</th><th class="n" title="Attacks that took no HP: missed, dodged or blocked">Misses</th>`, "source", "sources", taken.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.taken)}</td><td class="n">${p.taken > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.taken / secs))}</td><td class="n">${Object.values(p.takenHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td><td class="n">${Object.values(p.takenMiss || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${fold("healed", "Healed", p.healed, healed, `<th>Source</th><th class="n">Healing</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Times this source restored HP">Times</th>`, "source", "sources", healed.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.healed)}</td><td class="n">${p.healed > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.healed / secs))}</td><td class="n">${Object.values(p.healHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${deathsHtml}${manaHtml}${oomHtml}`;
+            return `${fold("abilities", "Damage dealt", p.dealt, rowList, `<th>Ability</th><th class="n">Damage</th><th class="n">Share</th><th class="n">DPS</th><th class="n" title="Times used. Parry, thorns and damage over time are not cast">Uses</th><th class="n" title="Enemies hit: an area ability counts each enemy it hits">Hits</th><th class="n">Misses</th><th class="n" title="Hits out of hits and misses">Accuracy</th><th class="n" title="Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here">Crit rate</th><th class="n">Healing</th><th class="n" title="Share of the fight this ability's buff was on the player, from the game's buff list at each wave start and the casts between. For a debuff: the share with a living monster carrying it, kept from the casts that hit">Uptime</th><th class="n" title="An estimate: the damage this ability's buff or debuff added to the hits it was on, the whole party's for an aura or a debuff, by the game's damage formula. Gross: the cast's time and mana are not taken off. A speed buff is counted by the time it saved: more auto attacks or no-cooldown casts, and with a Ripple weapon the cooldown casts those bring">Added</th><th class="n" title="Effective DPS: the Added figure per second of the fight">eDPS</th><th class="n" title="An estimate: the damage this ability's defensive buff, or its debuff on a monster, kept off the players. A dodged attack counts for that attack's average damage so far">Prevented</th>`, "ability", "abilities", footAb)}${fold("taken", "Damage taken", p.taken, taken, `<th>Source</th><th class="n">Damage</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Attacks or ticks that took HP">Hits</th><th class="n" title="Attacks that took no HP: missed, dodged or blocked">Misses</th>`, "source", "sources", taken.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.taken)}</td><td class="n">${p.taken > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.taken / secs))}</td><td class="n">${Object.values(p.takenHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td><td class="n">${Object.values(p.takenMiss || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${fold("healed", "Healed", p.healed, healed, `<th>Source</th><th class="n">Healing</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Times this source restored HP">Times</th>`, "source", "sources", healed.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.healed)}</td><td class="n">${p.healed > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.healed / secs))}</td><td class="n">${Object.values(p.healHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${deathsHtml}${manaHtml}${oomHtml}${lowHtml}`;
         }
         let dmgPick = "live", dmgHtml = "", dmgSessKey = "", dmgShown = null;
         // The session picked in the damage tab, with every detail the meter keeps (the popup's too: each death with its
