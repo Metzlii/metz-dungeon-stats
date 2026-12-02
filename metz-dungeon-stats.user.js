@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.29
+// @version      0.2.30
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.29";
+    const VERSION = "0.2.30";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-01.1";
@@ -1119,7 +1119,9 @@
             return { i, isPlayer, name: (isPlayer ? (u.character && u.character.name) || u.name : u.name || String(u.hrid || "").split("/").pop()) || `#${i}`, id: isPlayer && u.character ? u.character.id : null,
                 hp: Number(u.currentHitpoints) || 0, mhp: Number(u.maxHitpoints) || 0, mp: Number(u.currentManapoints) || 0, mmp: Number(u.maxManapoints) || 0, lifeSteal: Number(det.lifeSteal) || 0, levels: Object.fromEntries((u.combatAbilities || []).filter(a => a && a.abilityHrid).map(a => [a.abilityHrid, Number(a.level) || 0])), manaLeech: Number(det.manaLeech) || 0, bloom: Number(det.bloom) || 0, atk: Number(u.attackAttemptCounter) || 0, dmg: Number(u.damageSplatCounter) || 0,
                 prep: u.isPreparingAutoAttack ? "auto" : (u.preparingAbilityHrid || "auto"), flags: Object.fromEntries(FLAGS.map(f => [f, !!u[f]])),
-                counters: (Number(det.parry) || 0) + (Number(det.thorns) || 0) + (Number(det.retaliation) || 0) > 0, dotBy: {}, dotFrom: null, hrid: isPlayer ? null : u.hrid || null, boss: !isPlayer && !!(cfg.isBoss && cfg.isBoss(u.hrid)),
+                // 0.2.30: the game sends physicalThorns / elementalThorns, never "thorns" (a thorny monster's reflected HP went
+                // to the hitter's "Own actions (HP cost)"); `parries` tells a parry from thorns when the counter took no HP.
+                counters: (Number(det.parry) || 0) + (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, parries: (Number(det.parry) || 0) > 0, dotBy: {}, dotFrom: null, hrid: isPlayer ? null : u.hrid || null, boss: !isPlayer && !!(cfg.isBoss && cfg.isBoss(u.hrid)),
                 cs: det, res: u.combatDetails || {}, debuffs: new Map(), fx: null, crit: Number(u.criticalDamageSplatCounter) || 0,
                 lv: Object.fromEntries(["attackLevel", "magicLevel", "meleeLevel", "rangedLevel"].map(k => [k, Number((u.combatDetails || {})[k]) || 0])), cons: (u.combatConsumables || []).filter(c => c && c.itemHrid).map(c => c.itemHrid),
                 acc: Object.fromEntries(["stab", "slash", "smash", "ranged", "magic"].map(k => [k, Number((u.combatDetails || {})[k + "AccuracyRating"]) || 0])), eva: Object.fromEntries(["stab", "slash", "smash", "ranged", "magic"].map(k => [k, Number((u.combatDetails || {})[k + "EvasionRating"]) || 0])) };
@@ -1267,7 +1269,7 @@
                     // A monster acting: the listed player countered it (parry, or thorns when they took the hit).
                     // Nobody acting: the listed player's damage over time on it.
                     const cands = listed.length <= 1 ? listed : ma.length ? listed.filter(x => x.s.counters) : listed.filter(x => e.s.dotBy[x.s.name]);
-                    if (cands.length === 1) { who = cands[0]; key = ma.length ? (who.dhp < 0 || !who.s.counters ? "thorns" : "parry") : `dot:${e.s.dotBy[who.s.name] || "?"}`; }
+                    if (cands.length === 1) { who = cands[0]; key = ma.length ? (who.dhp < 0 || !who.s.parries ? "thorns" : "parry") : `dot:${e.s.dotBy[who.s.name] || "?"}`; }
                 }
                 if (!who) { cur.unassigned += dmg; battle.unassigned += dmg; continue; }
                 const p = P(who), row = abilityRow(p, key); p.dealt += dmg; row.dmg += dmg; row.hits++; p.hits++;

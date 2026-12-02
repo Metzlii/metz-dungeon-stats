@@ -323,3 +323,26 @@ if (capture) {
     assert.deepEqual(lowA.lowByWave, { 7: [50000, 30000, 10000] });
     console.log("low HP time: ok");
 }
+
+// 0.2.30 (2026-12-02): the game names the counter stats physicalThorns / elementalThorns (a real new_battle: Stalactite
+// Golem "physicalThorns":0.1). The meter read a "thorns" field the game never sends, so a thorny monster was not
+// known to counter and the HP a player lost on hitting it went to "Own actions (HP cost)". And a player wearing
+// thorns who dodged the swing still counters with thorns, not a parry.
+{
+    const tp = (name, id, hp, stats = {}) => ({ isPlayer: true, character: { id, name }, name, currentHitpoints: hp, maxHitpoints: hp, attackAttemptCounter: 0, damageSplatCounter: 0, preparingAbilityHrid: "", isPreparingAutoAttack: true, combatDetails: { combatStats: stats } });
+    const golem = { ...monster("Golem", 5000), combatDetails: { combatStats: { physicalThorns: 0.1 } } };
+    const tm = createMeter({ ability: () => null });
+    tm.newBattle({ type: "new_battle", battleId: 91, wave: 1, players: [tp("A", 1, 1000), tp("B", 2, 1500, { physicalThorns: 0.2 })], monsters: [golem] }, 0);
+    const tu = (pMap, mMap, at) => tm.update({ type: "battle_updated", battleId: 91, pMap, mMap }, at);
+    // A's auto attack lands for 100 and the golem's thorns take 20 off A.
+    tu({ 0: { cHP: 980, atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 4900, dmgCounter: 1 } }, 1000);
+    // The golem swings at B and misses; B's thorns take 30 off the golem.
+    tu({ 1: { cHP: 1500, dmgCounter: 1 } }, { 0: { cHP: 4870, atkCounter: 1, dmgCounter: 2 } }, 2000);
+    const ts = tm.snapshot(2000), A = ts.players.A, B = ts.players.B;
+    assert.equal(A.takenBy.Golem, 20, "the golem's thorns, under the golem");
+    assert.equal(A.takenBy["Own actions (HP cost)"], undefined, "not an HP cost of A's own action");
+    assert.equal(A.takenSub.Golem.thorns.amt, 20);
+    assert.equal(B.abilities.thorns?.dmg, 30, "B's thorns on a dodged swing are thorns, not a parry");
+    assert.equal(B.abilities.parry, undefined);
+    console.log("thorns from the game's stat names: ok");
+}
