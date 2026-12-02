@@ -625,5 +625,6 @@
  "Net mana {n}": "淨法力 {n}",
  "{rate} per second · gained {pct} of what was spent": "每秒 {rate} · 回復了消耗的 {pct}",
  "Export session (JSON)": "匯出場次（JSON）",
- "Save the session picked here with every detail the meter keeps, as a JSON file": "將此處選取的場次連同計量器保存的所有細節存成 JSON 檔案"
+ "Save the session picked here with every detail the meter keeps, as a JSON file": "將此處選取的場次連同計量器保存的所有細節存成 JSON 檔案",
+ "Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})": "低生命值：低於一半 {a}（存活時間的 {pa}），低於四分之一 {b}（{pb}）"
 }

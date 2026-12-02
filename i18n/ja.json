@@ -625,5 +625,6 @@
  "Net mana {n}": "正味マナ {n}",
  "{rate} per second · gained {pct} of what was spent": "毎秒 {rate} · 消費の {pct} を回復",
  "Export session (JSON)": "セッションをエクスポート（JSON）",
- "Save the session picked here with every detail the meter keeps, as a JSON file": "ここで選んだセッションを、メーターが保持するすべての詳細とともにJSONファイルとして保存します"
+ "Save the session picked here with every detail the meter keeps, as a JSON file": "ここで選んだセッションを、メーターが保持するすべての詳細とともにJSONファイルとして保存します",
+ "Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})": "低HP：半分未満 {a}（生存時間の{pa}）、4分の1未満 {b}（{pb}）"
 }
