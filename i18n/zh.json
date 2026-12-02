@@ -623,5 +623,7 @@
  "Spent {n}": "消耗 {n}",
  "Gained {n}": "回复 {n}",
  "Net mana {n}": "净法力 {n}",
- "{rate} per second · gained {pct} of what was spent": "每秒 {rate} · 回复了消耗的 {pct}"
+ "{rate} per second · gained {pct} of what was spent": "每秒 {rate} · 回复了消耗的 {pct}",
+ "Export session (JSON)": "导出场次（JSON）",
+ "Save the session picked here with every detail the meter keeps, as a JSON file": "将此处选中的场次连同计量器保存的全部细节保存为 JSON 文件"
 }

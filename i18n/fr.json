@@ -623,5 +623,7 @@
  "Spent {n}": "Dépensé {n}",
  "Gained {n}": "Gagné {n}",
  "Net mana {n}": "Mana net {n}",
- "{rate} per second · gained {pct} of what was spent": "{rate} par seconde · {pct} du mana dépensé regagné"
+ "{rate} per second · gained {pct} of what was spent": "{rate} par seconde · {pct} du mana dépensé regagné",
+ "Export session (JSON)": "Exporter la session (JSON)",
+ "Save the session picked here with every detail the meter keeps, as a JSON file": "Enregistre la session choisie ici avec tous les détails que garde le compteur, en fichier JSON"
 }

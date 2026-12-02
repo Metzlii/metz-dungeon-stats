@@ -623,5 +623,7 @@
  "Spent {n}": "소모 {n}",
  "Gained {n}": "회복 {n}",
  "Net mana {n}": "순 마나 {n}",
- "{rate} per second · gained {pct} of what was spent": "초당 {rate} · 소모량의 {pct} 회복"
+ "{rate} per second · gained {pct} of what was spent": "초당 {rate} · 소모량의 {pct} 회복",
+ "Export session (JSON)": "세션 내보내기 (JSON)",
+ "Save the session picked here with every detail the meter keeps, as a JSON file": "여기서 고른 세션을 미터가 보관하는 모든 세부 정보와 함께 JSON 파일로 저장합니다"
 }

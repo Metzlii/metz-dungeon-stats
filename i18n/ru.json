@@ -623,5 +623,7 @@
  "Spent {n}": "Потрачено {n}",
  "Gained {n}": "Получено {n}",
  "Net mana {n}": "Чистая мана {n}",
- "{rate} per second · gained {pct} of what was spent": "{rate} в секунду · восполнено {pct} от потраченного"
+ "{rate} per second · gained {pct} of what was spent": "{rate} в секунду · восполнено {pct} от потраченного",
+ "Export session (JSON)": "Экспорт сессии (JSON)",
+ "Save the session picked here with every detail the meter keeps, as a JSON file": "Сохранить выбранную здесь сессию со всеми подробностями, которые хранит счётчик, в файл JSON"
 }
