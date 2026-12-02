@@ -6321,18 +6321,27 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const live = state.meter.snapshot(serverNow()), list = damageSessions(), totals = damageTotals();
             const plain = h => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
             const isRun = s => !!(s.zone && ref.dungeons[s.zone]);
-            const label = s => s.live ? `${t(isRun(s) ? "Current run" : "Current session")} · ${plain(meterWhere(s))} · ${meterResult(s)}`
+            // Current run (0.2.29, operator): the combat session -- the battle card's All runs total with the run in
+            // progress added in, the way the card builds it; copied only when it is shown.
+            const st = state.streak;
+            const sitting = () => {
+                const x = JSON.parse(JSON.stringify(st)), s0 = state.meter.session;
+                if (s0 && `${s0.zone || "?"}|${s0.tier ?? ""}` === st.key) { const gap = num(s0.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) x.combatMs = num(x.combatMs) + gap; x.liveNew = !(x.ids || []).includes(s0.battleId); state.meter.addLive(x, serverNow(), false); x.live = true; }
+                return x;
+            };
+            const label = s => s.streak ? `${t("Current run")} · ${plain(meterWhere(s))} · ${meterResult(s)}`
+                : s.live ? `${t(isRun(s) ? "Current run" : "Current session")} · ${plain(meterWhere(s))} · ${meterResult(s)}`
                 : s.aggregate ? `${plain(meterWhere(s))} · ${meterResult(s)}`
                 : `${fmtTime(num(s.endAt || s.at))} · ${plain(meterWhere(s))} · ${meterResult(s)} · ${fmtDur(num(s.combatMs))}`;
             // Grouped: what is happening now, the totals per place (every run seen, whole or in part), the saved runs.
-            const groups = [[t("Now"), live ? [["live", label(live)]] : []], [t("Totals per place (every run seen, full or in part)"), totals.map(x => [x.id, label(x)])], [t(list.some(isRun) ? "Saved runs (seen from start to end), newest first" : "Saved sessions (seen from start to end), newest first"), list.slice(0, 300).map(e => [e.id, label(e)])]];
+            const groups = [[t("Now"), st ? [["live", label({ ...st, live: !!live })]] : live ? [["live", label(live)]] : []], [t("Totals per place (every run seen, full or in part)"), totals.map(x => [x.id, label(x)])], [t(list.some(isRun) ? "Saved runs (seen from start to end), newest first" : "Saved sessions (seen from start to end), newest first"), list.slice(0, 300).map(e => [e.id, label(e)])]];
             const opts = groups.flatMap(g => g[1]);
             const known = id => list.some(e => e.id === id) || totals.some(t => t.id === id);
-            if (dmgPick === "live" && !live) dmgPick = list.length ? list[0].id : totals.length ? totals[0].id : "live";
+            if (dmgPick === "live" && !live && !st) dmgPick = list.length ? list[0].id : totals.length ? totals[0].id : "live";
             if (dmgPick !== "live" && !known(dmgPick)) dmgPick = live ? "live" : list.length ? list[0].id : totals.length ? totals[0].id : "live";
             const sel = els["mds-dmg-pick"], optKey = opts.map(o => o.join("|")).join("\n") + "\n" + dmgPick;
             if (sel.dataset.key !== optKey) { sel.innerHTML = groups.filter(g => g[1].length).map(([name, o]) => `<optgroup label="${esc(name)}">${o.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</optgroup>`).join("") || `<option value="live">No sessions yet</option>`; sel.value = dmgPick; sel.dataset.key = optKey; changed.push(sel); }
-            const s = dmgPick === "live" ? live : list.find(e => e.id === dmgPick) || totals.find(t => t.id === dmgPick) || null;
+            const s = dmgPick === "live" ? (st ? sitting() : live) : list.find(e => e.id === dmgPick) || totals.find(t => t.id === dmgPick) || null;
             dmgShown = s;
             const html = meterView(s, dmgExpanded), head = s ? meterHead(s) : "No battle seen yet. Fight a wave with the script running and the meter fills in.";
             if (html + head !== dmgHtml) { morph(els["mds-dmg-meter"], html); morph(els["mds-dmg-head"], head); dmgHtml = html + head; changed.push(els["mds-dmg-meter"], els["mds-dmg-head"]); }
