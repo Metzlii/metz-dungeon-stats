@@ -277,11 +277,13 @@ console.log("meter: rules ok");
 const capture = arg("--capture");
 if (capture) {
     const gd = JSON.parse(fs.readFileSync(arg("--game-data") || path.join(here, "..", "..", "rust_combat_Metz", "dist", "zone-site", "init_client_data.json"), "utf8")).abilityDetailMap;
+    // A capture is the capture command's { rows: [[ms, message], ...] }, or the rows on their own (a slice cut out of one).
+    const readRows = () => { const j = JSON.parse(fs.readFileSync(capture, "utf8")); return Array.isArray(j) ? j : j.rows; };
     const m2 = createMeter({ ability: h => (gd[h] ? meterAbilityInfo(gd[h]) : null) }), out = [];
-    for (const [t, m] of JSON.parse(fs.readFileSync(capture, "utf8")).rows) { if (m.type === "new_battle") { const c = m2.newBattle(m, t); if (c) out.push(c); } else if (m.type === "battle_updated") m2.update(m, t); }
+    for (const [t, m] of readRows()) { if (m.type === "new_battle") { const c = m2.newBattle(m, t); if (c) out.push(c); } else if (m.type === "battle_updated") m2.update(m, t); }
     out.push(m2.close());
     // A reload in the middle of wave 30 of the first whole run: the old page's piece, then a new page from wave 31.
-    const rows = JSON.parse(fs.readFileSync(capture, "utf8")).rows;
+    const rows = readRows();
     const first = out.find(x => x.firstWave === 1 && x.lastWave >= 65);
     if (first) {
         const before = createMeter({ ability: h => (gd[h] ? meterAbilityInfo(gd[h]) : null) }), after = createMeter({ ability: h => (gd[h] ? meterAbilityInfo(gd[h]) : null) });
