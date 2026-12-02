@@ -348,3 +348,41 @@ if (capture) {
     assert.equal(B.abilities.parry, undefined);
     console.log("thorns from the game's stat names: ok");
 }
+
+// 0.2.31: every player acting in one message counts a use; a wave's fighting and transition; actions between waves,
+// a cast named from a buff that started in the gap; first actions; a parry whose counter hit a thorny monster; the log.
+{
+    const tp = (name, id, hp, stats = {}, buffs = {}) => ({ isPlayer: true, character: { id, name }, name, currentHitpoints: hp, maxHitpoints: hp, attackAttemptCounter: 0, damageSplatCounter: 0, preparingAbilityHrid: "", isPreparingAutoAttack: true, combatDetails: { combatStats: stats }, combatAbilities: name === "A" ? [{ abilityHrid: "/abilities/water_strike", level: 1 }] : [], combatBuffMap: buffs });
+    const thorny = name => ({ ...monster(name, 1000), combatDetails: { combatStats: { physicalThorns: 0.1 } } });
+    const log = [];
+    const tm = createMeter({ ability: () => null, buffSource: u => (u === "/buff_uniques/strike_buff" ? "/abilities/water_strike" : null), onTiming: c => log.push(c) });
+    tm.newBattle({ type: "new_battle", battleId: 92, wave: 1, players: [tp("A", 1, 1000), tp("B", 2, 1500, { parry: 0.1 })], monsters: [thorny("Golem")] }, 100000);
+    const tu = (pMap, mMap, at) => tm.update({ type: "battle_updated", battleId: 92, pMap, mMap }, at);
+    // Both act in one message (the wave's opening batch): two uses.
+    tu({ 0: { cHP: 1000, atkCounter: 1, isAutoAtk: true, int: 1500e6 }, 1: { cHP: 1500, atkCounter: 1, isAutoAtk: true, int: 1400e6 } }, {}, 100300);
+    // A's next swing lands on time.
+    tu({ 0: { cHP: 1000, atkCounter: 2, isAutoAtk: true, int: 1500e6 } }, { 0: { cHP: 900, dmgCounter: 1 } }, 101800);
+    // The golem swings at B, B parries: the golem loses HP to the parry and B loses 20 to the golem's thorns.
+    tu({ 1: { cHP: 1480, dmgCounter: 1 } }, { 0: { cHP: 600, atkCounter: 1, dmgCounter: 2 } }, 102500);
+    // The last kill.
+    tu({ 0: { cHP: 1000, atkCounter: 3, isAutoAtk: true, int: 1500e6 } }, { 0: { cHP: 0, dmgCounter: 3 } }, 103300);
+    // Next wave, 3 s later: A's counter moved 2 between waves, and A's Water Strike buff started in the gap.
+    const t0 = 106300, buffs = { x: { uniqueHrid: "/buff_uniques/strike_buff", startTime: new Date(t0 - 1000).toISOString(), duration: 10e9 } };
+    tm.newBattle({ type: "new_battle", battleId: 92, wave: 2, players: [{ ...tp("A", 1, 1000, {}, buffs), attackAttemptCounter: 5 }, { ...tp("B", 2, 1480, { parry: 0.1 }), attackAttemptCounter: 1 }], monsters: [monster("Imp", 500)] }, t0);
+    const s = tm.snapshot(t0), A = s.players.A, B = s.players.B;
+    assert.equal(A.abilities.auto.casts, 3, "the opening batch counts A's use");
+    assert.equal(B.abilities.auto.casts, 1, "and B's");
+    assert.equal(s.fightMs, 3300, "wave 1 fought from its start to the last kill");
+    assert.equal(s.gapMs, 3000, "then waited for the next wave");
+    assert.deepEqual(A.gap, { waves: 1, actions: 2, casts: { "/abilities/water_strike": 1 } });
+    assert.equal(A.abilities["/abilities/water_strike"].gapCasts, 1);
+    assert.equal(B.gap.actions, 0);
+    assert.equal(A.timing.fa[0], 1); assert.equal(A.timing.fa[1], 300, "first auto 300 ms after the wave began");
+    assert.equal(A.timing.sw[0], 2); assert.equal(A.timing.sw[1], 0, "both swings on their interval");
+    assert.equal(B.takenSub.Golem.thorns.amt, 20, "the golem's thorns, not its attack");
+    assert.equal(B.abilities.parry.dmg, 300);
+    tm.close(110000);
+    assert.equal(log.reduce((a, c) => a + c.rows.length, 0), 4, "four actions logged");
+    assert.deepEqual(log[0].rows[0], [300, 1, 0, 0, 1500]);
+    console.log("0.2.31 counts: ok");
+}

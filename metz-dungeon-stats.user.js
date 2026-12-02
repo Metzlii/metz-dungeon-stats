@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.30
+// @version      0.2.31
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@c69ec9fe10516de2784f2107111b6fbfd17bb969/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@17f42e859e5d308ad3c1d61a6ec7d6486fc6a502/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.30";
+    const VERSION = "0.2.31";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-01.1";
@@ -1083,6 +1083,42 @@
             if (oomSince[u.name] != null) p.oomMs = (p.oomMs || 0) + Math.min(15000, Math.max(0, at - oomSince[u.name]));
             const line = oomLine(u.name); oomSince[u.name] = line > 0 && u.hp > 0 && u.mp < line ? at : null;
         }
+        // Timing (0.2.31): per player, the delay from a wave's start to its first auto attack and its first cast, and each
+        // auto-to-auto gap against the game's own interval for that action (`int` in the message). Histograms in 100 ms
+        // (first actions, 0-5 s) and 10 ms (gap less interval, -100..+300 ms) bins.
+        const T_FIRST = 50, T_SWING = 40;
+        function timingStep(s, used, u, at, steps) {
+            const pl = cur && cur.players[s.name]; if (!pl || !battle) return;
+            const tm = pl.timing || (pl.timing = { fa: [0, 0, Infinity], fc: [0, 0, Infinity], fah: new Array(T_FIRST).fill(0), fch: new Array(T_FIRST).fill(0), sw: [0, 0, 0], swh: new Array(T_SWING).fill(0) });
+            const auto = used === "auto", since = at - battle.startAt;
+            const first = (arr, hist) => { arr[0]++; arr[1] += since; arr[2] = Math.min(arr[2], since); hist[Math.max(0, Math.min(T_FIRST - 1, Math.floor(since / 100)))]++; };
+            if (auto && !s.seenAuto) { s.seenAuto = true; first(tm.fa, tm.fah); }
+            if (!auto && !s.seenCast) { s.seenCast = true; first(tm.fc, tm.fch); }
+            if (auto && steps === 1 && s.lastAct && s.lastAct.auto && s.lastAct.int > 0) {
+                const dev = at - s.lastAct.at - s.lastAct.int;
+                if (dev > -1000 && dev < 5000) { tm.sw[0]++; tm.sw[1] += dev; tm.sw[2] += Math.abs(dev); tm.swh[Math.max(0, Math.min(T_SWING - 1, Math.floor((dev + 100) / 10)))]++; }
+            }
+            const int = u.int != null ? Number(u.int) / 1e6 : null;
+            s.lastAct = { at, auto, int };
+            logTiming(at, s.i, used, int);
+        }
+        // The action log for the timing export: one row an action, [ms since the session start, wave, player slot, kind,
+        // interval ms]; kinds are listed once. Handed to `cfg.onTiming` in chunks to keep (the session's own checkpoint
+        // would grow with it), the rest at the session's end.
+        let tlog = null;
+        function logTiming(at, slot, used, int) {
+            if (!cfg.onTiming || !cur) return;
+            if (!tlog || tlog.battleId !== cur.battleId) { flushTiming(); tlog = { battleId: cur.battleId, startAt: cur.startAt, kinds: [], idx: {}, players: battle ? battle.p.map(x => x.name) : [], rows: [], part: 0 }; }
+            let k = tlog.idx[used]; if (k == null) { k = tlog.idx[used] = tlog.kinds.length; tlog.kinds.push(used); }
+            tlog.rows.push([Math.round(at - cur.startAt), battle ? battle.wave : 0, slot, k, int != null ? Math.round(int * 10) / 10 : null]);
+            if (tlog.rows.length >= 2000) flushTiming(true);
+        }
+        function flushTiming(keepOpen) {
+            if (!tlog || !tlog.rows.length) { if (!keepOpen) tlog = null; return; }
+            try { cfg.onTiming({ battleId: tlog.battleId, startAt: tlog.startAt, part: tlog.part, players: tlog.players.slice(), kinds: tlog.kinds.slice(), rows: tlog.rows }); } catch (_e) { /* the log is a convenience */ }
+            tlog.part++; tlog.rows = [];
+            if (!keepOpen) tlog = null;
+        }
         function revive(name, at) { const d = down[name]; if (!d) return; d.rec.downMs = Math.max(0, at - d.at); const p = cur && cur.players[name]; if (p) p.deadMs = (p.deadMs || 0) + d.rec.downMs; delete down[name]; }
         const blankPlayer = (name, id) => ({ name, id: id != null ? String(id) : null, dealt: 0, hits: 0, misses: 0, casts: 0, taken: 0, healed: 0, healDone: 0, deaths: 0, abilities: {}, takenBy: {}, healBy: {}, takenHits: {}, takenMiss: {}, healHits: {}, takenSub: {}, healSub: {}, mpSpent: 0, mpGain: 0, mana: { spent: {}, gain: {} }, deathLog: [], deadMs: 0, oomMs: 0, buffs: {}, debuffs: {} });
         const abilityRow = (p, key) => p.abilities[key] || (p.abilities[key] = { dmg: 0, hits: 0, misses: 0, casts: 0, heal: 0 });
@@ -1103,12 +1139,16 @@
             const end = endAt != null ? endAt : battle.lastAt, ms = Math.max(0, end - battle.startAt);
             cur.combatMs += ms;
             for (const u of battle.p) { oomMark(u, end); oomSince[u.name] = null; }
-            if (complete && battle.wave > 0) { const w = cur.waveT || (cur.waveT = {}); if (w[battle.wave] || Object.keys(w).length < 300) { const r = w[battle.wave] || (w[battle.wave] = { ms: 0, n: 0 }); r.ms += ms; r.n++; r.mon = battle.mon; } }
+            if (complete && battle.wave > 0) { const w = cur.waveT || (cur.waveT = {}); if (w[battle.wave] || Object.keys(w).length < 300) { const r = w[battle.wave] || (w[battle.wave] = { ms: 0, n: 0 }); r.ms += ms; r.n++; r.mon = battle.mon;
+                // 0.2.31: the fighting (wave start to its last kill) and the transition (last kill to the next wave), for
+                // comparing with a simulator that models the two apart.
+                if (battle.clearAt) { const fight = Math.max(0, battle.clearAt - battle.startAt), gap = Math.max(0, end - battle.clearAt); r.fight = (r.fight || 0) + fight; r.gap = (r.gap || 0) + gap; r.nf = (r.nf || 0) + 1; cur.fightMs = (cur.fightMs || 0) + fight; cur.gapMs = (cur.gapMs || 0) + gap; cur.nSplit = (cur.nSplit || 0) + 1; } } }
             battle = null;
         }
         function close(at, complete) {
             if (!cur) return null;
             closeWave(!!complete);
+            flushTiming();
             const s = cur; if (at) s.endAt = at; else s.endAt = s.lastAt;
             for (const name of Object.keys(down)) revive(name, s.endAt);
             cur = null; down = {}; recent = {}; oomSince = {}; okState = {};
@@ -1121,13 +1161,15 @@
                 prep: u.isPreparingAutoAttack ? "auto" : (u.preparingAbilityHrid || "auto"), flags: Object.fromEntries(FLAGS.map(f => [f, !!u[f]])),
                 // 0.2.30: the game sends physicalThorns / elementalThorns, never "thorns" (a thorny monster's reflected HP went
                 // to the hitter's "Own actions (HP cost)"); `parries` tells a parry from thorns when the counter took no HP.
-                counters: (Number(det.parry) || 0) + (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, parries: (Number(det.parry) || 0) > 0, dotBy: {}, dotFrom: null, hrid: isPlayer ? null : u.hrid || null, boss: !isPlayer && !!(cfg.isBoss && cfg.isBoss(u.hrid)),
+                counters: (Number(det.parry) || 0) + (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, parries: (Number(det.parry) || 0) > 0, thorny: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) > 0, dotBy: {}, dotFrom: null, hrid: isPlayer ? null : u.hrid || null, boss: !isPlayer && !!(cfg.isBoss && cfg.isBoss(u.hrid)),
                 cs: det, res: u.combatDetails || {}, debuffs: new Map(), fx: null, crit: Number(u.criticalDamageSplatCounter) || 0,
                 lv: Object.fromEntries(["attackLevel", "magicLevel", "meleeLevel", "rangedLevel"].map(k => [k, Number((u.combatDetails || {})[k]) || 0])), cons: (u.combatConsumables || []).filter(c => c && c.itemHrid).map(c => c.itemHrid),
                 acc: Object.fromEntries(["stab", "slash", "smash", "ranged", "magic"].map(k => [k, Number((u.combatDetails || {})[k + "AccuracyRating"]) || 0])), eva: Object.fromEntries(["stab", "slash", "smash", "ranged", "magic"].map(k => [k, Number((u.combatDetails || {})[k + "EvasionRating"]) || 0])) };
         }
         // A new wave. Returns the session it closed, if this battle is not the session's battle.
         function newBattle(m, at) {
+            // 0.2.31: the wave just ended, for the actions the players took between it and this one.
+            const prevB = battle && cur && cur.battleId === m.battleId ? battle : null;
             let closed = null;
             if (cur && cur.battleId !== m.battleId) closed = close(undefined, cur.result === "clear");
             else closeWave(true, at);
@@ -1168,6 +1210,24 @@
                     evaBase: Object.fromEntries(Object.keys(u.eva).map(k => [k, under(u.eva[k], "evasion")])) };
                 u.pend = speedShares(u, u.prep === "auto", (Number(raw.attackOrCastInterval) || 0) / 1e6, at);
                 p.ripple = Number(u.cs.ripple) || 0; p.haste = Number(u.cs.abilityHaste) || 0;
+                // Between waves (0.2.31): the attack counter carries on through the transition, where no message is sent,
+                // so its jump since the last message of the wave before is what this player did in between. A cast is
+                // named when one of this player's own abilities has a buff that started in that gap; the rest is counted.
+                const prev = prevB && prevB.p.find(x => x.name === u.name);
+                if (prev) {
+                    const d = u.atk - prev.atk;
+                    if (d >= 0 && d < 100) {
+                        const g = p.gap || (p.gap = { waves: 0, actions: 0, casts: {} }); g.waves++; g.actions += d;
+                        const named = new Set();
+                        for (const b of Object.values(raw.combatBuffMap || {})) {
+                            if (!b || !b.uniqueHrid) continue;
+                            const src = cfg.buffSource && cfg.buffSource(b.uniqueHrid), t0 = Date.parse(b.startTime);
+                            if (!src || !(src in u.levels) || !(t0 > prevB.lastAt - 50 && t0 <= at + 50)) continue;
+                            named.add(src);
+                        }
+                        for (const src of [...named].slice(0, d)) { g.casts[src] = (g.casts[src] || 0) + 1; const row = abilityRow(p, src); row.casts++; row.gapCasts = (row.gapCasts || 0) + 1; p.casts++; }
+                    }
+                }
             }
             cur.monsters = cur.monsters || {}; for (const u of monsters) if (u.hrid) cur.monsters[u.name] = u.hrid;
             return closed;
@@ -1207,6 +1267,13 @@
                 const isCrit = crit !== s.crit && crit > s.dmg && crit <= dmg;
                 const e = { s, side, dcrit: crit - s.crit, isCrit, dhp: hp - s.hp, dmp: side === "p" ? mp - (Number(s.mp) || 0) : 0, datk: atk - s.atk, ddmg: dmg - s.dmg, used: s.prep, newly };
                 ch.push(e);
+                if (side === "p" && e.datk > 0) timingStep(s, s.prep, u, at, e.datk);
+                // A cast dropped (0.2.31): the card moves off a spell with no action taken (a stun, a silence, a cast
+                // cancelled), counted per spell.
+                if (side === "p" && !(e.datk > 0) && s.prep !== "auto" && ("isAutoAtk" in u || "abilityHrid" in u)) {
+                    const next = u.isAutoAtk ? "auto" : (u.abilityHrid || "auto");
+                    if (next !== s.prep) { const pl = cur.players[s.name]; if (pl) { const o = pl.interrupted || (pl.interrupted = {}); o[s.prep] = (o[s.prep] || 0) + 1; } }
+                }
                 if (side === "p" && e.datk > 0) { actionDone(s); if (s.pend) paySaved(s); }
                 s.hp = hp; s.atk = atk; s.dmg = dmg; s.mp = mp; s.crit = crit;
                 for (const f of FLAGS) if (f in u) s.flags[f] = !!u[f];
@@ -1226,13 +1293,16 @@
             }
             const pa = ch.filter(e => e.side === "p" && e.datk > 0), ma = ch.filter(e => e.side === "m" && e.datk > 0 && !e.newly);
             const listed = ch.filter(e => e.side === "p");
+            if (!battle.clearAt && battle.m.length && battle.m.every(x => !x || !(x.hp > 0))) battle.clearAt = at;
             const P = e => cur.players[e.s.name] || (cur.players[e.s.name] = blankPlayer(e.s.name, e.s.id));
             const actor = pa.length === 1 ? pa[0] : null;
-            if (actor) { const row = abilityRow(P(actor), actor.used); row.casts++; P(actor).casts++; }
+            // Every player who acted counts a use (0.2.31: only a lone actor did; a wave starts with everyone acting in one
+            // message, which lost about 4% of auto attacks and most auras recast as a wave began).
+            for (const e of pa) { const row = abilityRow(P(e), e.used); row.casts++; P(e).casts++; }
             // Overkill banked by the kills of earlier actions is what this action's first landed hit carries.
             if (actor && Number(actor.s.cs.overkill) > 0) { const o = okOf(actor.s.name); o.store += o.gained; o.gained = 0; }
             let okFirst = true, echoed = false;
-            if (actor) {
+            for (const actor of pa) {
                 // The windows a cast opens: on the caster, on every living player, or (a hit) as a debuff applied.
                 const inf = abilityOf(actor.used), pl = P(actor);
                 for (const b of (inf && inf.buffs) || []) {
@@ -1257,6 +1327,9 @@
                     if (lost && e.datk > 0 && e.used !== "auto") (costs[e.s.name] || (costs[e.s.name] = {}))[e.used] = -e.dmp;
                 }
             }
+            // A parry whose counter struck a thorny monster (0.2.31): the parrier loses HP to the monster's thorns, not to its
+            // attack (the parry cancelled that). Only when the parrier has no thorns of their own, or it is ambiguous.
+            const parryThorn = new Set();
             // Damage to monsters.
             for (const e of ch) {
                 if (e.side !== "m") continue;
@@ -1269,7 +1342,8 @@
                     // A monster acting: the listed player countered it (parry, or thorns when they took the hit).
                     // Nobody acting: the listed player's damage over time on it.
                     const cands = listed.length <= 1 ? listed : ma.length ? listed.filter(x => x.s.counters) : listed.filter(x => e.s.dotBy[x.s.name]);
-                    if (cands.length === 1) { who = cands[0]; key = ma.length ? (who.dhp < 0 || !who.s.parries ? "thorns" : "parry") : `dot:${e.s.dotBy[who.s.name] || "?"}`; }
+                    if (cands.length === 1) { who = cands[0]; key = ma.length ? (who.dhp < 0 || !who.s.parries ? "thorns" : "parry") : `dot:${e.s.dotBy[who.s.name] || "?"}`;
+                        if (key === "thorns" && who.dhp < 0 && who.s.parries && !who.s.thorny && ma.length && ma[0].s.counters) { key = "parry"; parryThorn.add(who); } }
                 }
                 if (!who) { cur.unassigned += dmg; battle.unassigned += dmg; continue; }
                 const p = P(who), row = abilityRow(p, key); p.dealt += dmg; row.dmg += dmg; row.hits++; p.hits++;
@@ -1330,14 +1404,15 @@
                 if (e.dhp < 0) {
                     const dmg = -e.dhp; p.taken += dmg;
                     let src, how;
-                    if (ma.length) { src = ma[0].s.name; how = ma[0].used; const inf = abilityOf(how); if (inf && inf.dot) e.s.dotFrom = { src, ability: how }; }
+                    if (ma.length && parryThorn.has(e)) { src = ma[0].s.name; how = "thorns"; }
+                    else if (ma.length) { src = ma[0].s.name; how = ma[0].used; const inf = abilityOf(how); if (inf && inf.dot) e.s.dotFrom = { src, ability: how }; }
                     else if (e.datk > 0) { const thorn = ch.find(x => x.side === "m" && x.s.counters && (x.dhp < 0 || x.ddmg > 0)); if (thorn) { src = thorn.s.name; how = "thorns"; } else { src = "Own actions (HP cost)"; how = `cost:${e.used}`; } }
                     else if (e.s.dotFrom) { src = e.s.dotFrom.src; how = `dot:${e.s.dotFrom.ability}`; }
                     else { src = "Damage over time"; how = "dot:?"; }
                     p.takenBy[src] = (p.takenBy[src] || 0) + dmg; p.takenHits[src] = (p.takenHits[src] || 0) + 1;
                     const r = sub(p.takenSub || (p.takenSub = {}), src, how); r.amt += dmg; r.hits++;
                     parryPay();
-                    if (ma.length) { payGuard(guardShares(ma[0].s, e.s, how, at, true, dmg), e.s.name); if (ma[0].s.slowDone) payGuard(ma[0].s.slowDone.map(x => ({ by: x.by, src: x.src, amt: dmg * x.k })), e.s.name); weakenBy(ma[0].s, e.s); fortifyHit(e.s, at); }
+                    if (ma.length && !parryThorn.has(e)) { payGuard(guardShares(ma[0].s, e.s, how, at, true, dmg), e.s.name); if (ma[0].s.slowDone) payGuard(ma[0].s.slowDone.map(x => ({ by: x.by, src: x.src, amt: dmg * x.k })), e.s.name); weakenBy(ma[0].s, e.s); fortifyHit(e.s, at); }
                     const rc = recent[e.s.name] || (recent[e.s.name] = []); rc.push({ at, src, how, dmg }); if (rc.length > 8) rc.shift();
                     if (e.s.hp <= 0 && !e.s.dead) {
                         e.s.dead = true; p.deaths++;
@@ -1413,12 +1488,13 @@
         // Our own food, from the game's consumable messages (only our own are sent): the item and how long it heals.
         const foods = {};
         function food(name, item, at, overMs) { const l = foods[name] || (foods[name] = []); l.push({ item, at, overMs: Number(overMs) || 0 }); if (l.length > 6) l.shift(); }
-        return { newBattle, update, close, snapshot, addLive, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; } };
+        return { newBattle, update, close, snapshot, addLive, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; },
+            pendingTiming: () => (tlog && tlog.rows.length ? { battleId: tlog.battleId, startAt: tlog.startAt, part: tlog.part, players: tlog.players.slice(), kinds: tlog.kinds.slice(), rows: tlog.rows.slice() } : null) };
     }
     // What the meter's table and header read (2026-11-28, operator: the run total on every redraw): every total and
     // ability row, without the detail only a player's popup shows (deaths, damage taken and healing by source and
     // ability, mana, buff uptimes, monsters by wave). Shallow: the detail is left out, nothing is copied.
-    const METER_DETAIL = ["lowByWave", "deathLog", "takenSub", "healSub", "takenBy", "healBy", "takenHits", "takenMiss", "healHits", "mana", "buffs", "debuffs"];
+    const METER_DETAIL = ["lowByWave", "deathLog", "takenSub", "healSub", "takenBy", "healBy", "takenHits", "takenMiss", "healHits", "mana", "buffs", "debuffs", "timing", "gap", "interrupted"];
     function meterLight(o) {
         if (!o) return o;
         const out = { ...o, monsters: undefined, waveT: undefined, players: {} };
@@ -1431,7 +1507,8 @@
         dst.players = dst.players || {};
         if (src.monsters) dst.monsters = Object.assign(dst.monsters || {}, src.monsters);
         sum(dst, src, ["waves", "combatMs", "monsterHpLost", "monsterHealed", "unassigned"]);
-        for (const [w, r] of Object.entries(src.waveT || {})) { const t = dst.waveT || (dst.waveT = {}); const q = t[w] || (t[w] = { ms: 0, n: 0 }); sum(q, r, ["ms", "n"]); if (r.mon) q.mon = r.mon; }
+        for (const [w, r] of Object.entries(src.waveT || {})) { const t = dst.waveT || (dst.waveT = {}); const q = t[w] || (t[w] = { ms: 0, n: 0 }); sum(q, r, ["ms", "n"]); if (r.nf) sum(q, r, ["fight", "gap", "nf"]); if (r.mon) q.mon = r.mon; }
+        if (src.nSplit) sum(dst, src, ["fightMs", "gapMs", "nSplit"]);
         const srcEnd = Number(src.endAt || src.lastAt) || 0;
         dst.check = dst.check || { waves: 0, balanced: 0, gap: 0 }; sum(dst.check, src.check || {}, ["waves", "balanced", "gap"]);
         const lo = (a, b) => (a == null ? b : b == null ? a : Math.min(a, b)), hi = (a, b) => (a == null ? b : b == null ? a : Math.max(a, b));
@@ -1444,10 +1521,16 @@
             if (p.lowHp) { const l = q.lowHp || (q.lowHp = [0, 0, 0]); for (let k = 0; k < 3; k++) l[k] += Number(p.lowHp[k]) || 0; }
             for (const [w, r] of Object.entries(p.lowByWave || {})) { const o = q.lowByWave || (q.lowByWave = {}), t = o[w] || (o[w] = [0, 0, 0]); for (let k = 0; k < 3; k++) t[k] += Number(r[k]) || 0; }
             if (p.deathLog && p.deathLog.length) q.deathLog = (q.deathLog || []).concat(p.deathLog).sort((a, b) => a.at - b.at).slice(-500);
+            if (p.gap) { const g = q.gap || (q.gap = { waves: 0, actions: 0, casts: {} }); sum(g, p.gap, ["waves", "actions"]); for (const [k, v] of Object.entries(p.gap.casts || {})) g.casts[k] = (g.casts[k] || 0) + (Number(v) || 0); }
+            if (p.interrupted) { q.interrupted = q.interrupted || {}; for (const [k, v] of Object.entries(p.interrupted)) q.interrupted[k] = (q.interrupted[k] || 0) + (Number(v) || 0); }
+            if (p.timing) { const a = p.timing, b = q.timing || (q.timing = { fa: [0, 0, Infinity], fc: [0, 0, Infinity], fah: new Array(a.fah.length).fill(0), fch: new Array(a.fch.length).fill(0), sw: [0, 0, 0], swh: new Array(a.swh.length).fill(0) });
+                for (const k of ["fa", "fc"]) { b[k][0] += num(a[k][0]); b[k][1] += num(a[k][1]); b[k][2] = Math.min(b[k][2] == null ? Infinity : b[k][2], a[k][2] == null ? Infinity : a[k][2]); }
+                for (let i = 0; i < 3; i++) b.sw[i] += num(a.sw[i]);
+                for (const k of ["fah", "fch", "swh"]) for (let i = 0; i < a[k].length; i++) b[k][i] = num(b[k][i]) + num(a[k][i]); }
             // A window still running at the piece's end counts only up to that end.
             for (const o of ["buffs", "debuffs"]) for (const [k, r] of Object.entries(p[o] || {})) { q[o] = q[o] || {}; const t = q[o][k] || (q[o][k] = { ms: 0, until: 0 }); const end = srcEnd ? Math.min(r.until, srcEnd) : r.until; t.ms += Math.max(0, r.ms - Math.max(0, r.until - end)); t.until = Math.max(t.until, end); }
             if (p.mana) { sum(q, p, ["mpSpent", "mpGain"]); q.mana = q.mana || { spent: {}, gain: {} }; for (const side of ["spent", "gain"]) for (const [k, r] of Object.entries(p.mana[side] || {})) sum(q.mana[side][k] || (q.mana[side][k] = {}), r, ["amt", "n"]); }
-            for (const [k, a] of Object.entries(p.abilities || {})) { const qa = q.abilities[k] || (q.abilities[k] = {}); sum(qa, a, ["dmg", "hits", "misses", "casts", "heal", "added", "timeMs", "crits", "critable"]); sum(qa, a, ["prevented"]); for (const f of ["addedBy", "savedBy", "preventedBy"]) if (a[f]) { qa[f] = qa[f] || {}; for (const [who, v] of Object.entries(a[f])) qa[f][who] = (qa[f][who] || 0) + (Number(v) || 0); } }
+            for (const [k, a] of Object.entries(p.abilities || {})) { const qa = q.abilities[k] || (q.abilities[k] = {}); sum(qa, a, ["dmg", "hits", "misses", "casts", "heal", "added", "timeMs", "crits", "critable", "gapCasts"]); sum(qa, a, ["prevented"]); for (const f of ["addedBy", "savedBy", "preventedBy"]) if (a[f]) { qa[f] = qa[f] || {}; for (const [who, v] of Object.entries(a[f])) qa[f][who] = (qa[f][who] || 0) + (Number(v) || 0); } }
             for (const o of ["takenBy", "healBy", "takenHits", "takenMiss", "healHits"]) { if (!p[o]) continue; q[o] = q[o] || {}; for (const [k, v] of Object.entries(p[o])) q[o][k] = (q[o][k] || 0) + (Number(v) || 0); }
             for (const o of ["takenSub", "healSub"]) for (const [srcKey, subs] of Object.entries(p[o] || {})) { q[o] = q[o] || {}; const qs = q[o][srcKey] || (q[o][srcKey] = {}); for (const [k, r] of Object.entries(subs)) sum(qs[k] || (qs[k] = {}), r, ["amt", "hits", "misses", "n"]); }
         }
@@ -1474,6 +1557,8 @@
         // The ability a buff comes from, by the buff's own id.
         // The drink a buff comes from: the one of that buff's drinks the player carries.
         buffItem: (u, cons) => ((ref.buffItems && ref.buffItems[u]) || []).find(h => (cons || []).includes(h)) || null,
+        // 0.2.31: the action log for Export timing, a chunk at a time.
+        onTiming: chunk => { if (state.record) state.record.queue("frames", { id: newId(), type: "timing", rule: "timing", direction: "in", at: serverNow(), body: chunk }); },
         buffSource: u => { if (!buffSources) { if (!ref.abilities || !Object.keys(ref.abilities).length) return null; buffSources = {}; for (const [h, a] of Object.entries(ref.abilities)) for (const b of (a.meter && a.meter.buffs) || []) buffSources[b.u] = h; } return buffSources[u] || null; } });
     // A session is one battle id: a dungeon run, or a stretch on a planet, however long. It ends with the next battle
     // id or the run's end (a few seconds later, so the last wave's final hits are in). The session in progress is kept
@@ -2641,7 +2726,7 @@
             const db = await openDb(id);
             state.record = createRecord(db);
             // Old raw frames: trimmed to each rule's cap a minute after login, off the busy start.
-            { const rec = state.record; setTimeout(() => { if (state.record !== rec) return; rec.pruneFrames((rule, type) => { const r = FRAME_RULES.find(x => x.name === rule); return r ? r.max : rule === "test-lab" && type === "lab_mark" ? 500 : 50; }).then(n => { if (n) console.info(`[Metz Dungeon Stats] pruned ${n} old frames`); }); }, 60000); }
+            { const rec = state.record; setTimeout(() => { if (state.record !== rec) return; rec.pruneFrames((rule, type) => { const r = FRAME_RULES.find(x => x.name === rule); return r ? r.max : rule === "test-lab" && type === "lab_mark" ? 500 : rule === "timing" ? 400 : 50; }).then(n => { if (n) console.info(`[Metz Dungeon Stats] pruned ${n} old frames`); }); }, 60000); }
             const metaRows = await state.record.getAll("meta");
             perfTime("load: record settings, ledger, market history and loot log", () => {
             state.meta = {}; for (const r of metaRows) state.meta[r.key] = r.value !== undefined ? r.value : r;
@@ -4872,7 +4957,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
  <div class="mds-wrap mds-wrap-runs"><table><thead><tr><th>Start</th><th>Result</th><th>Dungeon</th><th>Run time</th><th>Waves</th><th>Chests</th><th>Keys</th><th>Deaths</th><th>XP</th><th>Seen by</th></tr></thead><tbody id="mds-runs"></tbody></table></div>
  <p class="mds-note" id="mds-runsnote"></p>
  <h4 data-noun="waves">Time by wave</h4>
- <div class="mds-wrap"><table data-key="wavetimes"><thead><tr><th>Wave</th><th>Monsters</th><th>Average</th><th>Share</th><th>Fastest</th><th>Slowest</th><th>Runs</th></tr></thead><tbody id="mds-wavetimes"></tbody></table></div>
+ <div class="mds-wrap"><table data-key="wavetimes"><thead><tr><th>Wave</th><th>Monsters</th><th>Average</th><th title="From the wave's start to its last kill">Fighting</th><th title="From the last kill to the next wave's start">Between waves</th><th>Share</th><th>Fastest</th><th>Slowest</th><th>Runs</th></tr></thead><tbody id="mds-wavetimes"></tbody></table></div>
  <p class="mds-note" id="mds-wavenote"></p>
  <h4 data-noun="changes">Changes</h4>
  <div class="mds-wrap"><table data-key="changes"><thead><tr><th>When</th><th>Player</th><th>Change</th><th title="Runs of that dungeon and tier between the change before it and this one, then between this one and the next">Runs</th><th>Run time</th><th title="This player's damage per second in those runs">Player DPS</th><th>Party DPS</th></tr></thead><tbody id="mds-changes"></tbody></table></div>
@@ -4892,7 +4977,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 </div>
 <div class="mds-pane" data-pane="damage" hidden>
  <h4>Damage meter</h4>
- <div class="mds-bar"><label>Session <select id="mds-dmg-pick"></select></label><button id="mds-dmg-export" title="Save the session picked here with every detail the meter keeps, as a JSON file">Export session (JSON)</button><button id="mds-dmg-reset" class="danger" title="Delete every saved damage session and total; the rest of the record stays">Reset damage data</button></div>
+ <div class="mds-bar"><label>Session <select id="mds-dmg-pick"></select></label><button id="mds-dmg-export" title="Save the session picked here with every detail the meter keeps, as a JSON file">Export session (JSON)</button><button id="mds-dmg-timing" title="Save every action of the session picked here (when, which wave, who, what, the game's interval) as a JSON file, for timing comparisons with a simulator. Kept for sessions recorded with 0.2.31 or later">Export timing (JSON)</button><button id="mds-dmg-reset" class="danger" title="Delete every saved damage session and total; the rest of the record stays">Reset damage data</button></div>
  <p class="mds-dmg-head" id="mds-dmg-head"></p>
  <div id="mds-dmg-meter"></div>
  <h4 data-noun="sessions">Sessions</h4>
@@ -5031,6 +5116,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             for (const b of root.querySelectorAll("button.mds-refresh-prices")) b.addEventListener("click", () => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = true; fetchPrices(true).then(() => render(), () => render()).then(() => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = false; }); });
             root.querySelector("#mds-reset").addEventListener("click", resetRecord);
             root.querySelector("#mds-dmg-export").addEventListener("click", exportDamageSession);
+            root.querySelector("#mds-dmg-timing").addEventListener("click", () => { exportTiming().catch(e => warn("timing export failed", e)); });
             root.querySelector("#mds-dmg-reset").addEventListener("click", () => resetDamage().then(() => { dmgPick = "live"; dmgHtml = ""; dmgSessKey = ""; renderDamage(); }));
             root.querySelector("#mds-toolasha").addEventListener("click", () => importToolasha("manual").then(() => render()));
             root.querySelector("#mds-history-file").addEventListener("click", () => root.querySelector("#mds-history-input").click());
@@ -6189,7 +6275,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const addTot = Object.values(addBy).reduce((x, v) => x + v, 0), prevBy = a.preventedBy || {};
                 sumAdd += addTot; sumPrev += num(a.prevented);
                 const who = [...new Set([...Object.keys(addBy), ...Object.keys(prevBy)])].map(nm => [nm, addBy[nm] || 0, prevBy[nm] || 0]).filter(x => x[1] > 0 || x[2] > 0).sort((x, y) => (y[1] + y[2]) - (x[1] + x[2])), id = `abilities|${k}`, isOpen = who.length > 0 && metSubs.has(id);
-                const main = `<tr${who.length ? ` class="mds-subhead${isOpen ? " open" : ""}" data-sub="${esc(id)}" title="${esc(t("Click for which players it was for"))}"` : ""}><td translate="no">${meterKeyIcon(k)}${esc(meterKeyName(k))}</td><td class="n">${fmtN(a.dmg)}</td><td class="n">${pct1(a.dmg, p.dealt)}</td><td class="n">${fmtInt(Math.round(a.dmg / secs))}</td><td class="n">${a.casts || "–"}</td><td class="n">${a.hits || 0}</td><td class="n">${a.misses || 0}</td><td class="n">${(a.hits || 0) + (a.misses || 0) > 0 ? pct1(a.hits || 0, (a.hits || 0) + (a.misses || 0)) : "–"}</td><td class="n">${a.critable > 0 ? pct1(a.crits || 0, a.critable) : "–"}</td><td class="n">${a.heal ? fmtN(a.heal) : "–"}</td><td class="n">${upOf(k)}</td><td class="n">${addTot > 0 ? `≈ ${fmtN(addTot)}` : "–"}</td><td class="n">${addTot > 0 ? `≈ ${fmtInt(Math.round(addTot / secs))}` : "–"}</td><td class="n">${a.prevented > 0 ? `≈ ${fmtN(a.prevented)}` : "–"}</td></tr>`;
+                const main = `<tr${who.length ? ` class="mds-subhead${isOpen ? " open" : ""}" data-sub="${esc(id)}" title="${esc(t("Click for which players it was for"))}"` : ""}><td translate="no">${meterKeyIcon(k)}${esc(meterKeyName(k))}</td><td class="n">${fmtN(a.dmg)}</td><td class="n">${pct1(a.dmg, p.dealt)}</td><td class="n">${fmtInt(Math.round(a.dmg / secs))}</td><td class="n"${a.gapCasts ? ` title="${esc(t("{n} of them between waves, seen from the buff they started", { n: a.gapCasts }))}"` : ""}>${a.casts || "–"}</td><td class="n">${a.hits || 0}</td><td class="n">${a.misses || 0}</td><td class="n">${(a.hits || 0) + (a.misses || 0) > 0 ? pct1(a.hits || 0, (a.hits || 0) + (a.misses || 0)) : "–"}</td><td class="n">${a.critable > 0 ? pct1(a.crits || 0, a.critable) : "–"}</td><td class="n">${a.heal ? fmtN(a.heal) : "–"}</td><td class="n">${upOf(k)}</td><td class="n">${addTot > 0 ? `≈ ${fmtN(addTot)}` : "–"}</td><td class="n">${addTot > 0 ? `≈ ${fmtInt(Math.round(addTot / secs))}` : "–"}</td><td class="n">${a.prevented > 0 ? `≈ ${fmtN(a.prevented)}` : "–"}</td></tr>`;
                 return isOpen ? main + who.map(([name, v, pv]) => `<tr class="mds-subrow"><td translate="no">${esc(name)}</td>${"<td></td>".repeat(10)}<td class="n">${v > 0 ? `≈ ${fmtN(v)}` : "–"}</td><td class="n">${v > 0 ? `≈ ${fmtInt(Math.round(v / secs))}` : "–"}</td><td class="n">${pv > 0 ? `≈ ${fmtN(pv)}` : "–"}</td></tr>`).join("") : main;
             }).concat(drinkRow());
             const totAb = abs.filter(([k]) => !TALISMAN_ROWS[k]).reduce((x, [, r]) => ({ uses: x.uses + num(r.casts), hits: x.hits + num(r.hits), misses: x.misses + num(r.misses), heal: x.heal + num(r.heal) }), { uses: 0, hits: 0, misses: 0, heal: 0 });
@@ -6246,13 +6332,51 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const lowHint = hasLow ? " · " + t("below half HP {pa} of the time alive, below a quarter {pb}", { pa: pct1(low[1], low[0]), pb: pct1(low[2], low[0]) }) : "";
             const lowTip = hasLow ? t("Low HP: below half for {a} ({pa} of the time alive), below a quarter for {b} ({pb})", { a: fmtDur(low[1]), pa: pct1(low[1], low[0]), b: fmtDur(low[2]), pb: pct1(low[2], low[0]) }) : "";
             const deathsHtml = fold2("deaths", t("Deaths {n}", { n: p.deaths || 0 }), (p.deaths ? t("down for {time}", { time: fmtDur(p.deadMs || 0) }) : t("none in this fight")) + lowHint, deathRows.length || !p.deaths ? deathRows : [`<tr><td colspan="7">${esc(t("Recorded before deaths were detailed (update 0.2.12)"))}</td></tr>`], `<th>When</th><th class="n">Wave</th><th>Killed by</th><th>With</th><th class="n">Hit</th><th class="n" title="HP just before the killing hit">HP before</th><th class="n" title="Until the player was above 0 HP again">Down for</th>`, "", lowTip);
+            // Timing (0.2.31): how each wave starts for this player, how their swings keep time, what they did between waves.
+            const timingHtml = (() => {
+                const tm = p.timing, g = p.gap, intr = p.interrupted;
+                if (!tm && !g && !intr) return "";
+                const med = (hist, bin, from) => { const n = hist.reduce((a, v) => a + num(v), 0); if (!n) return null; let c = 0; for (let i = 0; i < hist.length; i++) { c += num(hist[i]); if (c >= n / 2) return from + (i + 0.5) * bin; } return null; };
+                const s1 = ms => (ms == null || !isFinite(ms) ? "–" : t("{n} s", { n: (ms / 1000).toFixed(2) }));
+                const rows = [];
+                const firstRow = (label, arr, hist) => { if (!arr || !num(arr[0])) return; rows.push(`<tr><td>${esc(t(label))}</td><td class="n">${s1(med(hist, 100, 0))}</td><td class="n">${s1(arr[1] / arr[0])}</td><td class="n">${s1(arr[2])}</td><td class="n">${num(arr[0]).toLocaleString()}</td></tr>`); };
+                if (tm) { firstRow("First auto attack of a wave", tm.fa, tm.fah); firstRow("First cast of a wave", tm.fc, tm.fch); }
+                if (tm && num(tm.sw[0])) {
+                    const m = med(tm.swh, 10, -100), n = num(tm.sw[0]), near = tm.swh.reduce((a, v, i) => a + (Math.abs(-100 + i * 10 + 5) <= 20 ? num(v) : 0), 0);
+                    rows.push(`<tr title="${esc(t("The gap between two auto attacks less the interval the game gave the first: 0 is on time. A speed buff starting or ending in a swing moves it, which is why the middle value is shown"))}"><td>${esc(t("Auto attack gap less its interval"))}</td><td class="n">${m == null ? "–" : t("{n} ms", { n: m.toFixed(0) })}</td><td class="n">${esc(t("{pct} within 20 ms", { pct: pct1(near, n) }))}</td><td class="n"></td><td class="n">${n.toLocaleString()}</td></tr>`);
+                }
+                if (g && num(g.waves)) {
+                    const named = Object.entries(g.casts || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${meterKeyName(k)} ${v}`).join(", ");
+                    rows.push(`<tr title="${esc(t("The attack counter carries on between waves, where the game sends nothing: its jump is what this player did there. A cast is named when one of their own abilities has a buff that started in that time"))}"><td>${esc(t("Actions between waves"))}</td><td class="n">${esc(t("{n} a wave", { n: (num(g.actions) / num(g.waves)).toFixed(2) }))}</td><td class="n" colspan="2" translate="no">${esc(named || "–")}</td><td class="n">${num(g.waves).toLocaleString()}</td></tr>`);
+                }
+                if (intr && Object.keys(intr).length) rows.push(`<tr title="${esc(t("The card moved off a spell with no action taken: a stun, a silence or a cast cancelled"))}"><td>${esc(t("Casts dropped"))}</td><td class="n" colspan="3" translate="no">${esc(Object.entries(intr).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${meterKeyName(k)} ${v}`).join(", "))}</td><td class="n">${Object.values(intr).reduce((a, v) => a + num(v), 0)}</td></tr>`);
+                if (!rows.length) return "";
+                return fold2("timing", t("Timing"), t("how waves start and swings keep time"), rows, `<th></th><th class="n" title="${esc(t("The middle value"))}">${esc(t("Typical"))}</th><th class="n">${esc(t("Average"))}</th><th class="n">${esc(t("Fastest"))}</th><th class="n">${esc(t("Times"))}</th>`);
+            })();
             const oomHtml = (p.oomMs || 0) >= 1000 ? `<p class="mds-note${oomShown(p, secs) ? " mds-oom" : ""}">${esc(oomText(p, secs))}</p>` : "";
-            return `${fold("abilities", "Damage dealt", p.dealt, rowList, `<th>Ability</th><th class="n">Damage</th><th class="n">Share</th><th class="n">DPS</th><th class="n" title="Times used. Parry, thorns and damage over time are not cast">Uses</th><th class="n" title="Enemies hit: an area ability counts each enemy it hits">Hits</th><th class="n">Misses</th><th class="n" title="Hits out of hits and misses">Accuracy</th><th class="n" title="Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here">Crit rate</th><th class="n">Healing</th><th class="n" title="Share of the fight this ability's buff was on the player, from the game's buff list at each wave start and the casts between. For a debuff: the share with a living monster carrying it, kept from the casts that hit">Uptime</th><th class="n" title="An estimate: the damage this ability's buff or debuff added to the hits it was on, the whole party's for an aura or a debuff, by the game's damage formula. Gross: the cast's time and mana are not taken off. A speed buff is counted by the time it saved: more auto attacks or no-cooldown casts, and with a Ripple weapon the cooldown casts those bring">Added</th><th class="n" title="Effective DPS: the Added figure per second of the fight">eDPS</th><th class="n" title="An estimate: the damage this ability's defensive buff, or its debuff on a monster, kept off the players. A dodged attack counts for that attack's average damage so far">Prevented</th>`, "ability", "abilities", footAb)}${fold("taken", "Damage taken", p.taken, taken, `<th>Source</th><th class="n">Damage</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Attacks or ticks that took HP">Hits</th><th class="n" title="Attacks that took no HP: missed, dodged or blocked">Misses</th>`, "source", "sources", taken.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.taken)}</td><td class="n">${p.taken > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.taken / secs))}</td><td class="n">${Object.values(p.takenHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td><td class="n">${Object.values(p.takenMiss || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${fold("healed", "Healed", p.healed, healed, `<th>Source</th><th class="n">Healing</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Times this source restored HP">Times</th>`, "source", "sources", healed.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.healed)}</td><td class="n">${p.healed > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.healed / secs))}</td><td class="n">${Object.values(p.healHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${deathsHtml}${manaHtml}${oomHtml}`;
+            return `${fold("abilities", "Damage dealt", p.dealt, rowList, `<th>Ability</th><th class="n">Damage</th><th class="n">Share</th><th class="n">DPS</th><th class="n" title="Times used. Parry, thorns and damage over time are not cast">Uses</th><th class="n" title="Enemies hit: an area ability counts each enemy it hits">Hits</th><th class="n">Misses</th><th class="n" title="Hits out of hits and misses">Accuracy</th><th class="n" title="Critical hits out of this player's own hits that landed, kills included. Damage over time, thorns and parry cannot crit here">Crit rate</th><th class="n">Healing</th><th class="n" title="Share of the fight this ability's buff was on the player, from the game's buff list at each wave start and the casts between. For a debuff: the share with a living monster carrying it, kept from the casts that hit">Uptime</th><th class="n" title="An estimate: the damage this ability's buff or debuff added to the hits it was on, the whole party's for an aura or a debuff, by the game's damage formula. Gross: the cast's time and mana are not taken off. A speed buff is counted by the time it saved: more auto attacks or no-cooldown casts, and with a Ripple weapon the cooldown casts those bring">Added</th><th class="n" title="Effective DPS: the Added figure per second of the fight">eDPS</th><th class="n" title="An estimate: the damage this ability's defensive buff, or its debuff on a monster, kept off the players. A dodged attack counts for that attack's average damage so far">Prevented</th>`, "ability", "abilities", footAb)}${fold("taken", "Damage taken", p.taken, taken, `<th>Source</th><th class="n">Damage</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Attacks or ticks that took HP">Hits</th><th class="n" title="Attacks that took no HP: missed, dodged or blocked">Misses</th>`, "source", "sources", taken.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.taken)}</td><td class="n">${p.taken > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.taken / secs))}</td><td class="n">${Object.values(p.takenHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td><td class="n">${Object.values(p.takenMiss || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${fold("healed", "Healed", p.healed, healed, `<th>Source</th><th class="n">Healing</th><th class="n">Share</th><th class="n" title="Per second in combat">Per second</th><th class="n" title="Times this source restored HP">Times</th>`, "source", "sources", healed.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.healed)}</td><td class="n">${p.healed > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.healed / secs))}</td><td class="n">${Object.values(p.healHits || {}).reduce((x, v) => x + num(v), 0).toLocaleString()}</td></tr>` : "")}${deathsHtml}${timingHtml}${manaHtml}${oomHtml}`;
         }
         let dmgPick = "live", dmgHtml = "", dmgSessKey = "", dmgShown = null;
         // The session picked in the damage tab, with every detail the meter keeps (the popup's too: each death with its
         // wave, source and the hits before it; damage taken and healing by source and ability; mana; buff uptimes), as
         // the meter stores it (2026-12-02, operator: the record for comparing with the simulator).
+        // The action log of the session picked (0.2.31): its chunks from the frames store and the rows not yet stored,
+        // in one table. A reload starts a fresh chunk list, so each chunk's players and kinds are mapped into one list.
+        async function exportTiming() {
+            const sess = dmgShown; if (!sess || sess.battleId == null) return;
+            const frames = state.record ? (await state.record.getAll("frames")).filter(f => f && f.type === "timing" && f.body && f.body.battleId === sess.battleId).map(f => f.body) : [];
+            const live = state.meter && state.meter.pendingTiming && state.meter.pendingTiming();
+            if (live && live.battleId === sess.battleId) frames.push(live);
+            if (!frames.length) { alert(t("No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.")); return; }
+            const start = Math.min(...frames.map(c => num(c.startAt)));
+            const players = [], kinds = [], pIdx = {}, kIdx = {}, rows = [];
+            const idx = (list, map, v) => { if (map[v] == null) { map[v] = list.length; list.push(v); } return map[v]; };
+            for (const c of frames) for (const r of c.rows || []) rows.push([num(c.startAt) - start + r[0], r[1], idx(players, pIdx, (c.players || [])[r[2]] || `#${r[2]}`), idx(kinds, kIdx, (c.kinds || [])[r[3]] || "?"), r[4]]);
+            rows.sort((a, b) => a[0] - b[0]);
+            const where = String(sess.zone || "session").split("/").pop().replace(/[^\w-]+/g, "_"), tier = sess.tier != null ? `-T${sess.tier}` : "";
+            download(`metz-timing-${where}${tier}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/timing-1", version: VERSION, exportedAt: serverNow(), character: state.characterName || null,
+                battleId: sess.battleId, startAt: start, columns: ["msSinceStart", "wave", "player", "kind", "intervalMs"], players, kinds, rows }));
+        }
         function exportDamageSession() {
             const sess = dmgShown; if (!sess) return;
             const where = String(sess.zone || "session").split("/").pop().replace(/[^\w-]+/g, "_"), tier = sess.tier != null ? `-T${sess.tier}` : "";
@@ -6891,11 +7015,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             let list = withT.filter(e => e.zone === zone); if (list.some(e => e.tier === tierNow)) list = list.filter(e => e.tier === tierNow);
             list = list.sort((a, b) => num(b.at) - num(a.at)).slice(0, 50);
             const by = new Map();
-            for (const e of list) for (const [w, r] of Object.entries(e.waveT)) { if (!(r.n > 0)) continue; const x = by.get(w) || { w: Number(w), times: [], mon: "" }; x.times.push(r.ms / r.n); if (!x.mon && r.mon) x.mon = r.mon; by.set(w, x); }
-            const rows = [...by.values()].sort((a, b) => a.w - b.w).map(x => ({ ...x, avg: x.times.reduce((a, v) => a + v, 0) / x.times.length, min: Math.min(...x.times), max: Math.max(...x.times) }));
+            for (const e of list) for (const [w, r] of Object.entries(e.waveT)) { if (!(r.n > 0)) continue; const x = by.get(w) || { w: Number(w), times: [], fights: [], gaps: [], mon: "" }; x.times.push(r.ms / r.n); if (r.nf > 0) { x.fights.push(r.fight / r.nf); x.gaps.push(r.gap / r.nf); } if (!x.mon && r.mon) x.mon = r.mon; by.set(w, x); }
+            const rows = [...by.values()].sort((a, b) => a.w - b.w).map(x => ({ ...x, avg: x.times.reduce((a, v) => a + v, 0) / x.times.length, min: Math.min(...x.times), max: Math.max(...x.times), fight: x.fights.length ? x.fights.reduce((a, v) => a + v, 0) / x.fights.length : null, gapT: x.gaps.length ? x.gaps.reduce((a, v) => a + v, 0) / x.gaps.length : null }));
             const total = rows.reduce((a, x) => a + x.avg, 0), slow = new Set(rows.slice().sort((a, b) => b.avg - a.avg).slice(0, 3).map(x => x.w));
             const sec = ms => `${(ms / 1000).toFixed(1)} s`, mons = Object.assign({}, ...list.map(e => e.monsters || {}));
-            const html = rows.map(x => `<tr><td>${x.w}</td><td class="t" translate="no">${esc(x.mon.split(", ").map(nm => (mons[nm] ? gameName("monsterNames", mons[nm], nm) : nm)).join(", "))}</td><td${slow.has(x.w) && rows.length > 3 ? ` style="color:#f0a830;font-weight:600"` : ""}>${sec(x.avg)}</td><td>${pct1(x.avg, total)}</td><td>${sec(x.min)}</td><td>${sec(x.max)}</td><td>${x.times.length}</td></tr>`).join("") || `<tr><td colspan="7" class="t">No run recorded with wave times yet: they are kept from version 0.2.12 on.</td></tr>`;
+            const html = rows.map(x => `<tr><td>${x.w}</td><td class="t" translate="no">${esc(x.mon.split(", ").map(nm => (mons[nm] ? gameName("monsterNames", mons[nm], nm) : nm)).join(", "))}</td><td${slow.has(x.w) && rows.length > 3 ? ` style="color:#f0a830;font-weight:600"` : ""}>${sec(x.avg)}</td><td>${x.fight == null ? "–" : sec(x.fight)}</td><td>${x.gapT == null ? "–" : sec(x.gapT)}</td><td>${pct1(x.avg, total)}</td><td>${sec(x.min)}</td><td>${sec(x.max)}</td><td>${x.times.length}</td></tr>`).join("") || `<tr><td colspan="9" class="t">No run recorded with wave times yet: they are kept from version 0.2.12 on.</td></tr>`;
             if (html !== wavesHtml) { body.innerHTML = html; wavesHtml = html; const pane = body.closest(".mds-pane"); if (pane) localize(pane); }
             const dg = zone && ref.dungeons[zone];
             els["mds-wavenote"].textContent = rows.length ? t("{place}{tier}: {n} runs, {time} a run in all. A wave runs from its start to the next wave's start, so the time between waves is in it. The three slowest waves are marked.", { place: dg ? gameName("actionNames", zone, dg.name) : shortAction(zone || ""), tier: tierNow != null ? ` T${tierNow}` : "", n: list.length, time: fmtDur(total) }) : "";
@@ -7118,7 +7242,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
     async function exportFrames() {
         if (!state.record) return;
         await state.record.flush();
-        const frames = await state.record.getAll("frames");
+        const frames = (await state.record.getAll("frames")).filter(f => f && f.type !== "timing");
         download(`metz-dungeon-stats-frames-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats-frames/1", version: VERSION, exportedAt: serverNow(), gameVersion: ref.version, messageCounts: Object.fromEntries(state.counts.byType), frames }, null, 1));
     }
     // The damage meter's data alone (operator, 2026-11-23: no need to keep testing data): saved sessions, the totals
