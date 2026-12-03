@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.32
+// @version      0.2.33
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.32";
+    const VERSION = "0.2.33";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-03.1";
+    const BUILD = "2026-12-03.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6259,7 +6259,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // Uptime of the buff or debuff an ability gives (operator, 2026-11-23: a column here, not a section of its
             // own): the joined windows of its buffs on this player over the fight, a window still running counted to
             // now; for a debuff, the time within its duration of a cast that hit.
-            const upEnd = Number(s && (s.endAt || s.lastAt)) || 0;
+            // A total with the run in progress added in (the battle card's All runs, the Current run) keeps the last
+            // finished run's endAt while its buffs run to now: read to its lastAt, or everything since that end is cut
+            // from every buff (2026-12-03, operator: Elemental Affinity at 50% late in a run).
+            const upEnd = Number(s && (s.live || s.streak ? Math.max(num(s.endAt), num(s.lastAt)) : (s.endAt || s.lastAt))) || 0;
             const upOf = k => { const bs = (ref.abilities[k] && ref.abilities[k].meter && ref.abilities[k].meter.buffs) || []; let best = 0; for (const b of bs) { const r = ((b.to === "enemy" ? p.debuffs : p.buffs) || {})[b.u]; if (r) best = Math.max(best, r.ms - Math.max(0, r.until - upEnd)); } return bs.length && best > 0 ? pct1(Math.min(best / 1000, secs), secs) : "–"; };
             // A row with something added opens, on a click, into whose hits it was added to (the breakdown).
             const { allPlayers, savedTot, speedWorth } = meterSpeed(s, secs);
