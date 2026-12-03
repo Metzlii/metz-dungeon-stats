@@ -1587,10 +1587,14 @@
     let meterZoneLast = null; // the last place a session was tagged with: {zone, tier, at}
     function meterTag(s) {
         if (!s) return;
+        // The dungeon run of this battle wins over the queue, and corrects an earlier tag (2026-12-02): joining a party
+        // straight from a solo planet, the queue still showed the planet and the whole Pirate Cove session was filed
+        // under Infernal Abyss.
+        const run = state.run && state.run.battleId === s.battleId && state.run.zone ? state.run : null;
+        if (run && (s.zone !== run.zone || s.tier !== run.tier)) { s.zone = run.zone; s.tier = run.tier; }
         if (!s.zone) {
-            const a = currentAction(), run = state.run && state.run.battleId === s.battleId ? state.run : null;
+            const a = currentAction();
             if (a) { s.zone = a.actionHrid; s.tier = num(a.difficultyTier); }
-            else if (run) { s.zone = run.zone; s.tier = run.tier; }
             else if (meterZoneLast && serverNow() - meterZoneLast.at < METER_STALE_MS) { s.zone = meterZoneLast.zone; s.tier = meterZoneLast.tier; }
         }
         if (s.zone) meterZoneLast = { zone: s.zone, tier: s.tier, at: serverNow() };
