@@ -1593,7 +1593,7 @@
         const run = state.run && state.run.battleId === s.battleId && state.run.zone ? state.run : null;
         if (run && (s.zone !== run.zone || s.tier !== run.tier)) { s.zone = run.zone; s.tier = run.tier; }
         if (!s.zone) {
-            const a = currentAction();
+            const a = currentDungeonAction() || currentAction();
             if (a) { s.zone = a.actionHrid; s.tier = num(a.difficultyTier); }
             else if (meterZoneLast && serverNow() - meterZoneLast.at < METER_STALE_MS) { s.zone = meterZoneLast.zone; s.tier = meterZoneLast.tier; }
         }
@@ -2110,8 +2110,11 @@
     const queue = { actions: new Map() };
     function applyActions(rows) { if (!Array.isArray(rows)) return; for (const a of rows) if (isObj(a) && a.id != null) { if (a.isDone) queue.actions.delete(a.id); else queue.actions.set(a.id, a); } }
     function currentAction() { let best = null; for (const a of queue.actions.values()) if (a.actionHrid && a.actionHrid.startsWith("/actions/combat/")) { if (!best || num(a.ordinal) < num(best.ordinal)) best = a; } return best; }
-    function currentDungeonZone() { const a = currentAction(); if (a && ref.dungeons[a.actionHrid]) return a.actionHrid; if (state.run) return state.run.zone; return null; }
-    function currentTier() { const a = currentAction(); return a ? num(a.difficultyTier) : (state.run ? state.run.tier : 0); }
+    // A dungeon action anywhere in the queue is the one being fought (2026-12-02): a planet kept queued behind it, as
+    // the operator always has, is not, whatever the order says.
+    function currentDungeonAction() { for (const a of queue.actions.values()) if (a.actionHrid && ref.dungeons[a.actionHrid]) return a; return null; }
+    function currentDungeonZone() { const a = currentDungeonAction() || currentAction(); if (a && ref.dungeons[a.actionHrid]) return a.actionHrid; if (state.run) return state.run.zone; return null; }
+    function currentTier() { const a = currentDungeonAction() || currentAction(); return a ? num(a.difficultyTier) : (state.run ? state.run.tier : 0); }
 
     function onActionCompleted(m) {
         const a = m.endCharacterAction || {};
