@@ -8,7 +8,6 @@
  "A budget of {budget} buys {n} {key} ({crafts}) for {total}": "預算 {budget} 可用 {total} 買到 {n} 把 {key}（{crafts}）",
  "A budget of {budget} does not cover one {key}": "預算 {budget} 不足以購買一把 {key}",
  "A run lasts from one party key-count message to the next, the way Toolasha counts it; cancelled runs are left out of the average. Runs while you were offline come from the party chat, their chests from the login summary.": "一輪從一條隊伍鑰匙計數訊息持續到下一條，與 Toolasha 的計算方式相同；已取消的輪次不計入平均。離線期間的輪次取自隊伍聊天，其寶箱取自登入摘要。",
- "A total per place has no action log of its own: pick the current run or one saved run.": "按地點的合計沒有自己的行動紀錄：請選目前這一輪或一條已儲存的紀錄。",
  "Abilities": "技能",
  "Ability": "技能",
  "Action": "行動",

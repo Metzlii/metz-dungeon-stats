@@ -1582,6 +1582,9 @@
     function meterCheckpoint() {
         const s = state.meter.session; if (!s || !state.record || !state.ready || s.lastAt === meterCheckpointAt) return;
         const snap = state.meter.snapshot(); delete snap.live; delete snap.seq;
+        // The timing rows not yet stored (up to 2000) ride along, so a reload mid-battle keeps them (2026-12-03: a reload
+        // lost the battle's whole log up to then); the load stores them as a chunk of their own.
+        const pend = state.meter.pendingTiming && state.meter.pendingTiming(); if (pend) snap.timing = pend;
         state.record.queue("meta", { key: "meterOpen", value: snap }); meterCheckpointAt = s.lastAt;
     }
     let meterZoneLast = null; // the last place a session was tagged with: {zone, tier, at}
@@ -2767,6 +2770,7 @@
             }
             perfTime("load: damage sessions", () => {
                 const mo = state.meta.meterOpen;
+                if (isObj(mo) && isObj(mo.timing)) { if (Array.isArray(mo.timing.rows) && mo.timing.rows.length) state.record.queue("frames", { id: newId(), type: "timing", rule: "timing", direction: "in", at: serverNow(), body: mo.timing }); delete mo.timing; }
                 // A piece of another run than the one now in progress (the next run began during the reload, or its first
                 // wave came in before the record opened): saved, and counted in the battle tab's running total when recent.
                 if (isObj(mo) && isObj(mo.players) && !state.meter.stitch(mo)) { if (serverNow() - num(mo.lastAt) < METER_STALE_MS) streakAdd(mo); meterSave(mo); }
@@ -6371,13 +6375,19 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // in one table. A reload starts a fresh chunk list, so each chunk's players and kinds are mapped into one list.
         // The battles of the pick (2026-12-03, operator: the button did nothing): one saved session is one battle; the
         // Current run, the default pick, is every battle since the party went into combat (its `ids`) plus the one in
-        // progress. A total per place has no log of its own and says so instead of doing nothing.
+        // progress; a total per place is every battle recorded there, whole sessions and runs seen in part alike,
+        // found by place and tier in the saved sessions and the runs. Only battles from 0.2.31 on have a log, and the
+        // oldest logs are dropped past the frame cap: `coverage` says how many of the place's battles the file holds.
         async function exportTiming() {
             const sess = dmgShown; if (!sess) return;
-            const ids = sess.battleId != null ? [sess.battleId] : Array.isArray(sess.ids) ? sess.ids.slice() : [];
+            let ids = sess.battleId != null ? [sess.battleId] : Array.isArray(sess.ids) ? sess.ids.slice() : [];
+            if (sess.aggregate) {
+                const key = `${sess.zone || "?"}|${sess.tier ?? ""}`, here = x => x && x.battleId != null && `${x.zone || "?"}|${x.tier ?? ""}` === key;
+                const runs = state.record ? await state.record.getAll("runs") : [];
+                ids = [...new Set([...(state.damage || []).filter(here), ...runs.filter(here)].map(x => x.battleId))];
+            }
             const now = state.meter && state.meter.session;
             if (sess.live && now && now.battleId != null && !ids.includes(now.battleId)) ids.push(now.battleId);
-            if (!ids.length) { alert(t("A total per place has no action log of its own: pick the current run or one saved run.")); return; }
             const want = new Set(ids);
             const frames = state.record ? (await state.record.getAll("frames")).filter(f => f && f.type === "timing" && f.body && want.has(f.body.battleId)).map(f => f.body) : [];
             const live = state.meter && state.meter.pendingTiming && state.meter.pendingTiming();
@@ -6390,12 +6400,16 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const bIdx = {}; battles.forEach((b, i) => { bIdx[b.battleId] = i; });
             const players = [], kinds = [], pIdx = {}, kIdx = {}, rows = [];
             const idx = (list, map, v) => { if (map[v] == null) { map[v] = list.length; list.push(v); } return map[v]; };
+            // A chunk stored twice (kept by a checkpoint, then stored again before the next one) adds nothing: the same
+            // action at the same moment by the same player is one row.
+            const seen = new Set();
             for (const c of frames) { const b = bIdx[c.battleId] ?? bIdx[Number(c.battleId)], s0 = startOf[c.battleId];
-                for (const r of c.rows || []) rows.push([b, num(c.startAt) - s0 + r[0], r[1], idx(players, pIdx, (c.players || [])[r[2]] || `#${r[2]}`), idx(kinds, kIdx, (c.kinds || [])[r[3]] || "?"), r[4]]); }
+                for (const r of c.rows || []) { const row = [b, num(c.startAt) - s0 + r[0], r[1], idx(players, pIdx, (c.players || [])[r[2]] || `#${r[2]}`), idx(kinds, kIdx, (c.kinds || [])[r[3]] || "?"), r[4]];
+                    const key = row.slice(0, 5).join("|"); if (seen.has(key)) continue; seen.add(key); rows.push(row); } }
             rows.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
             const where = String(sess.zone || "session").split("/").pop().replace(/[^\w-]+/g, "_"), tier = sess.tier != null ? `-T${sess.tier}` : "";
             download(`metz-timing-${where}${tier}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/timing-2", version: VERSION, exportedAt: serverNow(), character: state.characterName || null,
-                zone: sess.zone || null, tier: sess.tier ?? null, battles, columns: ["battle", "msSinceBattleStart", "wave", "player", "kind", "intervalMs"], players, kinds, rows }));
+                zone: sess.zone || null, tier: sess.tier ?? null, coverage: { battlesPicked: want.size, battlesWithLog: battles.length }, battles, columns: ["battle", "msSinceBattleStart", "wave", "player", "kind", "intervalMs"], players, kinds, rows }));
         }
         function exportDamageSession() {
             const sess = dmgShown; if (!sess) return;
