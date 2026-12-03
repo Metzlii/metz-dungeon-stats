@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@17f42e859e5d308ad3c1d61a6ec7d6486fc6a502/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@96a06dc2f3eb8a777268d551602fed18c41eb8e9/i18n/locales.json
 // ==/UserScript==
 
 /*
