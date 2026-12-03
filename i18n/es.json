@@ -8,6 +8,7 @@
  "A budget of {budget} buys {n} {key} ({crafts}) for {total}": "Un presupuesto de {budget} compra {n} {key} ({crafts}) por {total}",
  "A budget of {budget} does not cover one {key}": "Un presupuesto de {budget} no alcanza para una {key}",
  "A run lasts from one party key-count message to the next, the way Toolasha counts it; cancelled runs are left out of the average. Runs while you were offline come from the party chat, their chests from the login summary.": "Una vuelta va de un mensaje de recuento de llaves del grupo al siguiente, como la cuenta Toolasha; las vueltas canceladas quedan fuera de la media. Las vueltas hechas sin conexión salen del chat del grupo, y sus cofres del resumen de inicio de sesión.",
+ "A total per place has no action log of its own: pick the current run or one saved run.": "Un total por lugar no tiene registro de acciones propio: elige la carrera actual o una carrera guardada.",
  "Abilities": "Habilidades",
  "Ability": "Habilidad",
  "Action": "Acción",

@@ -46,7 +46,7 @@
     const VERSION = "0.2.32";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-02.1";
+    const BUILD = "2026-12-03.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5123,7 +5123,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             for (const b of root.querySelectorAll("button.mds-refresh-prices")) b.addEventListener("click", () => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = true; fetchPrices(true).then(() => render(), () => render()).then(() => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = false; }); });
             root.querySelector("#mds-reset").addEventListener("click", resetRecord);
             root.querySelector("#mds-dmg-export").addEventListener("click", exportDamageSession);
-            root.querySelector("#mds-dmg-timing").addEventListener("click", () => { exportTiming().catch(e => warn("timing export failed", e)); });
+            root.querySelector("#mds-dmg-timing").addEventListener("click", () => { exportTiming().catch(e => { warn("timing export failed", e); alert(`Export timing failed: ${(e && e.message) || e}`); }); });
             root.querySelector("#mds-dmg-reset").addEventListener("click", () => resetDamage().then(() => { dmgPick = "live"; dmgHtml = ""; dmgSessKey = ""; renderDamage(); }));
             root.querySelector("#mds-toolasha").addEventListener("click", () => importToolasha("manual").then(() => render()));
             root.querySelector("#mds-history-file").addEventListener("click", () => root.querySelector("#mds-history-input").click());
@@ -6369,20 +6369,33 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // the meter stores it (2026-12-02, operator: the record for comparing with the simulator).
         // The action log of the session picked (0.2.31): its chunks from the frames store and the rows not yet stored,
         // in one table. A reload starts a fresh chunk list, so each chunk's players and kinds are mapped into one list.
+        // The battles of the pick (2026-12-03, operator: the button did nothing): one saved session is one battle; the
+        // Current run, the default pick, is every battle since the party went into combat (its `ids`) plus the one in
+        // progress. A total per place has no log of its own and says so instead of doing nothing.
         async function exportTiming() {
-            const sess = dmgShown; if (!sess || sess.battleId == null) return;
-            const frames = state.record ? (await state.record.getAll("frames")).filter(f => f && f.type === "timing" && f.body && f.body.battleId === sess.battleId).map(f => f.body) : [];
+            const sess = dmgShown; if (!sess) return;
+            const ids = sess.battleId != null ? [sess.battleId] : Array.isArray(sess.ids) ? sess.ids.slice() : [];
+            const now = state.meter && state.meter.session;
+            if (sess.live && now && now.battleId != null && !ids.includes(now.battleId)) ids.push(now.battleId);
+            if (!ids.length) { alert(t("A total per place has no action log of its own: pick the current run or one saved run.")); return; }
+            const want = new Set(ids);
+            const frames = state.record ? (await state.record.getAll("frames")).filter(f => f && f.type === "timing" && f.body && want.has(f.body.battleId)).map(f => f.body) : [];
             const live = state.meter && state.meter.pendingTiming && state.meter.pendingTiming();
-            if (live && live.battleId === sess.battleId) frames.push(live);
+            if (live && want.has(live.battleId)) frames.push(live);
             if (!frames.length) { alert(t("No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.")); return; }
-            const start = Math.min(...frames.map(c => num(c.startAt)));
+            // Each battle's times run from its own start; `battle` indexes `battles`, in the order they started.
+            const startOf = {};
+            for (const c of frames) startOf[c.battleId] = Math.min(startOf[c.battleId] ?? Infinity, num(c.startAt));
+            const battles = Object.entries(startOf).map(([battleId, startAt]) => ({ battleId: Number.isFinite(Number(battleId)) ? Number(battleId) : battleId, startAt })).sort((a, b) => a.startAt - b.startAt);
+            const bIdx = {}; battles.forEach((b, i) => { bIdx[b.battleId] = i; });
             const players = [], kinds = [], pIdx = {}, kIdx = {}, rows = [];
             const idx = (list, map, v) => { if (map[v] == null) { map[v] = list.length; list.push(v); } return map[v]; };
-            for (const c of frames) for (const r of c.rows || []) rows.push([num(c.startAt) - start + r[0], r[1], idx(players, pIdx, (c.players || [])[r[2]] || `#${r[2]}`), idx(kinds, kIdx, (c.kinds || [])[r[3]] || "?"), r[4]]);
-            rows.sort((a, b) => a[0] - b[0]);
+            for (const c of frames) { const b = bIdx[c.battleId] ?? bIdx[Number(c.battleId)], s0 = startOf[c.battleId];
+                for (const r of c.rows || []) rows.push([b, num(c.startAt) - s0 + r[0], r[1], idx(players, pIdx, (c.players || [])[r[2]] || `#${r[2]}`), idx(kinds, kIdx, (c.kinds || [])[r[3]] || "?"), r[4]]); }
+            rows.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
             const where = String(sess.zone || "session").split("/").pop().replace(/[^\w-]+/g, "_"), tier = sess.tier != null ? `-T${sess.tier}` : "";
-            download(`metz-timing-${where}${tier}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/timing-1", version: VERSION, exportedAt: serverNow(), character: state.characterName || null,
-                battleId: sess.battleId, startAt: start, columns: ["msSinceStart", "wave", "player", "kind", "intervalMs"], players, kinds, rows }));
+            download(`metz-timing-${where}${tier}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/timing-2", version: VERSION, exportedAt: serverNow(), character: state.characterName || null,
+                zone: sess.zone || null, tier: sess.tier ?? null, battles, columns: ["battle", "msSinceBattleStart", "wave", "player", "kind", "intervalMs"], players, kinds, rows }));
         }
         function exportDamageSession() {
             const sess = dmgShown; if (!sess) return;

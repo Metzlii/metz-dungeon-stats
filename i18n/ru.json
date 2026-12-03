@@ -8,6 +8,7 @@
  "A budget of {budget} buys {n} {key} ({crafts}) for {total}": "На бюджет {budget}: {key} ×{n} ({crafts}) за {total}",
  "A budget of {budget} does not cover one {key}": "Бюджета {budget} не хватает даже на один: {key}",
  "A run lasts from one party key-count message to the next, the way Toolasha counts it; cancelled runs are left out of the average. Runs while you were offline come from the party chat, their chests from the login summary.": "Забег длится от одного сообщения группы о счёте ключей до следующего, как считает Toolasha; отменённые забеги в среднее не входят. Забеги, пока вы были офлайн, берутся из чата группы, их сундуки — из сводки при входе.",
+ "A total per place has no action log of its own: pick the current run or one saved run.": "У итога по месту нет своего журнала действий: выберите текущий забег или один сохранённый.",
  "Abilities": "Умения",
  "Ability": "Умение",
  "Action": "Действие",
