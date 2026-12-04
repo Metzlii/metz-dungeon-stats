@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.33
+// @version      0.2.34
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.33";
+    const VERSION = "0.2.34";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-03.2";
+    const BUILD = "2026-12-03.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1213,6 +1213,10 @@
                 // Between waves (0.2.31): the attack counter carries on through the transition, where no message is sent,
                 // so its jump since the last message of the wave before is what this player did in between. A cast is
                 // named when one of this player's own abilities has a buff that started in that gap; the rest is counted.
+                // 0.2.34: the game is not silent there. The mages go on casting at nothing and each cast sends a message,
+                // so the wave's last message is often a buff cast itself, already counted when it came. A buff that
+                // started no later than a second after this player's last counted cast of that ability is that cast
+                // (operator's 9.5 h session, 2026-12-03: 98 Elemental Affinity casts had been counted twice).
                 const prev = prevB && prevB.p.find(x => x.name === u.name);
                 if (prev) {
                     const d = u.atk - prev.atk;
@@ -1223,6 +1227,7 @@
                             if (!b || !b.uniqueHrid) continue;
                             const src = cfg.buffSource && cfg.buffSource(b.uniqueHrid), t0 = Date.parse(b.startTime);
                             if (!src || !(src in u.levels) || !(t0 > prevB.lastAt - 50 && t0 <= at + 50)) continue;
+                            const counted = prev.castAt && prev.castAt[src]; if (counted != null && t0 <= counted + 1000) continue;
                             named.add(src);
                         }
                         for (const src of [...named].slice(0, d)) { g.casts[src] = (g.casts[src] || 0) + 1; const row = abilityRow(p, src); row.casts++; row.gapCasts = (row.gapCasts || 0) + 1; p.casts++; }
@@ -1298,7 +1303,7 @@
             const actor = pa.length === 1 ? pa[0] : null;
             // Every player who acted counts a use (0.2.31: only a lone actor did; a wave starts with everyone acting in one
             // message, which lost about 4% of auto attacks and most auras recast as a wave began).
-            for (const e of pa) { const row = abilityRow(P(e), e.used); row.casts++; P(e).casts++; }
+            for (const e of pa) { const row = abilityRow(P(e), e.used); row.casts++; P(e).casts++; (e.s.castAt || (e.s.castAt = {}))[e.used] = at; }
             // Overkill banked by the kills of earlier actions is what this action's first landed hit carries.
             if (actor && Number(actor.s.cs.overkill) > 0) { const o = okOf(actor.s.name); o.store += o.gained; o.gained = 0; }
             let okFirst = true, echoed = false;

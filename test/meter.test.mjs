@@ -349,6 +349,32 @@ if (capture) {
     console.log("thorns from the game's stat names: ok");
 }
 
+// 0.2.34: a buff cast that came as the wave's own last message (the party goes on casting after the kill) is counted
+// once: the next wave does not name it again from its buff.
+{
+    const tp = (name, id, counter, buffs = {}) => ({ isPlayer: true, character: { id, name }, name, currentHitpoints: 1000, maxHitpoints: 1000, attackAttemptCounter: counter, damageSplatCounter: 0, preparingAbilityHrid: "", isPreparingAutoAttack: true, combatDetails: { combatStats: {} }, combatAbilities: [{ abilityHrid: "/abilities/elemental_affinity", level: 1 }], combatBuffMap: buffs });
+    const tm = createMeter({ ability: () => null, buffSource: u => (u === "/buff_uniques/affinity" ? "/abilities/elemental_affinity" : null) });
+    tm.newBattle({ type: "new_battle", battleId: 93, wave: 1, players: [tp("A", 1, 0)], monsters: [monster("Imp", 500)] }, 200000);
+    const tu = (pMap, mMap, at) => tm.update({ type: "battle_updated", battleId: 93, pMap, mMap }, at);
+    // The kill; A starts casting the buff.
+    tu({ 0: { cHP: 1000, atkCounter: 1, abilityHrid: "/abilities/elemental_affinity", int: 180e6 } }, { 0: { cHP: 0, dmgCounter: 1 } }, 201500);
+    // The buff lands after the kill, with a message of its own: the wave's last.
+    tu({ 0: { cHP: 1000, cMP: 900, atkCounter: 2, isAutoAtk: true, int: 1500e6 } }, {}, 201680);
+    // The next wave: the counter moved once more (the restart), and the buff is on the card with its start 40 ms before that last message.
+    const buffs = { x: { uniqueHrid: "/buff_uniques/affinity", startTime: new Date(201640).toISOString(), duration: 20e9 } };
+    tm.newBattle({ type: "new_battle", battleId: 93, wave: 2, players: [tp("A", 1, 3, buffs)], monsters: [monster("Imp", 500)] }, 204500);
+    const A = tm.snapshot(204500).players.A, row = A.abilities["/abilities/elemental_affinity"];
+    assert.equal(row.casts, 1, "the cast is counted once, from its own message");
+    assert.equal(row.gapCasts, undefined, "and not again from the buff at the next wave");
+    assert.deepEqual(A.gap, { waves: 1, actions: 1, casts: {} });
+    // A cast of the same ability a cooldown later, with no message of its own, is still named.
+    tu({ 0: { cHP: 1000, atkCounter: 4, isAutoAtk: true, int: 1500e6 } }, { 0: { cHP: 0, dmgCounter: 1 } }, 226000);
+    const later = { x: { uniqueHrid: "/buff_uniques/affinity", startTime: new Date(227000).toISOString(), duration: 20e9 } };
+    tm.newBattle({ type: "new_battle", battleId: 93, wave: 3, players: [tp("A", 1, 6, later)], monsters: [monster("Imp", 500)] }, 229000);
+    const A2 = tm.snapshot(229000).players.A;
+    assert.equal(A2.abilities["/abilities/elemental_affinity"].casts, 2);
+    assert.equal(A2.abilities["/abilities/elemental_affinity"].gapCasts, 1, "a buff that started well after the last counted cast is a new one");
+}
 // 0.2.31: every player acting in one message counts a use; a wave's fighting and transition; actions between waves,
 // a cast named from a buff that started in the gap; first actions; a parry whose counter hit a thorny monster; the log.
 {
