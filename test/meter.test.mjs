@@ -365,15 +365,38 @@ if (capture) {
     tm.newBattle({ type: "new_battle", battleId: 93, wave: 2, players: [tp("A", 1, 3, buffs)], monsters: [monster("Imp", 500)] }, 204500);
     const A = tm.snapshot(204500).players.A, row = A.abilities["/abilities/elemental_affinity"];
     assert.equal(row.casts, 1, "the cast is counted once, from its own message");
-    assert.equal(row.gapCasts, undefined, "and not again from the buff at the next wave");
-    assert.deepEqual(A.gap, { waves: 1, actions: 1, casts: {} });
+    assert.equal(row.gapCasts, 1, "as a cast between waves (0.2.35: it came after the last kill), and not again from the buff at the next wave");
+    assert.deepEqual(A.gap, { waves: 1, actions: 1, casts: { "/abilities/elemental_affinity": 1 } }, "the one the new wave adds to the counter is not an action");
     // A cast of the same ability a cooldown later, with no message of its own, is still named.
     tu({ 0: { cHP: 1000, atkCounter: 4, isAutoAtk: true, int: 1500e6 } }, { 0: { cHP: 0, dmgCounter: 1 } }, 226000);
     const later = { x: { uniqueHrid: "/buff_uniques/affinity", startTime: new Date(227000).toISOString(), duration: 20e9 } };
     tm.newBattle({ type: "new_battle", battleId: 93, wave: 3, players: [tp("A", 1, 6, later)], monsters: [monster("Imp", 500)] }, 229000);
     const A2 = tm.snapshot(229000).players.A;
     assert.equal(A2.abilities["/abilities/elemental_affinity"].casts, 2);
-    assert.equal(A2.abilities["/abilities/elemental_affinity"].gapCasts, 1, "a buff that started well after the last counted cast is a new one");
+    assert.equal(A2.abilities["/abilities/elemental_affinity"].gapCasts, 2, "a buff that started well after the last counted cast is a new one");
+    assert.equal(A2.gap.actions, 2, "the counter rose 2 at the new wave: the wave's own one, and that cast");
+}
+// 0.2.35: what the players do after a wave's last kill is counted between waves from the game's own messages (a mage's
+// cast at nothing sends one; another player's swings at nothing ride along in it), the new wave's own +1 on the counter
+// is not an action, and a swing that ended after the kill is out of the swing timing.
+{
+    const tp = (name, id, atk) => ({ isPlayer: true, character: { id, name }, name, currentHitpoints: 1000, maxHitpoints: 1000, currentManapoints: 1000, maxManapoints: 1000, attackAttemptCounter: atk, damageSplatCounter: 0, preparingAbilityHrid: name === "M" ? "/abilities/water_strike" : "", isPreparingAutoAttack: name !== "M", combatDetails: { combatStats: {} }, combatAbilities: name === "M" ? [{ abilityHrid: "/abilities/water_strike", level: 10 }] : [] });
+    const tm = createMeter({ ability: () => null, buffSource: () => null });
+    tm.newBattle({ type: "new_battle", battleId: 94, wave: 1, players: [tp("M", 1, 0), tp("W", 2, 0)], monsters: [monster("Imp", 500)] }, 300000);
+    const tu = (pMap, mMap, at) => tm.update({ type: "battle_updated", battleId: 94, pMap, mMap }, at);
+    tu({ 1: { cHP: 1000, atkCounter: 1, isAutoAtk: true, int: 1500e6 } }, { 0: { cHP: 300, dmgCounter: 1 } }, 301500);
+    // On time, and the kill.
+    tu({ 1: { cHP: 1000, atkCounter: 2, isAutoAtk: true, int: 1500e6 } }, { 0: { cHP: 0, dmgCounter: 2 } }, 303000);
+    // After the kill: the mage casts at nothing with a message of its own, in which W's two swings at nothing show.
+    tu({ 0: { cHP: 1000, cMP: 990, atkCounter: 1, abilityHrid: "/abilities/water_strike", int: 1800e6 }, 1: { cHP: 1000, atkCounter: 4, isAutoAtk: true, int: 1500e6 } }, {}, 304900);
+    tm.newBattle({ type: "new_battle", battleId: 94, wave: 2, players: [tp("M", 1, 2), tp("W", 2, 6)], monsters: [monster("Imp", 500)] }, 306000);
+    const s = tm.snapshot(306000), M = s.players.M, Wp = s.players.W;
+    assert.deepEqual(M.gap, { waves: 1, actions: 1, casts: { "/abilities/water_strike": 1 } }, "the mage's cast at nothing, from its message; the wave's own +1 is not one");
+    assert.equal(M.abilities["/abilities/water_strike"].casts, 1); assert.equal(M.abilities["/abilities/water_strike"].gapCasts, 1);
+    assert.deepEqual(Wp.gap, { waves: 1, actions: 3, casts: { auto: 1 } }, "two swings shown in the mage's message and one more no message showed");
+    assert.equal(Wp.abilities.auto.casts, 3); assert.equal(Wp.abilities.auto.gapCasts, 1);
+    assert.equal(Wp.timing.sw[0], 1, "the swing reported after the kill is not in the swing timing"); assert.equal(Wp.timing.sw[1], 0, "and the one before it was on time");
+    console.log("between waves from the game's messages: ok");
 }
 // 0.2.31: every player acting in one message counts a use; a wave's fighting and transition; actions between waves,
 // a cast named from a buff that started in the gap; first actions; a parry whose counter hit a thorny monster; the log.
@@ -400,7 +423,7 @@ if (capture) {
     assert.equal(B.abilities.auto.casts, 1, "and B's");
     assert.equal(s.fightMs, 3300, "wave 1 fought from its start to the last kill");
     assert.equal(s.gapMs, 3000, "then waited for the next wave");
-    assert.deepEqual(A.gap, { waves: 1, actions: 2, casts: { "/abilities/water_strike": 1 } });
+    assert.deepEqual(A.gap, { waves: 1, actions: 1, casts: { "/abilities/water_strike": 1 } }, "0.2.35: the counter rose 2, one of them the new wave's own");
     assert.equal(A.abilities["/abilities/water_strike"].gapCasts, 1);
     assert.equal(B.gap.actions, 0);
     assert.equal(A.timing.fa[0], 1); assert.equal(A.timing.fa[1], 300, "first auto 300 ms after the wave began");

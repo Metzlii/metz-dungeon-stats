@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.34
+// @version      0.2.35
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.34";
+    const VERSION = "0.2.35";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-03.3";
+    const BUILD = "2026-12-03.4";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1087,14 +1087,16 @@
         // auto-to-auto gap against the game's own interval for that action (`int` in the message). Histograms in 100 ms
         // (first actions, 0-5 s) and 10 ms (gap less interval, -100..+300 ms) bins.
         const T_FIRST = 50, T_SWING = 40;
-        function timingStep(s, used, u, at, steps) {
+        function timingStep(s, used, u, at, steps, late) {
             const pl = cur && cur.players[s.name]; if (!pl || !battle) return;
             const tm = pl.timing || (pl.timing = { fa: [0, 0, Infinity], fc: [0, 0, Infinity], fah: new Array(T_FIRST).fill(0), fch: new Array(T_FIRST).fill(0), sw: [0, 0, 0], swh: new Array(T_SWING).fill(0) });
             const auto = used === "auto", since = at - battle.startAt;
             const first = (arr, hist) => { arr[0]++; arr[1] += since; arr[2] = Math.min(arr[2], since); hist[Math.max(0, Math.min(T_FIRST - 1, Math.floor(since / 100)))]++; };
             if (auto && !s.seenAuto) { s.seenAuto = true; first(tm.fa, tm.fah); }
             if (!auto && !s.seenCast) { s.seenCast = true; first(tm.fc, tm.fch); }
-            if (auto && steps === 1 && s.lastAct && s.lastAct.auto && s.lastAct.int > 0) {
+            // 0.2.35: not a swing that ended after the wave's last kill. Those are reported late, inside another player's
+            // message (7-8% of the gaps in the operator's 9.5 h session, which put the average 90-100 ms over a middle of 0).
+            if (auto && steps === 1 && !late && s.lastAct && s.lastAct.auto && s.lastAct.int > 0) {
                 const dev = at - s.lastAct.at - s.lastAct.int;
                 if (dev > -1000 && dev < 5000) { tm.sw[0]++; tm.sw[1] += dev; tm.sw[2] += Math.abs(dev); tm.swh[Math.max(0, Math.min(T_SWING - 1, Math.floor((dev + 100) / 10)))]++; }
             }
@@ -1217,11 +1219,15 @@
                 // so the wave's last message is often a buff cast itself, already counted when it came. A buff that
                 // started no later than a second after this player's last counted cast of that ability is that cast
                 // (operator's 9.5 h session, 2026-12-03: 98 Elemental Affinity casts had been counted twice).
+                // 0.2.35: the new wave itself adds one to every living player's counter (recorded messages, 123 waves: the
+                // mages' jump was 1 every time while each of their 1.5-1.75 casts at nothing had come with a message; the
+                // others' was 1 or 2, never 0), so that one is not an action. What is left is what no message showed.
                 const prev = prevB && prevB.p.find(x => x.name === u.name);
                 if (prev) {
                     const d = u.atk - prev.atk;
                     if (d >= 0 && d < 100) {
-                        const g = p.gap || (p.gap = { waves: 0, actions: 0, casts: {} }); g.waves++; g.actions += d;
+                        const quiet = Math.max(0, d - 1);
+                        const g = p.gap || (p.gap = { waves: 0, actions: 0, casts: {} }); g.waves++; g.actions += quiet;
                         const named = new Set();
                         for (const b of Object.values(raw.combatBuffMap || {})) {
                             if (!b || !b.uniqueHrid) continue;
@@ -1230,7 +1236,7 @@
                             const counted = prev.castAt && prev.castAt[src]; if (counted != null && t0 <= counted + 1000) continue;
                             named.add(src);
                         }
-                        for (const src of [...named].slice(0, d)) { g.casts[src] = (g.casts[src] || 0) + 1; const row = abilityRow(p, src); row.casts++; row.gapCasts = (row.gapCasts || 0) + 1; p.casts++; }
+                        for (const src of [...named].slice(0, quiet)) { g.casts[src] = (g.casts[src] || 0) + 1; const row = abilityRow(p, src); row.casts++; row.gapCasts = (row.gapCasts || 0) + 1; p.casts++; }
                     }
                 }
             }
@@ -1241,6 +1247,9 @@
             if (!battle || !cur || m.battleId !== cur.battleId) return false;
             const prevAt = battle.lastAt;
             battle.lastAt = at; cur.lastAt = at;
+            // 0.2.35: every monster of the wave was already dead before this message, so what the players do in it is
+            // done between waves, at nothing.
+            const afterKill = !!battle.clearAt;
             // Low HP time (2026-12-02, ZONE-185: the game has the simulator's damage taken and healing per hour and twice
             // its deaths, so where the HP bar sits is the comparison): the time since the last message, credited by the HP
             // each living player held in it, overall and per wave. Capped at 15 s a gap like the other timers.
@@ -1272,7 +1281,7 @@
                 const isCrit = crit !== s.crit && crit > s.dmg && crit <= dmg;
                 const e = { s, side, dcrit: crit - s.crit, isCrit, dhp: hp - s.hp, dmp: side === "p" ? mp - (Number(s.mp) || 0) : 0, datk: atk - s.atk, ddmg: dmg - s.dmg, used: s.prep, newly };
                 ch.push(e);
-                if (side === "p" && e.datk > 0) timingStep(s, s.prep, u, at, e.datk);
+                if (side === "p" && e.datk > 0) timingStep(s, s.prep, u, at, e.datk, afterKill);
                 // A cast dropped (0.2.31): the card moves off a spell with no action taken (a stun, a silence, a cast
                 // cancelled), counted per spell.
                 if (side === "p" && !(e.datk > 0) && s.prep !== "auto" && ("isAutoAtk" in u || "abilityHrid" in u)) {
@@ -1303,7 +1312,10 @@
             const actor = pa.length === 1 ? pa[0] : null;
             // Every player who acted counts a use (0.2.31: only a lone actor did; a wave starts with everyone acting in one
             // message, which lost about 4% of auto attacks and most auras recast as a wave began).
-            for (const e of pa) { const row = abilityRow(P(e), e.used); row.casts++; P(e).casts++; (e.s.castAt || (e.s.castAt = {}))[e.used] = at; }
+            // 0.2.35: after the wave's last kill the use is also a between-waves one, by what it was. The counter's whole
+            // rise is taken there (a swing at nothing sends no message of its own and can ride along two at a time).
+            for (const e of pa) { const pl = P(e), row = abilityRow(pl, e.used); row.casts++; pl.casts++; (e.s.castAt || (e.s.castAt = {}))[e.used] = at;
+                if (afterKill) { row.gapCasts = (row.gapCasts || 0) + 1; const g = pl.gap || (pl.gap = { waves: 0, actions: 0, casts: {} }); g.actions += e.datk; g.casts[e.used] = (g.casts[e.used] || 0) + 1; } }
             // Overkill banked by the kills of earlier actions is what this action's first landed hit carries.
             if (actor && Number(actor.s.cs.overkill) > 0) { const o = okOf(actor.s.name); o.store += o.gained; o.gained = 0; }
             let okFirst = true, echoed = false;
@@ -1737,13 +1749,20 @@
     }
     // A lab frame cut to the counters (operator, 2026-11-28: the full messages were far too large to send): per unit,
     // HP, attack, damage-number and crit counters and what it prepares; a wave start adds each unit's name and hrid.
+    // A unit's numbers other than 0, one level down (combatDetails holds combatStats).
+    function labNums(o) { const out = {}; for (const [k, v] of Object.entries(o || {})) { if (typeof v === "number") { if (v) out[k] = v; } else if (v && typeof v === "object" && !Array.isArray(v)) { const inner = {}; for (const [k2, v2] of Object.entries(v)) if (typeof v2 === "number" && v2) inner[k2] = v2; if (Object.keys(inner).length) out[k] = inner; } } return out; }
     function trimLabFrame(type, m) {
-        const keep = ["cHP", "atkCounter", "dmgCounter", "critCounter", "isAutoAtk", "abilityHrid", "isBlinded", "isStunned", "isSilenced"];
+        const keep = ["cHP", "cMP", "int", "atkCounter", "dmgCounter", "critCounter", "isAutoAtk", "abilityHrid", "isBlinded", "isStunned", "isSilenced"];
         const cut = map => Object.fromEntries(Object.entries(map || {}).map(([k, u]) => [k, Object.fromEntries(Object.entries(u || {}).filter(([f]) => keep.includes(f)))]));
         if (m && m.compact) return m;
         if (type === "battle_updated") return { type, compact: true, pMap: cut(m.pMap), mMap: cut(m.mMap) };
         const unit = (u, isPlayer) => ({ name: isPlayer ? (u.character && u.character.name) || u.name : u.name, hrid: u.hrid || null, hp: u.currentHitpoints, atk: u.attackAttemptCounter, dmg: u.damageSplatCounter, crit: u.criticalDamageSplatCounter,
-            prep: u.isPreparingAutoAttack ? "auto" : u.preparingAbilityHrid || "", critRate: u.combatDetails && u.combatDetails.combatStats ? u.combatDetails.combatStats.criticalRate : null });
+            prep: u.isPreparingAutoAttack ? "auto" : u.preparingAbilityHrid || "", critRate: u.combatDetails && u.combatDetails.combatStats ? u.combatDetails.combatStats.criticalRate : null,
+            // 0.2.35: what sets a hit's size, for checking a simulator hit by hit: the unit's stats other than 0 and the
+            // buffs with an end on it as the wave starts (the lasting ones are in the stats already): about 3 KB a
+            // player, once a wave.
+            max: u.maxHitpoints, mp: u.currentManapoints, int: u.attackOrCastInterval, stats: labNums(u.combatDetails), abil: (u.combatAbilities || []).filter(a => a && a.abilityHrid).map(a => [a.abilityHrid, a.level]),
+            buffs: Object.values(u.combatBuffMap || {}).filter(b => b && b.uniqueHrid && b.duration > 0).map(b => [String(b.uniqueHrid).split("/").pop(), String(b.typeHrid || "").split("/").pop(), b.ratioBoost || 0, b.flatBoost || 0, Date.parse(b.startTime) || 0, Math.round(b.duration / 1e6)]) });
         return { type, compact: true, battleId: m.battleId, wave: m.wave, players: (m.players || []).map(u => unit(u || {}, true)), monsters: (m.monsters || []).map(u => unit(u || {}, false)) };
     }
     const FRAME_RULES = [
@@ -6294,7 +6313,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const addTot = Object.values(addBy).reduce((x, v) => x + v, 0), prevBy = a.preventedBy || {};
                 sumAdd += addTot; sumPrev += num(a.prevented);
                 const who = [...new Set([...Object.keys(addBy), ...Object.keys(prevBy)])].map(nm => [nm, addBy[nm] || 0, prevBy[nm] || 0]).filter(x => x[1] > 0 || x[2] > 0).sort((x, y) => (y[1] + y[2]) - (x[1] + x[2])), id = `abilities|${k}`, isOpen = who.length > 0 && metSubs.has(id);
-                const main = `<tr${who.length ? ` class="mds-subhead${isOpen ? " open" : ""}" data-sub="${esc(id)}" title="${esc(t("Click for which players it was for"))}"` : ""}><td translate="no">${meterKeyIcon(k)}${esc(meterKeyName(k))}</td><td class="n">${fmtN(a.dmg)}</td><td class="n">${pct1(a.dmg, p.dealt)}</td><td class="n">${fmtInt(Math.round(a.dmg / secs))}</td><td class="n"${a.gapCasts ? ` title="${esc(t("{n} of them between waves, seen from the buff they started", { n: a.gapCasts }))}"` : ""}>${a.casts || "–"}</td><td class="n">${a.hits || 0}</td><td class="n">${a.misses || 0}</td><td class="n">${(a.hits || 0) + (a.misses || 0) > 0 ? pct1(a.hits || 0, (a.hits || 0) + (a.misses || 0)) : "–"}</td><td class="n">${a.critable > 0 ? pct1(a.crits || 0, a.critable) : "–"}</td><td class="n">${a.heal ? fmtN(a.heal) : "–"}</td><td class="n">${upOf(k)}</td><td class="n">${addTot > 0 ? `≈ ${fmtN(addTot)}` : "–"}</td><td class="n">${addTot > 0 ? `≈ ${fmtInt(Math.round(addTot / secs))}` : "–"}</td><td class="n">${a.prevented > 0 ? `≈ ${fmtN(a.prevented)}` : "–"}</td></tr>`;
+                const main = `<tr${who.length ? ` class="mds-subhead${isOpen ? " open" : ""}" data-sub="${esc(id)}" title="${esc(t("Click for which players it was for"))}"` : ""}><td translate="no">${meterKeyIcon(k)}${esc(meterKeyName(k))}</td><td class="n">${fmtN(a.dmg)}</td><td class="n">${pct1(a.dmg, p.dealt)}</td><td class="n">${fmtInt(Math.round(a.dmg / secs))}</td><td class="n"${a.gapCasts ? ` title="${esc(t("{n} of them between waves, where they hit nothing", { n: a.gapCasts }))}"` : ""}>${a.casts || "–"}</td><td class="n">${a.hits || 0}</td><td class="n">${a.misses || 0}</td><td class="n">${(a.hits || 0) + (a.misses || 0) > 0 ? pct1(a.hits || 0, (a.hits || 0) + (a.misses || 0)) : "–"}</td><td class="n">${a.critable > 0 ? pct1(a.crits || 0, a.critable) : "–"}</td><td class="n">${a.heal ? fmtN(a.heal) : "–"}</td><td class="n">${upOf(k)}</td><td class="n">${addTot > 0 ? `≈ ${fmtN(addTot)}` : "–"}</td><td class="n">${addTot > 0 ? `≈ ${fmtInt(Math.round(addTot / secs))}` : "–"}</td><td class="n">${a.prevented > 0 ? `≈ ${fmtN(a.prevented)}` : "–"}</td></tr>`;
                 return isOpen ? main + who.map(([name, v, pv]) => `<tr class="mds-subrow"><td translate="no">${esc(name)}</td>${"<td></td>".repeat(10)}<td class="n">${v > 0 ? `≈ ${fmtN(v)}` : "–"}</td><td class="n">${v > 0 ? `≈ ${fmtInt(Math.round(v / secs))}` : "–"}</td><td class="n">${pv > 0 ? `≈ ${fmtN(pv)}` : "–"}</td></tr>`).join("") : main;
             }).concat(drinkRow());
             const totAb = abs.filter(([k]) => !TALISMAN_ROWS[k]).reduce((x, [, r]) => ({ uses: x.uses + num(r.casts), hits: x.hits + num(r.hits), misses: x.misses + num(r.misses), heal: x.heal + num(r.heal) }), { uses: 0, hits: 0, misses: 0, heal: 0 });
@@ -6366,7 +6385,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 }
                 if (g && num(g.waves)) {
                     const named = Object.entries(g.casts || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${meterKeyName(k)} ${v}`).join(", ");
-                    rows.push(`<tr title="${esc(t("The attack counter carries on between waves, where the game sends nothing: its jump is what this player did there. A cast is named when one of their own abilities has a buff that started in that time"))}"><td>${esc(t("Actions between waves"))}</td><td class="n">${esc(t("{n} a wave", { n: (num(g.actions) / num(g.waves)).toFixed(2) }))}</td><td class="n" colspan="2" translate="no">${esc(named || "–")}</td><td class="n">${num(g.waves).toLocaleString()}</td></tr>`);
+                    rows.push(`<tr title="${esc(t("What this player did after a wave's last monster died and before the next wave began; these actions hit nothing. Counted from the game's messages, plus the attack counter's rise where it sent none. The one the new wave itself adds is left out"))}"><td>${esc(t("Actions between waves"))}</td><td class="n">${esc(t("{n} a wave", { n: (num(g.actions) / num(g.waves)).toFixed(2) }))}</td><td class="n" colspan="2" translate="no">${esc(named || "–")}</td><td class="n">${num(g.waves).toLocaleString()}</td></tr>`);
                 }
                 if (intr && Object.keys(intr).length) rows.push(`<tr title="${esc(t("The card moved off a spell with no action taken: a stun, a silence or a cast cancelled"))}"><td>${esc(t("Casts dropped"))}</td><td class="n" colspan="3" translate="no">${esc(Object.entries(intr).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${meterKeyName(k)} ${v}`).join(", "))}</td><td class="n">${Object.values(intr).reduce((a, v) => a + num(v), 0)}</td></tr>`);
                 if (!rows.length) return "";
@@ -7237,13 +7256,18 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const [events, runs, xp, meta] = await Promise.all([state.record.getAll("events", "at"), state.record.getAll("runs"), state.record.getAll("xp"), state.record.getAll("meta")]);
         download(`metz-dungeon-stats-${(state.characterName || state.characterId || "character").replace(/[^\w-]+/g, "_")}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/1", version: VERSION, exportedAt: serverNow(), device: DEVICE, character: { id: state.characterId, name: state.characterName }, meta: meta.filter(r => r.key !== "ledger"), events, runs, xp }, null, 1));
     }
-    // The lab's frames alone, the latest 3,000, compact (operator, 2026-11-28: small enough to send).
+    // The lab's frames alone, compact (operator, 2026-11-28: small enough to send). 0.2.35: every one kept, about two
+    // hours of a dungeon, packed with gzip where the browser can (the latest 3,000 were nine minutes of one).
     async function labExportFrames() {
         if (!state.record) return;
         await state.record.flush();
-        const frames = (await state.record.getAll("frames")).filter(f => f && (f.rule === "lab-battle" || f.type === "lab_mark")).sort((x, y) => (x.at || 0) - (y.at || 0)).slice(-3000)
+        const frames = (await state.record.getAll("frames")).filter(f => f && (f.rule === "lab-battle" || f.type === "lab_mark")).sort((x, y) => (x.at || 0) - (y.at || 0))
             .map(f => (f.type === "lab_mark" ? f : { ...f, body: trimLabFrame(f.type, f.body) }));
-        download(`metz-lab-frames-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats-lab-frames/1", version: VERSION, build: BUILD, exportedAt: serverNow(), gameVersion: ref.version, frames }));
+        const text = JSON.stringify({ schema: "metz-dungeon-stats-lab-frames/2", version: VERSION, build: BUILD, exportedAt: serverNow(), gameVersion: ref.version, frames });
+        let name = `metz-lab-frames-${stamp()}.json`, blob = null;
+        if (typeof CompressionStream === "function") { try { blob = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob(); name += ".gz"; } catch (_e) { blob = null; } }
+        if (!blob) { download(name, text); return; }
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     }
     function testsetAdd(type, m, text) {
         const T = TESTSET;
