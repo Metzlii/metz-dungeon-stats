@@ -46,7 +46,7 @@
     const VERSION = "0.2.36";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-03.5";
+    const BUILD = "2026-12-03.6";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -2435,6 +2435,26 @@
     // stats (combatStats), so for them a changed stat is recorded instead -- leaving out any stat a buff running at
     // either moment acts on (in a capture of 67 waves the only stats that moved were ones with such a buff).
     const LOADOUT_KEY = "mds-loadouts-v1";
+    // Worn task badges (0.2.36, operator 2026-12-03: "stats should have access to party profiles"). A profile the game
+    // sends (profile_shared: opened by hand, or by the helper collecting the party) carries every worn item with its
+    // enhancement level, so the badge of the Task Badge row is the one the player wears, not a reading of its value.
+    // Kept per browser by name, the newest 60. Our own comes from our own equipment.
+    const BADGE_KEY = "mds-badges-v1", isBadge = h => /_task_badge$/.test(String(h || ""));
+    let badgeMap = null;
+    const badgesAll = () => { if (!badgeMap) { try { badgeMap = JSON.parse(localStorage.getItem(BADGE_KEY) || "{}") || {}; } catch (_e) { badgeMap = {}; } } return badgeMap; };
+    function noteProfileBadge(m) {
+        const p = (m && m.profile) || {}, name = (p.sharableCharacter || {}).name, worn = p.wearableItemMap;
+        if (!name || !worn || typeof worn !== "object" || !Object.keys(worn).length) return; // a profile with its equipment hidden says nothing
+        const it = Object.values(worn).find(r => r && isBadge(r.itemHrid)), all = badgesAll();
+        all[name] = { item: it ? it.itemHrid : null, lvl: it ? Number(it.enhancementLevel) || 0 : 0, at: serverNow() };
+        const names = Object.keys(all); if (names.length > 60) for (const n of names.sort((a, b) => all[a].at - all[b].at).slice(0, names.length - 60)) delete all[n];
+        try { localStorage.setItem(BADGE_KEY, JSON.stringify(all)); } catch (_e) { /* kept for this page */ }
+    }
+    function wornBadge(name) {
+        if (!name) return null;
+        if (name === state.characterName) { for (const r of state.inventory.values()) if (r.itemLocationHrid && r.itemLocationHrid !== INV && r.count > 0 && isBadge(r.itemHrid)) return { item: r.itemHrid, lvl: r.enhancementLevel || 0 }; }
+        const b = badgesAll()[name]; return b && b.item ? b : null;
+    }
     function loadoutOf(u, me) {
         const cons = u.combatConsumables || [], camel = h => String(h || "").split("/").pop().replace(/_(\w)/g, (_x, c) => c.toUpperCase()).toLowerCase();
         const snap = { dc: Number(((u.combatDetails || {}).combatStats || {}).drinkConcentration) || 0, abilities: (u.combatAbilities || []).filter(a => a && a.abilityHrid).map(a => a.abilityHrid), food: [0, 1, 2].map(i => (cons[i] && cons[i].itemHrid) || null), drink: [3, 4, 5].map(i => (cons[i] && cons[i].itemHrid) || null) };
@@ -3992,6 +4012,7 @@
             switch (type) {
                 case "new_battle": onNewBattle(m); try { noteClasses(m); } catch (error) { warn("classes", error); } try { trackPartyCons(m); trackPartyXp(m); } catch (error) { warn("party consumables", error); } try { trackLoadouts(m); } catch (error) { warn("change log", error); } meterOnNewBattle(m); break;
                 case "battle_updated": meterOnUpdate(m); break;
+                case "profile_shared": try { noteProfileBadge(m); } catch (error) { warn("profile badge", error); } break;
                 case "talismans_updated": try { noteTalismanRolls(m); } catch (error) { warn("talisman rolls", error); } try { noteTalismanSpend(m); } catch (error) { warn("talisman spend", error); } talismans.update(m.endCharacterTalismans, m.deletedTalismanIds); break;
                 case "new_guild_battle": try { noteTrialPlayers(m); } catch (error) { warn("trial players", error); } break;
                 case "guild_battle_updated": try { noteTrialCasts(m); } catch (error) { warn("trial casts", error); } break;
@@ -6351,7 +6372,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const rows = players.map(p => {
                 const isOpen = expanded.has(p.name), me = p.name === state.characterName;
                 const main = `<tr class="mds-mrow${isOpen ? " open" : ""}${me ? " mds-me" : ""}" data-player="${esc(p.name)}" title="${esc(t("Click for {name}'s abilities", { name: p.name }))}"><td class="mds-mname${oomShown(p, secs) ? " mds-oom" : ""}" translate="no"${oomShown(p, secs) ? ` data-mds-tip="${esc(oomText(p, secs))}"` : ""}>${esc(p.name)}</td>${cols.map(c => c.cell(p, ctx)).join("")}</tr>`;
-                return isOpen ? `${main}<tr class="mds-mdetail"><td colspan="${cols.length + 1}">${meterDetail(p, secs, s)}</td></tr>` : main;
+                return isOpen ? `${main}<tr class="mds-mdetail"><td colspan="${cols.length + 1}">${meterDetail(p, secs, s, p.name)}</td></tr>` : main;
             }).join("");
             const wd = k => { const w = Number(meterCols.widths[k]); return w >= 30 ? ` style="width:${w}px;min-width:${w}px;max-width:${w}px"` : ""; }, grip = `<i class="mds-colrz" title="${esc(t("Drag to set this column's width; double-click for automatic"))}"></i>`;
             // The total line (operator, 2026-11-24). Ctrl+click one of its figures: that column for every player, highest
@@ -6368,7 +6389,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const healSubIcon = k => (/^food:/.test(k) ? icon(k.slice(5)) : "");
         // Which source rows are open (damage taken from X, healed by Y): kept so a redraw keeps them.
         const metSubs = new Set();
-        function meterDetail(p, secs, s) {
+        function meterDetail(p, secs, s, who) {
             const abs = Object.entries(p.abilities || {}).sort((a, b) => (b[1].dmg - a[1].dmg) || (b[1].heal - a[1].heal) || (b[1].casts - a[1].casts));
             // Uptime of the buff or debuff an ability gives (operator, 2026-11-23: a column here, not a section of its
             // own): the joined windows of its buffs on this player over the fight, a window still running counted to
@@ -6394,16 +6415,26 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             };
             // The task badge (0.2.36, operator: "Task Badge" with a per monster breakdown and eDPS): what its damage
             // bonus added on this player's task monsters, open on a click into one row per monster. Hits = the hits it
-            // applied to. The badge's tier is read from its value where it is one of the game's (base x enhancement,
-            // an accessory's bonus counting five times): another player's equipment is not in the game's messages.
+            // applied to. The badge is the one the player wears: from their profile once the game has sent it, our own
+            // from our own equipment (wornBadge), as long as it gives the Task Damage the battle shows (a profile can
+            // be older than the badge). With no profile, or one that no longer fits, the tier is read from the value
+            // (base x enhancement, an accessory's bonus counting five times). That reading is a fallback: an Advanced
+            // +4 and a Basic +12 are the same 14.6%, as are Advanced +5 and Basic +13, and the higher tier is taken.
             const ENH = [0, 1, 2.1, 3.3, 4.6, 6, 7.5, 9.1, 10.8, 12.6, 14.5, 16.7, 19.2, 22, 25.1, 28.5, 32.2, 36.2, 40.5, 45.1, 50];
-            const badgeIcon = v => { const base = { expert: 0.15, advanced: 0.1, basic: 0.05 }, tier = Object.keys(base).find(x => ENH.some(e => Math.abs((v / base[x] - 1) * 10 - e) < 1e-3)) || (v >= 0.15 ? "expert" : v >= 0.1 ? "advanced" : "basic"); return icon(`/items/${tier}_task_badge`); };
+            const BADGE_BASE = { expert: 0.15, advanced: 0.1, basic: 0.05 };
+            const badgeOf = v => {
+                const b = wornBadge(who), base = b && BADGE_BASE[b.item.split("/").pop().replace(/_task_badge$/, "")];
+                if (b && (!base || ENH[b.lvl] == null || Math.abs(base * (1 + ENH[b.lvl] / 10) - v) < 1e-4)) return { item: b.item, lvl: b.lvl, worn: true };
+                const tier = Object.keys(BADGE_BASE).find(x => ENH.some(e => Math.abs((v / BADGE_BASE[x] - 1) * 10 - e) < 1e-3)) || (v >= 0.15 ? "expert" : v >= 0.1 ? "advanced" : "basic");
+                return { item: `/items/${tier}_task_badge`, lvl: 0, worn: false };
+            };
             const badgeRow = a => {
                 const by = a.byMon || {}, cnt = a.byMonN || {}, mon = (s && s.monsters) || {}, list = Object.keys(by).filter(m => by[m] > 0).sort((x, y) => by[y] - by[x]), tot = list.reduce((x, m) => x + by[m], 0);
                 if (!(tot > 0)) return "";
                 sumAdd += tot;
                 const id = "abilities|taskDamage", isOpen = metSubs.has(id), dash = `<td class="n">–</td>`, hits = m => `<td class="n">${num(cnt[m]).toLocaleString()}</td>`;
-                const main = `<tr class="mds-subhead${isOpen ? " open" : ""}" data-sub="${id}" title="${esc(t("What the task badge added on this player's task monsters (+{pct} damage). A critical hit has no roll, so a monster counts as a task once two of them land that much above the plain figure. Click for each monster", { pct: p.taskDmg > 0 ? `${+(p.taskDmg * 100).toFixed(2)}%` : "?" }))}"><td>${badgeIcon(num(p.taskDmg))}${esc(t("Task Badge"))}</td>${dash.repeat(4)}<td class="n">${list.reduce((x, m) => x + num(cnt[m]), 0).toLocaleString()}</td>${dash.repeat(5)}${tail({ add: tot, prev: 0 })}</tr>`;
+                const badge = badgeOf(num(p.taskDmg));
+                const main = `<tr class="mds-subhead${isOpen ? " open" : ""}" data-sub="${id}" title="${badge.worn ? esc(`${itemName(badge.item)}${badge.lvl ? ` +${badge.lvl}` : ""}`) + "&#10;" : ""}${esc(t("What the task badge added on this player's task monsters (+{pct} damage). A critical hit has no roll, so a monster counts as a task once two of them land that much above the plain figure. Click for each monster", { pct: p.taskDmg > 0 ? `${+(p.taskDmg * 100).toFixed(2)}%` : "?" }))}"><td>${icon(badge.item)}${esc(t("Task Badge"))}</td>${dash.repeat(4)}<td class="n">${list.reduce((x, m) => x + num(cnt[m]), 0).toLocaleString()}</td>${dash.repeat(5)}${tail({ add: tot, prev: 0 })}</tr>`;
                 return isOpen ? main + list.map(m => `<tr class="mds-subrow"><td translate="no">${monsterIcon(mon[m])}${esc(mon[m] ? gameName("monsterNames", mon[m], m) : m)}</td>${"<td></td>".repeat(4)}${hits(m)}${"<td></td>".repeat(5)}${tail({ add: by[m], prev: 0 })}</tr>`).join("") : main;
             };
             // The total line (operator, 2026-11-23): it stays under the rows however they are sorted.
@@ -6704,7 +6735,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
             const p = s && s.players && s.players[bmPopName], secs = sessSecs(s), total = sessTotal(s);
             const sub = p ? fixSlots(esc(t("{dmg} damage · {share} of the party · {dps} DPS · {taken} taken · {healed} healed", { dmg: "\u00011\u0001", share: "\u00012\u0001", dps: "\u00013\u0001", taken: "\u00014\u0001", healed: "\u00015\u0001" })), [[fmtN(p.dealt), 6.2], [pct1(p.dealt, total), 5.2], [fmtInt(Math.round(p.dealt / secs)), 5.2], [fmtN(p.taken), 5.4], [fmtN(p.healed), 5.4]]) + esc(p.deaths ? " · " + t(p.deaths === 1 ? "{n} death" : "{n} deaths", { n: p.deaths }) : "") : "";
-            const html = `<div class="mds-pop-card" role="dialog" aria-label="${esc(bmPopName)}'s damage" style="transform:translate(${bmPopPos.x}px,${bmPopPos.y}px);${bmPopSize.w ? `width:${bmPopSize.w};` : ""}${bmPopSize.h ? `height:${bmPopSize.h};` : ""}"><div class="mds-pop-head"><strong translate="no">${esc(bmPopName)}</strong><small>${sub}</small><button type="button" data-pop="close" title="Close (Esc)">×</button></div>${p ? meterDetail(p, secs, s) : `<p>Nothing for ${esc(bmPopName)} in this session.</p>`}</div>`;
+            const html = `<div class="mds-pop-card" role="dialog" aria-label="${esc(bmPopName)}'s damage" style="transform:translate(${bmPopPos.x}px,${bmPopPos.y}px);${bmPopSize.w ? `width:${bmPopSize.w};` : ""}${bmPopSize.h ? `height:${bmPopSize.h};` : ""}"><div class="mds-pop-head"><strong translate="no">${esc(bmPopName)}</strong><small>${sub}</small><button type="button" data-pop="close" title="Close (Esc)">×</button></div>${p ? meterDetail(p, secs, s, bmPopName) : `<p>Nothing for ${esc(bmPopName)} in this session.</p>`}</div>`;
             if (html !== bmPopHtml) { morph(bmPop, html); bmPopHtml = html; localize(bmPop); }
             bmPop.hidden = false;
             popObserve(bmPop.querySelector(".mds-pop-card"));
