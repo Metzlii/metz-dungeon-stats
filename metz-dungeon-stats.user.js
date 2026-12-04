@@ -46,7 +46,7 @@
     const VERSION = "0.2.36";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-03.7";
+    const BUILD = "2026-12-04.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -305,6 +305,18 @@
                 } catch (_e) { resolve([]); }
             });
         }
+        // A store read a batch at a time in key order, so a long combat-lab recording (hundreds of MB) is never held
+        // whole. `fn(rows)` may be async; each batch is its own short read.
+        async function eachBatch(store, size, fn) {
+            let last = null;
+            for (;;) {
+                const rows = await new Promise(resolve => { try { const r = db.transaction(store, "readonly").objectStore(store).getAll(last == null ? undefined : IDBKeyRange.lowerBound(last, true), size); r.onsuccess = () => resolve(r.result || []); r.onerror = () => resolve([]); } catch (_e) { resolve([]); } });
+                if (!rows.length) return;
+                last = keyOf(store, rows[rows.length - 1]);
+                await fn(rows);
+                if (rows.length < size) return;
+            }
+        }
         function get(store, key) { return new Promise(resolve => { try { const r = db.transaction(store, "readonly").objectStore(store).get(key); r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(undefined); } catch (_e) { resolve(undefined); } }); }
         // Keep the newest `cap(rule, type)` frames of each rule and type, delete the rest (2026-11-28: the caps were
         // counted per page load only and nothing removed old frames, so every reload could add thousands more).
@@ -328,7 +340,7 @@
         }
         function count(store) { return new Promise(resolve => { try { const r = db.transaction(store, "readonly").objectStore(store).count(); r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(0); } catch (_e) { resolve(0); } }); }
         function clearAll() { return new Promise(resolve => { try { const names = [...db.objectStoreNames]; const tx = db.transaction(names, "readwrite"); for (const n of names) tx.objectStore(n).clear(); tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false); } catch (_e) { resolve(false); } }); }
-        const api = { queue, remove, flush, getAll, get, count, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
+        const api = { queue, remove, flush, getAll, eachBatch, get, count, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
         const settle = () => { try { if (state.ready) queue("meta", { key: "ledger", value: ledgerState() }); } catch (_e) { /* fine */ } flush(); };
         W.addEventListener("pagehide", settle);
         document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") settle(); });
@@ -1877,8 +1889,14 @@
     const FRAME_RULES = [
         ...TEST_SERVER_RULES,
         // While the combat lab records under a label (operator, 2026-11-28: the crit counter's timing), the raw battle
-        // messages are kept so "Export raw frames" shows exactly what the game sent. Bounded; anywhere, not only test.
-        { name: "lab-battle", max: 40000, test: t => (t === "battle_updated" || t === "new_battle") && typeof lab !== "undefined" && !!lab && !!lab.label(), trim: trimLabFrame },
+        // messages are kept so the lab's "Export frames" shows exactly what the game sent. Bounded; anywhere, not only
+        // test. Two sizes (operator, 2026-12-04, after a 5.6 h recording kept its last 2.35 h): 40,000 of each message
+        // type, about two hours of a five-player dungeon, unless Settings -> "Long lab recording" is ticked; then
+        // 500,000 updates and 10,000 wave starts, a little over a day (17,000 updates and 300 wave starts an hour, 0.4 KB
+        // and 22 KB each: some 350 MB of the browser's storage when full). The count is per page load, as for every
+        // rule here: a load stops adding at the cap, and the trim a minute after each login keeps the newest that many,
+        // so between two logins the store can hold up to twice the cap.
+        { name: "lab-battle", max: type => (labLong() ? (type === "new_battle" ? 10000 : 500000) : 40000), test: t => (t === "battle_updated" || t === "new_battle") && typeof lab !== "undefined" && !!lab && !!lab.label(), trim: trimLabFrame },
         { name: "first-of-type", max: 3, test: () => true, trim: trimFrame },
         { name: "party-chat", max: 2000, test: (t, m) => t === "chat_message_received" && m.message && m.message.chan === "/chat_channel_types/party" && m.message.isSystemMessage },
         { name: "loot-opened", max: 300, test: t => t === "loot_opened" },
@@ -1889,6 +1907,9 @@
         { name: "market", max: 400, test: t => t === "market_listings_updated" || t === "post_market_order" },
         { name: "login", max: 10, test: t => t === "init_character_data", trim: trimLogin },
     ];
+    function labLong() { try { return localStorage.getItem("mds-lab-long") === "on"; } catch (_e) { return false; } }
+    // How many frames of a rule and message type are kept (a rule's `max` is a number, or a function of the type).
+    function frameCap(rule, type) { return typeof rule.max === "function" ? rule.max(type) : rule.max; }
     function trimFrame(type, m) {
         if (type !== "new_battle") return m;
         const self = (m.players || []).find(p => p && p.character && String(p.character.id) === state.characterId) || null;
@@ -1906,7 +1927,7 @@
         for (const rule of FRAME_RULES) {
             const k = `${rule.name}:${type}`;
             const n = state.frameCounts.get(k) || 0;
-            if (n >= rule.max) continue;
+            if (n >= frameCap(rule, type)) continue;
             let ok = false; try { ok = rule.test(type, msg); } catch (_e) { ok = false; }
             if (!ok) continue;
             state.frameCounts.set(k, n + 1);
@@ -2919,7 +2940,7 @@
             const db = await openDb(id);
             state.record = createRecord(db);
             // Old raw frames: trimmed to each rule's cap a minute after login, off the busy start.
-            { const rec = state.record; setTimeout(() => { if (state.record !== rec) return; rec.pruneFrames((rule, type) => { const r = FRAME_RULES.find(x => x.name === rule); return r ? r.max : rule === "test-lab" && type === "lab_mark" ? 500 : rule === "timing" ? 400 : 50; }).then(n => { if (n) console.info(`[Metz Dungeon Stats] pruned ${n} old frames`); }); }, 60000); }
+            { const rec = state.record; setTimeout(() => { if (state.record !== rec) return; rec.pruneFrames((rule, type) => { const r = FRAME_RULES.find(x => x.name === rule); return r ? frameCap(r, type) : rule === "test-lab" && type === "lab_mark" ? 500 : rule === "timing" ? 400 : 50; }).then(n => { if (n) console.info(`[Metz Dungeon Stats] pruned ${n} old frames`); }); }, 60000); }
             const metaRows = await state.record.getAll("meta");
             perfTime("load: record settings, ledger, market history and loot log", () => {
             state.meta = {}; for (const r of metaRows) state.meta[r.key] = r.value !== undefined ? r.value : r;
@@ -5247,7 +5268,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
   <div class="mds-bar"><label>Key and consumable times: amber under <input type="number" id="mds-key-amber" min="0" step="1" style="width:5em"> hours</label><label>red under <input type="number" id="mds-key-red" min="0" step="1" style="width:5em"> hours</label><span class="mds-note">Colours of the key and consumable times and warnings in the battle window.</span></div>
  </div>
  <div class="mds-set"><span class="mds-set-title">Talisman lab</span>
-  <div class="mds-bar"><label><input type="checkbox" id="mds-lab-on"> Record with the combat lab</label><label><input type="checkbox" id="mds-lab-show"> Show the combat lab panel</label><span class="mds-note">Off by default. Records every hit from the battle messages in a small panel at the bottom right, under a label you type: damage, misses and crit rate per ability and per enemy, with your stated crit rate beside it. Export saves it all.</span></div>
+  <div class="mds-bar"><label><input type="checkbox" id="mds-lab-on"> Record with the combat lab</label><label><input type="checkbox" id="mds-lab-show"> Show the combat lab panel</label><label><input type="checkbox" id="mds-lab-long"> Long lab recording</label><span class="mds-note">Off by default. Records every hit from the battle messages in a small panel at the bottom right, under a label you type: damage, misses and crit rate per ability and per enemy, with your stated crit rate beside it. Export saves it all. The raw messages behind Export frames are written to this browser's record as they arrive: about two hours of a dungeon after the page loads, or about a day with Long lab recording ticked (up to some 350 MB of browser storage). Past that the page adds no more until it is reloaded, and each login keeps the newest. Export the frames before unticking it: the next login trims them back to two hours.</span></div>
  </div>
  <div class="mds-set"><span class="mds-set-title">Column and card order</span>
   <div class="mds-bar"><button id="mds-order-reset">Reset column order</button><button id="mds-cards-reset">Reset card order</button><span class="mds-note">Drag a tab onto another to move it.</span><span class="mds-note">Drag a column header onto another, or a card onto another, to move it. Every table and the card grids remember their own order.</span><span class="mds-note">Click a column header to sort by it; click again to reverse, a third time for the table's own order.</span></div>
@@ -5381,6 +5402,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             for (const [id, key, get] of [["#mds-tg-on", TG_KEY, tgOn], ["#mds-tg-sort", TG_SORT_KEY, tgSort]]) { const cb = root.querySelector(id); cb.checked = get(); cb.addEventListener("change", () => { try { localStorage.setItem(key, cb.checked ? "on" : "off"); } catch (_e) { /* fine */ } trialGrid(); }); }
             { const lb = root.querySelector("#mds-lab-on"); lb.checked = labOn(); lb.addEventListener("change", () => labSet(lb.checked)); }
             { const ls = root.querySelector("#mds-lab-show"); ls.checked = !labHidden(); ls.addEventListener("change", () => labShow(ls.checked)); }
+            { const ll = root.querySelector("#mds-lab-long"); ll.checked = labLong(); ll.addEventListener("change", () => { try { localStorage.setItem("mds-lab-long", ll.checked ? "on" : "off"); } catch (_e) { /* fine */ } }); }
             { const bm = root.querySelector("#mds-bm-on"); bm.checked = bmOn(); bm.addEventListener("change", () => { try { localStorage.setItem(BM_KEY, bm.checked ? "on" : "off"); } catch (_e) { /* fine */ } renderBattleMeter(); }); }
             setInterval(() => { try { if (!document.hidden) perfTime("battle screen, every second", () => { perfTime("  └ battle screen: divider", battleSplit); perfTime("  └ battle screen: keys", battleKeys); perfTime("  └ battle screen: consumable tips", consTips); perfTime("  └ battle screen: trial cards", trialGrid); perfTime("  └ battle screen: meter (when changed)", meterTick); if (tipFor) tipPlace(); if (open && tab === "party") perfTime("  └ battle screen: Consumables tab", renderParty); }); } catch (error) { warn("damage meter view", error); } }, 1000);
             setInterval(() => { if (open && tab === "xp") touch(); }, 5000);
@@ -6603,7 +6625,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const now = state.meter && state.meter.session;
             if (sess.live && now && now.battleId != null && !ids.includes(now.battleId)) ids.push(now.battleId);
             const want = new Set(ids);
-            const frames = state.record ? (await state.record.getAll("frames")).filter(f => f && f.type === "timing" && f.body && want.has(f.body.battleId)).map(f => f.body) : [];
+            const frames = state.record ? (await state.record.getAll("frames", "type", IDBKeyRange.only("timing"))).filter(f => f && f.type === "timing" && f.body && want.has(f.body.battleId)).map(f => f.body) : [];
             const live = state.meter && state.meter.pendingTiming && state.meter.pendingTiming();
             if (live && want.has(live.battleId)) frames.push(live);
             if (!frames.length) { alert(t("No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.")); return; }
@@ -7443,18 +7465,44 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const [events, runs, xp, meta] = await Promise.all([state.record.getAll("events", "at"), state.record.getAll("runs"), state.record.getAll("xp"), state.record.getAll("meta")]);
         download(`metz-dungeon-stats-${(state.characterName || state.characterId || "character").replace(/[^\w-]+/g, "_")}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/1", version: VERSION, exportedAt: serverNow(), device: DEVICE, character: { id: state.characterId, name: state.characterName }, meta: meta.filter(r => r.key !== "ledger"), events, runs, xp }, null, 1));
     }
-    // The lab's frames alone, compact (operator, 2026-11-28: small enough to send). 0.2.35: every one kept, about two
-    // hours of a dungeon, packed with gzip where the browser can (the latest 3,000 were nine minutes of one).
-    async function labExportFrames() {
-        if (!state.record) return;
+    // The lab's frames alone, compact (operator, 2026-11-28: small enough to send). 0.2.35: every one kept, packed with
+    // gzip where the browser can. 2026-12-04: read from the record a batch at a time and handed to the browser as
+    // Blob pieces of some 8 MB, so a day-long recording (some 450 MB as text) is never held whole in the page's
+    // memory; the file's shape is unchanged. Keys run in the order the frames were written, which is their time
+    // order on one device; a short buffer puts back the few that crossed, and `ordered` at the end of the file says
+    // whether every frame came out in time order. `onProgress(frames, packing)` is called as it goes.
+    async function labExportFrames(onProgress) {
+        if (!state.record) return 0;
         await state.record.flush();
-        const frames = (await state.record.getAll("frames")).filter(f => f && (f.rule === "lab-battle" || f.type === "lab_mark")).sort((x, y) => (x.at || 0) - (y.at || 0))
-            .map(f => (f.type === "lab_mark" ? f : { ...f, body: trimLabFrame(f.type, f.body) }));
-        const text = JSON.stringify({ schema: "metz-dungeon-stats-lab-frames/2", version: VERSION, build: BUILD, exportedAt: serverNow(), gameVersion: ref.version, frames });
+        const blobs = []; let parts = [], size = 0;
+        const put = text => { parts.push(text); size += text.length; if (size >= 8e6) { blobs.push(new Blob(parts)); parts = []; size = 0; } };
+        let buf = [], count = 0, lastAt = -Infinity, ordered = true;
+        const byTime = (x, y) => (x.at || 0) - (y.at || 0);
+        const emit = rows => {
+            if (!rows.length) return;
+            let text = "";
+            for (const f of rows) {
+                const at = f.at || 0; if (at < lastAt) ordered = false; else lastAt = at;
+                text += (count++ ? "," : "") + JSON.stringify(f.type === "lab_mark" ? f : { ...f, body: trimLabFrame(f.type, f.body) });
+            }
+            put(text);
+            if (onProgress) onProgress(count, false);
+        };
+        put(`{"schema":"metz-dungeon-stats-lab-frames/2","version":${JSON.stringify(VERSION)},"build":${JSON.stringify(BUILD)},"exportedAt":${serverNow()},"gameVersion":${JSON.stringify(ref.version == null ? null : ref.version)},"frames":[`);
+        await state.record.eachBatch("frames", 2000, rows => {
+            for (const f of rows) if (f && (f.rule === "lab-battle" || f.type === "lab_mark")) buf.push(f);
+            if (buf.length >= 4000) { buf.sort(byTime); emit(buf.splice(0, buf.length - 2000)); }
+        });
+        buf.sort(byTime); emit(buf); buf = [];
+        put(`],"ordered":${ordered}}`);
+        if (parts.length) blobs.push(new Blob(parts));
+        const plain = new Blob(blobs, { type: "application/json" });
         let name = `metz-lab-frames-${stamp()}.json`, blob = null;
-        if (typeof CompressionStream === "function") { try { blob = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob(); name += ".gz"; } catch (_e) { blob = null; } }
-        if (!blob) { download(name, text); return; }
-        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        if (onProgress) onProgress(count, true);
+        if (typeof CompressionStream === "function") { try { blob = await new Response(plain.stream().pipeThrough(new CompressionStream("gzip"))).blob(); name += ".gz"; } catch (_e) { blob = null; } }
+        if (!blob) blob = plain;
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+        return count;
     }
     function testsetAdd(type, m, text) {
         const T = TESTSET;
@@ -7495,7 +7543,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
     async function exportFrames() {
         if (!state.record) return;
         await state.record.flush();
-        const frames = (await state.record.getAll("frames")).filter(f => f && f.type !== "timing");
+        // The combat lab's frames are left to the lab panel's own Export frames (2026-12-04: a long recording is far more
+        // than one JSON text can hold); the store is read a batch at a time for the same reason.
+        const frames = [];
+        await state.record.eachBatch("frames", 2000, rows => { for (const f of rows) if (f && f.type !== "timing" && f.rule !== "lab-battle") frames.push(f); });
         download(`metz-dungeon-stats-frames-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats-frames/1", version: VERSION, exportedAt: serverNow(), gameVersion: ref.version, messageCounts: Object.fromEntries(state.counts.byType), frames }, null, 1));
     }
     // The damage meter's data alone (operator, 2026-11-23: no need to keep testing data): saved sessions, the totals
@@ -7663,7 +7714,7 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
 #mds-lab tr[data-k],#mds-lab .mdl-sec{cursor:pointer}#mds-lab tr.mdl-p td{background:#17212b}#mds-lab tr.mdl-m td{background:#131b23}#mds-lab tr[data-k]:hover td{background:#1d2a35}
 #mds-lab .mdl-sec{margin-top:8px;color:#9fb3c4;font-weight:600;user-select:none}
 #mds-lab .mdl-cols{display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0;color:#c9d4de}#mds-lab .mdl-cols label{white-space:nowrap;cursor:pointer}#mds-lab .mdl-cols input{width:auto;margin:0 3px 0 0}</style>
-<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export" title="The lab's rows, summary and cards as JSON">Export</button><button id="mdl-frames" title="The raw messages the game sent while a label was recording (Export raw frames)">Export frames</button><button id="mdl-cols" title="Choose the columns of the hit table">Columns</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
+<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export" title="The lab's rows, summary and cards as JSON">Export</button><button id="mdl-frames" title="The raw messages the game sent while a label was recording, as one gzipped file: about two hours of a dungeon, or about a day with Settings \u2192 Long lab recording">Export frames</button><button id="mdl-cols" title="Choose the columns of the hit table">Columns</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
 <div class="mdl-main"><div id="mdl-body"></div></div>`;
         document.body.appendChild(root); labUi.root = root; labUi.body = root.querySelector("#mdl-body");
         const input = root.querySelector("#mdl-label");
@@ -7673,7 +7724,11 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
         input.addEventListener("keydown", e => { if (e.key === "Enter") { const v = input.value.trim(); if (v) labMark(v); } });
         root.querySelector("#mdl-stop").addEventListener("click", () => labMark(""));
         root.querySelector("#mdl-export").addEventListener("click", labExport);
-        root.querySelector("#mdl-frames").addEventListener("click", () => { labExportFrames().catch(error => warn("export frames", error)); });
+        root.querySelector("#mdl-frames").addEventListener("click", e => {
+            const b = e.currentTarget; if (b.disabled) return;
+            const label = b.textContent; b.disabled = true;
+            labExportFrames((done, packing) => { b.textContent = `${packing ? "Packing" : "Reading"} ${done.toLocaleString("en-US")}`; }).catch(error => warn("export frames", error)).then(() => { b.disabled = false; b.textContent = label; });
+        });
         root.querySelector("#mdl-cols").addEventListener("click", () => { labUi.showCols = !labUi.showCols; labDraw(true); });
         labUi.body.addEventListener("change", e => { const box = e.target.closest("input[data-col]"); if (!box) return;
             const h = labHiddenCols(), k = box.getAttribute("data-col"); if (box.checked) h.delete(k); else h.add(k);
@@ -7713,6 +7768,6 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
     const boot = () => { panel.refresh(); try { labMount(); } catch (error) { warn("lab panel", error); } };
     if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot, { once: true });
     // Diagnostics and the replay harness (test/index.html): feed() takes a frame as the game would send it.
-    W.__mds = { perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
+    W.__mds = { perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, labExportFrames, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
     info(`v${VERSION} loaded`);
 })();
