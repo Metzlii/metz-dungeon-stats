@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.35
+// @version      0.2.36
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.35";
+    const VERSION = "0.2.36";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-03.4";
+    const BUILD = "2026-12-03.5";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -895,7 +895,13 @@
         // the target); each contributor's share of each sum is taken once, the subsets are visited in Gray-code order
         // so each differs from the last by one contributor and the sums move by that one's share, and the Shapley sum
         // is one pass over the subsets with the weights worked out once.
-        function hitShares(src, tgt, key, at, isCrit) {
+        //   The Task Badge (0.2.36) is not one of the contributors walked: on a task monster it multiplies the hit by
+        // f = 1 + Task Damage whatever else is on, so the value of any subset with it is f x the value without. Its
+        // Shapley share and the others' with it in the game come from the same table: with n others, a subset of size
+        // k weighs w(k) = k! (n - k)! / (n + 1)!; the badge gets the sum of w(k) (f - 1) M[S], each other one the sum of
+        // (w(k) + f w(k + 1)) (M[S + it] - M[S]), out of f x M[all]. `task`: 0 without it, 1 with it, 2 both (the
+        // shares without it, and the ones with it as `.alt`), for a monster not yet known to be a task or not.
+        function hitShares(src, tgt, key, at, isCrit, task) {
             if (!src.fx || !tgt.debuffs) return [];
             const hk = /^dot:/.test(key) ? key.slice(4) : key; if (hk !== "auto" && !/^\/abilities\//.test(hk)) return [];
             const info = hk === "auto" ? null : abilityOf(hk);
@@ -905,9 +911,11 @@
             const mine = [...src.fx.list.values()].filter(x => x.until > at && readM.has(x.type)), theirs = [...tgt.debuffs.values()].filter(x => x.until > at && readT.has(x.type));
             const tal = (k, on) => { const v = on ? Number(src.cs[k]) || 0 : 0; if (v > 0) mine.push({ type: k, flat: v, ratio: 0, until: Infinity, src: k, by: src.name }); };
             tal("smite", tgt.boss); tal("shatter", isCrit); tal("consistency", hk === "auto");
+            const tf = task ? 1 + (Number(src.cs.taskDamage) || 0) : 1, badge = frac => ({ by: src.name, src: "taskDamage", frac });
             const ids = [], seen = new Map();
             for (const x of mine.concat(theirs)) { x.bit = -1; if (!x.src || !x.by) continue; const k = x.src + "|" + x.by; if (!seen.has(k)) { if (ids.length >= 14) continue; seen.set(k, ids.length); ids.push(x); } x.bit = seen.get(k); }
-            const n = ids.length; if (!n) return [];
+            const n = ids.length;
+            if (!n) { if (!(tf > 1)) return []; const only = [badge((tf - 1) / tf)]; if (task === 1) return only; const none = []; none.alt = only; return none; }
             const rk = RES[d] || RES.physical, lvKey = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel", pen = Number(src.cs[rk[2]]) || 0, baseRes = Number(tgt.res[rk[1]]) || 0;
             const C = [[mine, AMP[d], "flat"], [mine, "damage", "ratio"], [mine, lvKey, "ratio"], [mine, lvKey, "flat"], [mine, "attackLevel", "ratio"], [mine, "attackLevel", "flat"], [mine, "accuracy", "ratio"],
                 [mine, "criticalRate", "flat"], [mine, "criticalDamage", "flat"], [mine, "smite", "flat"], [mine, "shatter", "flat"], [mine, "consistency", "flat"],
@@ -937,12 +945,17 @@
             const full = M[all]; if (!(full > 0)) return [];
             const fact = [1]; for (let i = 1; i <= n; i++) fact[i] = fact[i - 1] * i;
             const w = new Float64Array(n); for (let k = 0; k < n; k++) w[k] = fact[k] * fact[n - k - 1] / fact[n];
-            const phi = new Float64Array(n);
-            for (let mask = 0; mask < all; mask++) { let k = 0; for (let x = mask; x; x &= x - 1) k++; const wk = w[k], here = M[mask]; for (let i = 0; i < n; i++) if (!((mask >> i) & 1)) phi[i] += wk * (M[mask | (1 << i)] - here); }
-            const out = [];
+            const phi = new Float64Array(n), withT = tf > 1, phiA = withT ? new Float64Array(n) : null, w2 = withT ? new Float64Array(n + 2) : null; let phiT = 0;
+            if (withT) for (let k = 0; k <= n; k++) w2[k] = fact[k] * fact[n - k] / (fact[n] * (n + 1));
+            for (let mask = 0; mask < all; mask++) { let k = 0; for (let x = mask; x; x &= x - 1) k++; const wk = w[k], here = M[mask];
+                if (withT) { const wa = w2[k] + tf * w2[k + 1]; phiT += w2[k] * (tf - 1) * here; for (let i = 0; i < n; i++) if (!((mask >> i) & 1)) { const dv = M[mask | (1 << i)] - here; phi[i] += wk * dv; phiA[i] += wa * dv; } }
+                else for (let i = 0; i < n; i++) if (!((mask >> i) & 1)) phi[i] += wk * (M[mask | (1 << i)] - here); }
             // Above rounding: a contributor that adds nothing comes out at about 1e-17 rather than 0 here.
-            for (let i = 0; i < n; i++) { const frac = phi[i] / full; if (frac > 1e-15) out.push({ by: ids[i].by, src: ids[i].src, frac }); }
-            return out;
+            const list = (ph, den, extra) => { const o = []; for (let i = 0; i < n; i++) { const frac = ph[i] / den; if (frac > 1e-15) o.push({ by: ids[i].by, src: ids[i].src, frac }); } if (extra > 1e-15) o.push(badge(extra)); return o; };
+            if (!withT) return list(phi, full, 0);
+            phiT += w2[n] * (tf - 1) * full;
+            const alt = list(phiA, tf * full, phiT / (tf * full)); if (task === 1) return alt;
+            const out = list(phi, full, 0); out.alt = alt; return out;
         }
         // Speed (operator, 2026-11-23). The game sends how long each action takes as it starts (`int`, nanoseconds: in
         // the capture the next action of that player comes that long after). An auto attack's time is divided by
@@ -1073,8 +1086,65 @@
             });
         }
         // The shares paid out: on the ability's row for whoever cast it, with whose hits it was (the breakdown).
-        function payShares(shares, dmg, hitter) {
-            for (const x of shares) { const pl = cur.players[x.by]; if (!pl) continue; const row = abilityRow(pl, x.src), amt = dmg * x.frac; row.added = (row.added || 0) + amt; const by = row.addedBy || (row.addedBy = {}); by[hitter] = (by[hitter] || 0) + amt; }
+        function payShares(shares, dmg, hitter, mon) {
+            for (const x of shares) { const pl = cur.players[x.by]; if (!pl) continue; const row = abilityRow(pl, x.src), amt = dmg * x.frac; row.added = (row.added || 0) + amt; const by = row.addedBy || (row.addedBy = {}); by[hitter] = (by[hitter] || 0) + amt;
+                if (x.src === "taskDamage" && mon) { const bm = row.byMon || (row.byMon = {}), bn = row.byMonN || (row.byMonN = {}); bm[mon] = (bm[mon] || 0) + amt; bn[mon] = (bn[mon] || 0) + 1; } }
+        }
+        // Task Badge (0.2.36, operator 2026-12-03). Task Damage counts only against the monsters of the player's own combat
+        // tasks, and nothing in the messages says which those are. A critical hit says it: a crit has no roll, it is the
+        // top of the range times 1 + crit damage, so its size is one number for the state it lands in (lab frames,
+        // 2026-12-03: 55 of 55 undebuffed Toxic Pollen crits within 1 of it, on 18 monsters). The kernel's order
+        // (attack.rs): amplify x (ratio x max damage + flat) x (1 + crit damage), rounded down or up to a whole number,
+        // x task damage x the target's damage taken x Smite x (1 + ability damage, or auto attack damage), then the
+        // armour or resistance ratio, rounded up. A crit at that number says "not a task monster"; one at that number
+        // times 1 + Task Damage says "a task monster"; any other crit (a state the messages do not show) says nothing.
+        //   The hitter's state is the wave start's stats moved by the buffs that came or went since (amplify and crit
+        // damage add, damage buffs multiply the max damage; a level buff changing leaves the crit unread); the target's
+        // is its own stats with the debuffs kept from the casts that hit it.
+        //   Per player and monster: unknown until read; one plain crit settles "not a task", two task crits with no
+        // plain one between settle "task", and a settled answer changes only on two crits in a row saying otherwise (a
+        // task finished or a new one taken). While it is unknown each hit's shares are worked out both ways and the
+        // difference is held, paid when the answer is "task" and dropped otherwise, so the badge is credited from the
+        // first hit. The answers live as long as the page (tasks outlast a run); what is held ends with the session.
+        //   Cost: the shares both ways come from one pass (hitShares); a pair that stays unread stops being held after
+        // TASK_TRIES hits, and a settled pair's crits are read once in 5 s unless the last reading disagreed.
+        const taskOf = {}, TASK_TRIES = 200, TASK_EVERY = 5000;
+        const taskRec = (u, tgt) => { if (!(Number(u.cs.taskDamage) > 0) || !tgt.hrid) return null; const o = taskOf[u.name] || (taskOf[u.name] = {}); return o[tgt.hrid] || (o[tgt.hrid] = { v: -1, run: 0, tries: 0, pend: null, at: 0 }); };
+        const tailOf = h => String(h || "").split("/").pop();
+        function critSeen(src, tgt, key, at, dmg) {
+            const info = key === "auto" ? null : abilityOf(key), t0 = src.fx && src.fx.t0; if (!t0 || (key !== "auto" && !(info && info.dtype))) return -1;
+            const d = tailOf(info ? info.dtype : src.cs.damageType), st = tailOf((info && info.style) || (src.cs.combatStyleHrids || [])[0]), rk = RES[d], ak = AMP[d]; if (!rk || !ak || !st) return -1;
+            const lvKey = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel";
+            let amp = 0, dm = 0, cd = 0, lv = 0;
+            for (const x of src.fx.list.values()) { if (!(x.until > at)) continue; if (x.type === ak) amp += x.flat; else if (x.type === "damage") dm += x.ratio; else if (x.type === "criticalDamage") cd += x.flat; else if (x.type === lvKey) lv += x.flat + 1000 * x.ratio; }
+            if (Math.abs(lv - (t0[lvKey] || 0)) > 1e-9) return -1;
+            const up = key === "auto" ? 0 : Math.max(0, (Number(src.levels[key]) || 1) - 1);
+            const ratio = info ? (info.ratio || 0) + (info.ratioLv || 0) * up : 1, flat = info ? (info.flat || 0) + (info.flatLv || 0) * up + ((info.armor || 0) + (info.armorLv || 0) * up) * (Number(src.res.totalArmor) || 0) : 0;
+            const maxD = (Number(src.res[st + "MaxDamage"]) || 0) * (1 + dm) / (1 + t0.damage); if (!(maxD > 0)) return -1;
+            const top = Math.floor((1 + (Number(src.cs[ak]) || 0) + amp - t0[ak]) * (ratio * maxD + flat) * (1 + (Number(src.cs.criticalDamage) || 0) + cd - t0.criticalDamage));
+            let rr = 0, rf = 0, dt = Number(tgt.cs.damageTaken) || 0;
+            for (const x of tgt.debuffs.values()) { if (!(x.until > at)) continue; if (x.type === rk[0]) { rr += x.ratio; rf += x.flat; } else if (x.type === "damageTaken") dt += x.flat; }
+            const k = resistRatio((Number(tgt.res[rk[1]]) || 0) * (1 + rr) + rf, (Number(src.cs[rk[2]]) || 0) + (Number(src.cs.shatter) || 0)) * (1 + dt) * (tgt.boss ? 1 + (Number(src.cs.smite) || 0) : 1) * (1 + (Number(src.cs[key === "auto" ? "autoAttackDamage" : "abilityDamage"]) || 0));
+            const near = f => dmg >= Math.ceil(top * k * f) - 1 && dmg <= Math.ceil((top + 1) * k * f) + 1;
+            return near(1) ? 0 : near(1 + Number(src.cs.taskDamage)) ? 1 : -1;
+        }
+        function taskPend(rec, base, alt, dmg, mon) {
+            const m = rec.pend || (rec.pend = { mon, n: 0, by: new Map() }); m.n++;
+            const put = (x, sign) => { const k = x.by + "|" + x.src, r = m.by.get(k); if (r) r.amt += sign * dmg * x.frac; else m.by.set(k, { by: x.by, src: x.src, amt: sign * dmg * x.frac }); };
+            for (const x of alt) put(x, 1); for (const x of base) put(x, -1);
+        }
+        function taskSee(rec, ev, hitter) {
+            // How its crits read so far: plain, task, unread.
+            const c = rec.n || (rec.n = [0, 0, 0]); c[ev < 0 ? 2 : ev]++;
+            if (ev < 0) return;
+            if (rec.v === ev) { rec.run = 0; return; }
+            if (rec.v === -1 && ev === 0) { rec.v = 0; rec.run = 0; rec.pend = null; return; }
+            if (++rec.run < 2) return;
+            rec.run = 0; rec.v = ev;
+            const m = rec.pend; rec.pend = null;
+            if (ev !== 1 || !m || !cur) return;
+            for (const x of m.by.values()) { const pl = cur.players[x.by]; if (!pl || !x.amt) continue; const row = abilityRow(pl, x.src); row.added = (row.added || 0) + x.amt; const by = row.addedBy || (row.addedBy = {}); by[hitter] = (by[hitter] || 0) + x.amt;
+                if (x.src === "taskDamage") { const bm = row.byMon || (row.byMon = {}), bn = row.byMonN || (row.byMonN = {}); bm[m.mon] = (bm[m.mon] || 0) + x.amt; bn[m.mon] = (bn[m.mon] || 0) + m.n; } }
         }
         const addWin = (o, k, a, b) => { const r = o[k] || (o[k] = { ms: 0, until: 0 }); if (cur && a < cur.startAt) a = cur.startAt; if (b <= r.until || b <= a) return; r.ms += b - Math.max(a, r.until); r.until = b; };
         const oomLine = name => { const c = Object.values(costs[name] || {}).filter(v => v > 0); return c.length ? Math.min(...c) : 0; };
@@ -1154,6 +1224,7 @@
             const s = cur; if (at) s.endAt = at; else s.endAt = s.lastAt;
             for (const name of Object.keys(down)) revive(name, s.endAt);
             cur = null; down = {}; recent = {}; oomSince = {}; okState = {};
+            for (const o of Object.values(taskOf)) for (const r of Object.values(o)) r.pend = null;
             return s;
         }
         function unit(u, i, isPlayer) {
@@ -1212,6 +1283,11 @@
                     evaBase: Object.fromEntries(Object.keys(u.eva).map(k => [k, under(u.eva[k], "evasion")])) };
                 u.pend = speedShares(u, u.prep === "auto", (Number(raw.attackOrCastInterval) || 0) / 1e6, at);
                 p.ripple = Number(u.cs.ripple) || 0; p.haste = Number(u.cs.abilityHaste) || 0;
+                if (Number(u.cs.taskDamage) > 0) {
+                    p.taskDmg = Number(u.cs.taskDamage);
+                    u.fx.t0 = { physicalAmplify: tot("physicalAmplify", "flat"), waterAmplify: tot("waterAmplify", "flat"), natureAmplify: tot("natureAmplify", "flat"), fireAmplify: tot("fireAmplify", "flat"), damage: tot("damage", "ratio"), criticalDamage: tot("criticalDamage", "flat") };
+                    for (const k of ["magicLevel", "rangedLevel", "meleeLevel"]) u.fx.t0[k] = tot(k, "flat") + 1000 * tot(k, "ratio");
+                }
                 // Between waves (0.2.31): the attack counter carries on through the transition, where no message is sent,
                 // so its jump since the last message of the wave before is what this player did in between. A cast is
                 // named when one of this player's own abilities has a buff that started in that gap; the rest is counted.
@@ -1363,6 +1439,7 @@
                         if (key === "thorns" && who.dhp < 0 && who.s.parries && !who.s.thorny && ma.length && ma[0].s.counters) { key = "parry"; parryThorn.add(who); } }
                 }
                 if (!who) { cur.unassigned += dmg; battle.unassigned += dmg; continue; }
+                let okAdd = 0;
                 const p = P(who), row = abilityRow(p, key); p.dealt += dmg; row.dmg += dmg; row.hits++; p.hits++;
                 if (key === "parry" && ma.length) { (cur.parryWait || (cur.parryWait = [])).push({ by: who.s.name, src: ma[0].s.name, how: ma[0].used }); parryPay(); }
                 // A damage-over-time tick is a fixed share of the hit that applied it (the kernel: the ticks are set
@@ -1377,14 +1454,20 @@
                     // landed hits, kills included; a message with 2+ numbers on the target counts at most one.
                     row.critable = (row.critable || 0) + 1; p.critable = (p.critable || 0) + 1;
                     if (e.isCrit) { row.crits = (row.crits || 0) + 1; p.crits = (p.crits || 0) + 1; }
-                    const add = overkillHit(who, e, key, dmg, okFirst); okFirst = false;
+                    const add = overkillHit(who, e, key, dmg, okFirst); okFirst = false; okAdd = add;
                     if (add > 0) { payShares([{ by: who.s.name, src: "overkill", frac: add / dmg }], dmg, who.s.name); abilityRow(p, "overkill").casts++; }
                     // Echo: a second damage number on the target in the cast's own message is the repeat, a roll of
                     // its own at half strength. The two are not sent apart, so a third of the damage is its share.
                     if (key !== "auto" && Number(who.s.cs.echo) > 0 && e.ddmg >= 2) { payShares([{ by: who.s.name, src: "echo", frac: 1 / 3 }], dmg, who.s.name); if (!echoed) { echoed = true; abilityRow(p, "echo").casts++; } }
                 }
-                if (/^dot:/.test(key)) payShares((e.s.dotShares || {})[who.s.name] || [], dmg, who.s.name);
-                else { const shares = hitShares(who.s, e.s, key, at, e.dcrit > 0); payShares(shares, dmg, who.s.name); const inf2 = abilityOf(key); if (inf2 && inf2.dot) (e.s.dotShares || (e.s.dotShares = {}))[who.s.name] = shares; }
+                if (/^dot:/.test(key)) payShares((e.s.dotShares || {})[who.s.name] || [], dmg, who.s.name, e.s.name);
+                else {
+                    const tk = key === "auto" || /^\/abilities\//.test(key) ? taskRec(who.s, e.s) : null;
+                    const shares = hitShares(who.s, e.s, key, at, e.dcrit > 0, !tk ? 0 : tk.v === 1 ? 1 : tk.v === -1 && tk.tries < TASK_TRIES ? 2 : 0); payShares(shares, dmg, who.s.name, e.s.name);
+                    if (shares.alt) { tk.tries++; taskPend(tk, shares, shares.alt, dmg, e.s.name); }
+                    const inf2 = abilityOf(key); if (inf2 && inf2.dot) (e.s.dotShares || (e.s.dotShares = {}))[who.s.name] = shares;
+                    if (tk && who === actor && e.isCrit && e.ddmg === 1 && e.s.hp > 0 && !(okAdd > 0) && (tk.v === -1 || tk.run > 0 || at - tk.at >= TASK_EVERY)) { tk.at = at; taskSee(tk, critSeen(who.s, e.s, key, at, dmg), who.s.name); }
+                }
                 if (who.afterHit) { who.afterHit(); who.afterHit = null; }
             }
             // Bloom (a weapon stat, the Blooming Trident's 0.35/0.38): a completed cast may heal the lowest-HP ally. In the
@@ -1453,8 +1536,12 @@
             // The buffs this cast put up count from the next message on: a debuff lands with the hit, after its damage.
             if (actor) {
                 const inf = abilityOf(actor.used), lvl = (actor.s.levels && actor.s.levels[actor.used]) || 0;
+                // 0.2.36: the level bonus counts from level 2 (the game's tooltip: Toxic Pollen at 95 takes 38.8 nature
+                // resistance, 20 + 0.2 x 94). It was counted from level 1, which put critical hits on a debuffed monster
+                // 2 to 5 points under the formula's figure in the lab frames.
+                const up = Math.max(0, lvl - 1);
                 for (const b of (inf && inf.buffs) || []) {
-                    const own = { flat: (b.flat || 0) + (b.flatLv || 0) * lvl, ratio: (b.ratio || 0) + (b.ratioLv || 0) * lvl };
+                    const own = { flat: (b.flat || 0) + (b.flatLv || 0) * up, ratio: (b.ratio || 0) + (b.ratioLv || 0) * up };
                     const put = (map, a) => map.set(b.u, { type: b.type, flat: a.flat, ratio: a.ratio, until: at + b.ms, src: actor.used, by: actor.s.name });
                     if (b.to === "self") { if (actor.s.fx) put(actor.s.fx.list, (seenAmt[actor.s.name] || {})[b.u] || own); }
                     else if (b.to === "allies") { for (const u of battle.p) if (u.hp > 0 && u.fx) put(u.fx.list, (seenAmt[u.name] || {})[b.u] || own); }
@@ -1505,7 +1592,7 @@
         // Our own food, from the game's consumable messages (only our own are sent): the item and how long it heals.
         const foods = {};
         function food(name, item, at, overMs) { const l = foods[name] || (foods[name] = []); l.push({ item, at, overMs: Number(overMs) || 0 }); if (l.length > 6) l.shift(); }
-        return { newBattle, update, close, snapshot, addLive, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; },
+        return { newBattle, update, close, snapshot, addLive, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; }, get tasks() { return taskOf; },
             pendingTiming: () => (tlog && tlog.rows.length ? { battleId: tlog.battleId, startAt: tlog.startAt, part: tlog.part, players: tlog.players.slice(), kinds: tlog.kinds.slice(), rows: tlog.rows.slice() } : null) };
     }
     // What the meter's table and header read (2026-11-28, operator: the run total on every redraw): every total and
@@ -1535,6 +1622,7 @@
             const q = dst.players[name] || (dst.players[name] = { name, id: p.id || null, dealt: 0, hits: 0, misses: 0, casts: 0, taken: 0, healed: 0, healDone: 0, deaths: 0, abilities: {}, takenBy: {}, healBy: {}, takenHits: {}, takenMiss: {}, healHits: {} });
             sum(q, p, ["dealt", "hits", "misses", "casts", "taken", "healed", "healDone", "deaths", "deadMs", "oomMs", "savedFill", "crits", "critable"]);
             if (p.ripple != null) { q.ripple = p.ripple; q.haste = p.haste; }
+            if (p.taskDmg != null) q.taskDmg = p.taskDmg;
             if (p.lowHp) { const l = q.lowHp || (q.lowHp = [0, 0, 0]); for (let k = 0; k < 3; k++) l[k] += Number(p.lowHp[k]) || 0; }
             for (const [w, r] of Object.entries(p.lowByWave || {})) { const o = q.lowByWave || (q.lowByWave = {}), t = o[w] || (o[w] = [0, 0, 0]); for (let k = 0; k < 3; k++) t[k] += Number(r[k]) || 0; }
             if (p.deathLog && p.deathLog.length) q.deathLog = (q.deathLog || []).concat(p.deathLog).sort((a, b) => a.at - b.at).slice(-500);
@@ -1547,7 +1635,7 @@
             // A window still running at the piece's end counts only up to that end.
             for (const o of ["buffs", "debuffs"]) for (const [k, r] of Object.entries(p[o] || {})) { q[o] = q[o] || {}; const t = q[o][k] || (q[o][k] = { ms: 0, until: 0 }); const end = srcEnd ? Math.min(r.until, srcEnd) : r.until; t.ms += Math.max(0, r.ms - Math.max(0, r.until - end)); t.until = Math.max(t.until, end); }
             if (p.mana) { sum(q, p, ["mpSpent", "mpGain"]); q.mana = q.mana || { spent: {}, gain: {} }; for (const side of ["spent", "gain"]) for (const [k, r] of Object.entries(p.mana[side] || {})) sum(q.mana[side][k] || (q.mana[side][k] = {}), r, ["amt", "n"]); }
-            for (const [k, a] of Object.entries(p.abilities || {})) { const qa = q.abilities[k] || (q.abilities[k] = {}); sum(qa, a, ["dmg", "hits", "misses", "casts", "heal", "added", "timeMs", "crits", "critable", "gapCasts"]); sum(qa, a, ["prevented"]); for (const f of ["addedBy", "savedBy", "preventedBy"]) if (a[f]) { qa[f] = qa[f] || {}; for (const [who, v] of Object.entries(a[f])) qa[f][who] = (qa[f][who] || 0) + (Number(v) || 0); } }
+            for (const [k, a] of Object.entries(p.abilities || {})) { const qa = q.abilities[k] || (q.abilities[k] = {}); sum(qa, a, ["dmg", "hits", "misses", "casts", "heal", "added", "timeMs", "crits", "critable", "gapCasts"]); sum(qa, a, ["prevented"]); for (const f of ["addedBy", "savedBy", "preventedBy", "byMon", "byMonN"]) if (a[f]) { qa[f] = qa[f] || {}; for (const [who, v] of Object.entries(a[f])) qa[f][who] = (qa[f][who] || 0) + (Number(v) || 0); } }
             for (const o of ["takenBy", "healBy", "takenHits", "takenMiss", "healHits"]) { if (!p[o]) continue; q[o] = q[o] || {}; for (const [k, v] of Object.entries(p[o])) q[o][k] = (q[o][k] || 0) + (Number(v) || 0); }
             for (const o of ["takenSub", "healSub"]) for (const [srcKey, subs] of Object.entries(p[o] || {})) { q[o] = q[o] || {}; const qs = q[o][srcKey] || (q[o][srcKey] = {}); for (const [k, r] of Object.entries(subs)) sum(qs[k] || (qs[k] = {}), r, ["amt", "hits", "misses", "n"]); }
         }
@@ -1564,7 +1652,9 @@
         out.buffs = fx.flatMap(e => (e.buffs || []).filter(b => b && b.uniqueHrid && Number(b.duration) > 0).map(b => ({ u: b.uniqueHrid, ms: Number(b.duration) / 1e6, to: e.targetType === "self" ? "self" : e.targetType === "allAllies" ? "allies" : "enemy",
             type: String(b.typeHrid || "").split("/").pop().replace(/_(\w)/g, (_x, c) => c.toUpperCase()), flat: Number(b.flatBoost) || 0, flatLv: Number(b.flatBoostLevelBonus) || 0, ratio: Number(b.ratioBoost) || 0, ratioLv: Number(b.ratioBoostLevelBonus) || 0 })));
         const hit = fx.find(e => e.damageType);
-        if (hit) { out.dtype = hit.damageType; out.style = hit.combatStyleHrid || null; }
+        if (hit) { out.dtype = hit.damageType; out.style = hit.combatStyleHrid || null;
+            out.ratio = Number(hit.baseDamageRatio) || 0; out.ratioLv = Number(hit.baseDamageRatioLevelBonus) || 0; out.flat = Number(hit.baseDamageFlat) || 0; out.flatLv = Number(hit.baseDamageFlatLevelBonus) || 0;
+            if (Number(hit.armorDamageRatio) > 0) { out.armor = Number(hit.armorDamageRatio); out.armorLv = Number(hit.armorDamageRatioLevelBonus) || 0; } }
         return out;
     }
     // </meter>
@@ -6010,7 +6100,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const pct1 = (a, b) => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : "–");
         const fmtN = v => (Math.abs(v) >= 1000 ? fmtCoins(v) : String(Math.round(v || 0)));
         // Our words through t() where a line is built from parts (localize() translates whole text nodes only).
-        const meterKeyName = k => k === "auto" ? t("Auto attack") : k === "bloom" ? t("Bloom") : k === "parry" ? t("Parry") : k === "thorns" ? t("Thorns and retaliation") : k === "dot:?" ? t("Damage over time") : /^dot:/.test(k) ? t("{ability} over time", { ability: abilityName(k.slice(4)) }) : /^\/abilities\//.test(k) ? abilityName(k) : /^\/items\//.test(k) ? itemName(k) : k === "curse" ? t("Curse (gear)") : k === "fury" ? t("Fury (gear)") : k === "weaken" ? t("Weaken (gear)") : TALISMAN_ROWS[k] ? t(TALISMAN_ROWS[k]) : k;
+        const meterKeyName = k => k === "auto" ? t("Auto attack") : k === "bloom" ? t("Bloom") : k === "parry" ? t("Parry") : k === "thorns" ? t("Thorns and retaliation") : k === "dot:?" ? t("Damage over time") : /^dot:/.test(k) ? t("{ability} over time", { ability: abilityName(k.slice(4)) }) : /^\/abilities\//.test(k) ? abilityName(k) : /^\/items\//.test(k) ? itemName(k) : k === "curse" ? t("Curse (gear)") : k === "taskDamage" ? t("Task Badge") : k === "fury" ? t("Fury (gear)") : k === "weaken" ? t("Weaken (gear)") : TALISMAN_ROWS[k] ? t(TALISMAN_ROWS[k]) : k;
         const TALISMAN_ROWS = { smite: "Smite (talisman)", shatter: "Shatter (talisman)", consistency: "Consistency (talisman)", echo: "Echo (talisman)", overkill: "Overkill (talisman)", fortify: "Fortify (talisman)" };
         const meterKeyIcon = k => { const h = /^dot:/.test(k) ? k.slice(4) : k; return /^\/abilities\//.test(h) ? abilityIcon(h) : /^\/items\//.test(h) ? icon(h) : ""; };
         const sessTotal = s => Object.values((s && s.players) || {}).reduce((a, p) => a + (p.dealt || 0), 0);
@@ -6302,9 +6392,24 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const main = `<tr class="mds-subhead${isOpen ? " open" : ""}" data-sub="${id}" title="${esc(t("Click for each drink"))}"><td>${esc(t("Drinks"))}</td>${`<td class="n">–</td>`.repeat(10)}${tail(all)}</tr>`;
                 return [isOpen ? main + each.map(x => `<tr class="mds-subrow"><td translate="no">${meterKeyIcon(x.k)}${esc(meterKeyName(x.k))}</td>${"<td></td>".repeat(10)}${tail(x)}</tr>`).join("") : main];
             };
+            // The task badge (0.2.36, operator: "Task Badge" with a per monster breakdown and eDPS): what its damage
+            // bonus added on this player's task monsters, open on a click into one row per monster. Hits = the hits it
+            // applied to. The badge's tier is read from its value where it is one of the game's (base x enhancement,
+            // an accessory's bonus counting five times): another player's equipment is not in the game's messages.
+            const ENH = [0, 1, 2.1, 3.3, 4.6, 6, 7.5, 9.1, 10.8, 12.6, 14.5, 16.7, 19.2, 22, 25.1, 28.5, 32.2, 36.2, 40.5, 45.1, 50];
+            const badgeIcon = v => { const base = { expert: 0.15, advanced: 0.1, basic: 0.05 }, tier = Object.keys(base).find(x => ENH.some(e => Math.abs((v / base[x] - 1) * 10 - e) < 1e-3)) || (v >= 0.15 ? "expert" : v >= 0.1 ? "advanced" : "basic"); return icon(`/items/${tier}_task_badge`); };
+            const badgeRow = a => {
+                const by = a.byMon || {}, cnt = a.byMonN || {}, mon = (s && s.monsters) || {}, list = Object.keys(by).filter(m => by[m] > 0).sort((x, y) => by[y] - by[x]), tot = list.reduce((x, m) => x + by[m], 0);
+                if (!(tot > 0)) return "";
+                sumAdd += tot;
+                const id = "abilities|taskDamage", isOpen = metSubs.has(id), dash = `<td class="n">–</td>`, hits = m => `<td class="n">${num(cnt[m]).toLocaleString()}</td>`;
+                const main = `<tr class="mds-subhead${isOpen ? " open" : ""}" data-sub="${id}" title="${esc(t("What the task badge added on this player's task monsters (+{pct} damage). A critical hit has no roll, so a monster counts as a task once two of them land that much above the plain figure. Click for each monster", { pct: p.taskDmg > 0 ? `${+(p.taskDmg * 100).toFixed(2)}%` : "?" }))}"><td>${badgeIcon(num(p.taskDmg))}${esc(t("Task Badge"))}</td>${dash.repeat(4)}<td class="n">${list.reduce((x, m) => x + num(cnt[m]), 0).toLocaleString()}</td>${dash.repeat(5)}${tail({ add: tot, prev: 0 })}</tr>`;
+                return isOpen ? main + list.map(m => `<tr class="mds-subrow"><td translate="no">${monsterIcon(mon[m])}${esc(mon[m] ? gameName("monsterNames", mon[m], m) : m)}</td>${"<td></td>".repeat(4)}${hits(m)}${"<td></td>".repeat(5)}${tail({ add: by[m], prev: 0 })}</tr>`).join("") : main;
+            };
             // The total line (operator, 2026-11-23): it stays under the rows however they are sorted.
             let sumAdd = 0, sumPrev = 0;
             const rowList = abs.filter(([k]) => !isDrink(k)).map(([k, a]) => {
+                if (k === "taskDamage") return badgeRow(a);
                 // Added = the hit shares, plus the time a speed buff saved on each player's actions turned into
                 // damage: without it the same actions take that much longer, so in the same fight that player does
                 // dealt x saved / (fight + all the time saved on them) less.
@@ -6315,7 +6420,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const who = [...new Set([...Object.keys(addBy), ...Object.keys(prevBy)])].map(nm => [nm, addBy[nm] || 0, prevBy[nm] || 0]).filter(x => x[1] > 0 || x[2] > 0).sort((x, y) => (y[1] + y[2]) - (x[1] + x[2])), id = `abilities|${k}`, isOpen = who.length > 0 && metSubs.has(id);
                 const main = `<tr${who.length ? ` class="mds-subhead${isOpen ? " open" : ""}" data-sub="${esc(id)}" title="${esc(t("Click for which players it was for"))}"` : ""}><td translate="no">${meterKeyIcon(k)}${esc(meterKeyName(k))}</td><td class="n">${fmtN(a.dmg)}</td><td class="n">${pct1(a.dmg, p.dealt)}</td><td class="n">${fmtInt(Math.round(a.dmg / secs))}</td><td class="n"${a.gapCasts ? ` title="${esc(t("{n} of them between waves, where they hit nothing", { n: a.gapCasts }))}"` : ""}>${a.casts || "–"}</td><td class="n">${a.hits || 0}</td><td class="n">${a.misses || 0}</td><td class="n">${(a.hits || 0) + (a.misses || 0) > 0 ? pct1(a.hits || 0, (a.hits || 0) + (a.misses || 0)) : "–"}</td><td class="n">${a.critable > 0 ? pct1(a.crits || 0, a.critable) : "–"}</td><td class="n">${a.heal ? fmtN(a.heal) : "–"}</td><td class="n">${upOf(k)}</td><td class="n">${addTot > 0 ? `≈ ${fmtN(addTot)}` : "–"}</td><td class="n">${addTot > 0 ? `≈ ${fmtInt(Math.round(addTot / secs))}` : "–"}</td><td class="n">${a.prevented > 0 ? `≈ ${fmtN(a.prevented)}` : "–"}</td></tr>`;
                 return isOpen ? main + who.map(([name, v, pv]) => `<tr class="mds-subrow"><td translate="no">${esc(name)}</td>${"<td></td>".repeat(10)}<td class="n">${v > 0 ? `≈ ${fmtN(v)}` : "–"}</td><td class="n">${v > 0 ? `≈ ${fmtInt(Math.round(v / secs))}` : "–"}</td><td class="n">${pv > 0 ? `≈ ${fmtN(pv)}` : "–"}</td></tr>`).join("") : main;
-            }).concat(drinkRow());
+            }).filter(Boolean).concat(drinkRow());
             const totAb = abs.filter(([k]) => !TALISMAN_ROWS[k]).reduce((x, [, r]) => ({ uses: x.uses + num(r.casts), hits: x.hits + num(r.hits), misses: x.misses + num(r.misses), heal: x.heal + num(r.heal) }), { uses: 0, hits: 0, misses: 0, heal: 0 });
             const footAb = abs.length ? `<tr class="mds-total"><td>${esc(t("Total"))}</td><td class="n">${fmtN(p.dealt)}</td><td class="n">${p.dealt > 0 ? "100.0%" : "–"}</td><td class="n">${fmtInt(Math.round(p.dealt / secs))}</td><td class="n">${totAb.uses || "–"}</td><td class="n">${totAb.hits}</td><td class="n">${totAb.misses}</td><td class="n">${totAb.hits + totAb.misses > 0 ? pct1(totAb.hits, totAb.hits + totAb.misses) : "–"}</td><td class="n">${p.critable > 0 ? pct1(p.crits || 0, p.critable) : "–"}</td><td class="n">${totAb.heal ? fmtN(totAb.heal) : "–"}</td><td class="n">–</td>${tail({ add: sumAdd, prev: sumPrev })}</tr>` : "";
             const healName = k => k === "regen" ? t("Regeneration, food and passives") : k.includes(": ") ? t("{name}'s {ability}", { name: k.slice(0, k.indexOf(": ")), ability: meterKeyName(k.slice(k.indexOf(": ") + 2)) }) : meterKeyName(k);

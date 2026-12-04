@@ -651,5 +651,7 @@
  "Between waves": "ウェーブ間",
  "Export timing (JSON)": "タイミングを書き出す (JSON)",
  "Save every action of the session picked here (when, which wave, who, what, the game's interval) as a JSON file, for timing comparisons with a simulator. Kept for sessions recorded with 0.2.31 or later": "ここで選んだセッションの全行動（いつ、どのウェーブ、誰、何、ゲームの間隔）を JSON ファイルに保存。シミュレーターとのタイミング比較用。0.2.31 以降に記録したセッションのみ",
- "No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.": "このセッションの行動記録はありません：バージョン 0.2.31 以降に記録したセッションのみ保存されます。"
+ "No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.": "このセッションの行動記録はありません：バージョン 0.2.31 以降に記録したセッションのみ保存されます。",
+ "Task Badge": "タスクバッジ",
+ "What the task badge added on this player's task monsters (+{pct} damage). A critical hit has no roll, so a monster counts as a task once two of them land that much above the plain figure. Click for each monster": "タスクバッジがこのプレイヤーのタスク対象モンスターに上乗せしたダメージ（+{pct}）。クリティカルには乱数がないため、通常の値よりその分だけ高いクリティカルが2回出たモンスターをタスク対象と判定します。クリックでモンスター別に表示"
 }

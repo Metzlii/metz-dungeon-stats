@@ -651,5 +651,7 @@
  "Between waves": "波次之間",
  "Export timing (JSON)": "匯出時機 (JSON)",
  "Save every action of the session picked here (when, which wave, who, what, the game's interval) as a JSON file, for timing comparisons with a simulator. Kept for sessions recorded with 0.2.31 or later": "將此處所選會話的每個行動（時間、哪一波、誰、做了什麼、遊戲給的間隔）儲存為 JSON 檔案，用於與模擬器比較時機。僅限 0.2.31 及以後記錄的會話",
- "No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.": "此會話沒有行動記錄：僅儲存 0.2.31 及以後版本記錄的會話。"
+ "No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.": "此會話沒有行動記錄：僅儲存 0.2.31 及以後版本記錄的會話。",
+ "Task Badge": "任務徽章",
+ "What the task badge added on this player's task monsters (+{pct} damage). A critical hit has no roll, so a monster counts as a task once two of them land that much above the plain figure. Click for each monster": "任務徽章對該玩家的任務怪物增加的傷害（+{pct}）。暴擊沒有隨機浮動，因此當兩次暴擊都比正常數值高出這個比例時，該怪物即判定為任務怪物。點擊查看按怪物的明細"
 }

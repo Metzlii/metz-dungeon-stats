@@ -651,5 +651,7 @@
  "Between waves": "Entre ondas",
  "Export timing (JSON)": "Exportar ritmo (JSON)",
  "Save every action of the session picked here (when, which wave, who, what, the game's interval) as a JSON file, for timing comparisons with a simulator. Kept for sessions recorded with 0.2.31 or later": "Guarda cada ação da sessão escolhida aqui (quando, que onda, quem, o quê, o intervalo do jogo) como ficheiro JSON, para comparar ritmos com um simulador. Guardado para sessões gravadas com 0.2.31 ou posterior",
- "No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.": "Não há registo de ações para esta sessão: é guardado para sessões gravadas com a versão 0.2.31 ou posterior."
+ "No action log for this session: it is kept for sessions recorded with version 0.2.31 or later.": "Não há registo de ações para esta sessão: é guardado para sessões gravadas com a versão 0.2.31 ou posterior.",
+ "Task Badge": "Insígnia de tarefa",
+ "What the task badge added on this player's task monsters (+{pct} damage). A critical hit has no roll, so a monster counts as a task once two of them land that much above the plain figure. Click for each monster": "O que a insígnia de tarefa acrescentou contra os monstros de tarefa deste jogador (+{pct} de dano). Um golpe crítico não tem variação, por isso um monstro conta como tarefa quando dois deles ficam esse tanto acima do valor normal. Clica para ver cada monstro"
 }
