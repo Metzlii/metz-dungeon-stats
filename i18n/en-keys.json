@@ -482,7 +482,7 @@
  "What is missing, at the marketplace ask",
  "What the line adds, as the game shows it",
  "What the script could not settle",
- "What the task badge added on this player's task monsters (+{pct} damage). A critical hit has no roll, so a monster counts as a task once two of them land that much above the plain figure. Click for each monster",
+ "What the task badge added on this player's task monsters (+{pct} damage). Your own task monsters come from the game's task list; another player's are read from critical hits, which have no roll: one landing that much above the plain figure marks the monster. Click for each monster",
  "What this player did after a wave's last monster died and before the next wave began; these actions hit nothing. Counted from the game's messages, plus the attack counter's rise where it sent none. The one the new wave itself adds is left out",
  "What this player's heal abilities and Life Drain restored",
  "When",

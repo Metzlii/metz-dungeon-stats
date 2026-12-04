@@ -438,34 +438,35 @@ if (capture) {
 
 // 0.2.36: the task monster read from critical hits, and the Task Badge row.
 {
-    const tm = createMeter({ ability: h => info[h] || null });
+    const saved = [];
+    const tm = createMeter({ ability: h => info[h] || null, onTask: (name, hrid, isTask) => saved.push([name, hrid, isTask]) });
     // A slash player whose top auto attack is 100 (a crit, with no crit damage, is 100 or 101) and a 20% task badge.
-    const me = { ...player("Tal", 1, 1000, "", { taskDamage: 0.2, combatStyleHrids: ["/combat_styles/slash"], damageType: "/damage_types/physical" }) }; me.combatDetails.slashMaxDamage = 100;
-    const other = { ...player("Pal", 2, 1000, "", { combatStyleHrids: ["/combat_styles/slash"], damageType: "/damage_types/physical" }) }; other.combatDetails.slashMaxDamage = 100;
-    tm.newBattle({ type: "new_battle", battleId: 41, wave: 1, players: [me, other], monsters: [monster("Rat", 9000), monster("Bat", 9000)] }, 0);
-    let n = 0, rat = 9000, bat = 9000, dR = 0, dB = 0;
-    const hit = (who, mon, dmg, crit, at) => { n++; const m = mon === 0 ? { cHP: (rat -= dmg), dmgCounter: ++dR } : { cHP: (bat -= dmg), dmgCounter: ++dB }; if (crit) m.critCounter = m.dmgCounter; tm.update(upd(41, { [who]: { atkCounter: who === 0 ? n : 1, isAutoAtk: true } }, { [mon]: m }), at); };
+    const slash = (name, id, stats = {}) => { const p = player(name, id, 1000, "", { combatStyleHrids: ["/combat_styles/slash"], damageType: "/damage_types/physical", ...stats }); p.combatDetails.slashMaxDamage = 100; return p; };
+    const start = (m, id, at, n = 1) => m.newBattle({ type: "new_battle", battleId: id, wave: n, players: [slash("Tal", 1, { taskDamage: 0.2 }), slash("Pal", 2)], monsters: [monster("Rat", 9000), monster("Bat", 9000)] }, at);
+    start(tm, 41, 0);
+    let n = 0, rat = 9000, bat = 9000, dR = 0, dB = 0, id = 41;
+    const hitOn = m => (who, mon, dmg, crit, at) => { n++; const u = mon === 0 ? { cHP: (rat -= dmg), dmgCounter: ++dR } : { cHP: (bat -= dmg), dmgCounter: ++dB }; if (crit) u.critCounter = u.dmgCounter; m.update(upd(id, { [who]: { atkCounter: who === 0 ? n : 1, isAutoAtk: true } }, { [mon]: u }), at); };
+    const hit = hitOn(tm);
     const row = at => tm.snapshot(at).players.Tal.abilities.taskDamage;
-    hit(0, 0, 60, false, 1000);
-    assert.equal(row(1000), undefined, "nothing credited while the monster is unread");
-    hit(0, 0, 120, true, 2000);
-    assert.equal(tm.tasks.Tal["/monsters/rat"].v, -1, "one task-sized crit is not an answer yet");
-    hit(0, 0, 50, false, 3000);
-    hit(0, 0, 121, true, 4000);
-    assert.equal(tm.tasks.Tal["/monsters/rat"].v, 1, "two task-sized crits: the rat is a task monster");
-    // The four hits so far were held: 351 damage, a sixth of it the badge's (0.2 of 1.2).
-    assert.ok(Math.abs(row(4000).added - 351 / 6) < 1e-9, "the held hits are credited from the first one");
-    assert.deepEqual(row(4000).byMonN, { Rat: 4 });
+    hit(0, 0, 60, false, 1000); hit(0, 0, 50, false, 2000);
+    assert.equal(row(2000), undefined, "nothing credited while the monster is unread");
+    assert.equal(tm.tasks.Tal["/monsters/rat"].v, -1);
+    hit(0, 0, 121, true, 3000);
+    assert.equal(tm.tasks.Tal["/monsters/rat"].v, 1, "one task-sized crit: the rat is a task monster");
+    assert.deepEqual(saved, [["Tal", "/monsters/rat", true]], "and the answer is handed over to be kept");
+    // The three hits so far were held: 231 damage, a sixth of it the badge's (0.2 of 1.2).
+    assert.ok(Math.abs(row(3000).added - 231 / 6) < 1e-9, "the held hits are credited from the first one");
+    assert.deepEqual(row(3000).byMonN, { Rat: 3 });
     hit(0, 0, 72, false, 5000);
-    assert.ok(Math.abs(row(5000).byMon.Rat - 423 / 6) < 1e-9, "a hit on a known task monster is credited at once");
+    assert.ok(Math.abs(row(5000).byMon.Rat - 303 / 6) < 1e-9, "a hit on a known task monster is credited at once");
     // The bat: a hit, then a crit at the plain figure. Not a task; what was held is dropped.
     hit(0, 1, 40, false, 6000); hit(0, 1, 100, true, 7000);
     assert.equal(tm.tasks.Tal["/monsters/bat"].v, 0, "a plain crit: not a task monster");
     hit(0, 1, 90, false, 8000);
     let r = row(8000);
     assert.deepEqual(Object.keys(r.byMon), ["Rat"], "nothing for the bat");
-    assert.deepEqual(r.byMonN, { Rat: 5 });
-    assert.ok(Math.abs(r.added - 423 / 6) < 1e-9); assert.ok(Math.abs(r.addedBy.Tal - 423 / 6) < 1e-9);
+    assert.deepEqual(r.byMonN, { Rat: 4 });
+    assert.ok(Math.abs(r.added - 303 / 6) < 1e-9); assert.ok(Math.abs(r.addedBy.Tal - 303 / 6) < 1e-9);
     assert.equal(tm.snapshot(8000).players.Tal.taskDmg, 0.2, "the badge's size is kept for the row");
     assert.equal(r.dmg, 0); assert.equal(r.hits, 0, "the row has no hits of its own: the totals do not count it");
     // A player with no badge is never looked at.
@@ -480,9 +481,51 @@ if (capture) {
     assert.equal(tm.tasks.Tal["/monsters/rat"].v, 1, "one plain crit does not turn a settled answer");
     hit(0, 0, 101, true, 22000);
     assert.equal(tm.tasks.Tal["/monsters/rat"].v, 0, "two do");
+    assert.deepEqual(saved.at(-1), ["Tal", "/monsters/rat", false], "and the kept answer is taken back");
     const before = row(22000).added;
     hit(0, 0, 80, false, 23000);
     assert.equal(row(23000).added, before);
-    tm.close(24000);
+    // A new task on the bat, taken after it read "not a task": one task-sized crit is enough again.
+    hit(0, 1, 120, true, 30000);
+    assert.equal(tm.tasks.Tal["/monsters/bat"].v, 1);
+    tm.close(31000);
+
+    // What is held outlasts the session: hits in one run, the crit in the next, all of it paid then.
+    const t2 = createMeter({ ability: h => info[h] || null }); n = 0; rat = bat = 9000; dR = dB = 0; id = 51;
+    start(t2, 51, 0); const hit2 = hitOn(t2);
+    hit2(0, 0, 60, false, 1000); hit2(0, 0, 60, false, 2000);
+    const first = t2.close(3000);
+    assert.equal(first.players.Tal.abilities.taskDamage, undefined);
+    n = 0; rat = bat = 9000; dR = dB = 0; id = 52; start(t2, 52, 10000);
+    hit2(0, 0, 120, true, 11000);
+    r = t2.snapshot(11000).players.Tal.abilities.taskDamage;
+    assert.ok(Math.abs(r.added - 240 / 6) < 1e-9, "the first run's held hits are paid when the answer comes");
+    assert.deepEqual(r.byMonN, { Rat: 3 });
+    t2.close(12000);
+
+    // Our own tasks come from the game's list: a task on it counts from the first hit, with no crit needed; when it
+    // leaves the list it stops at once; a monster not on it is still read from the crits.
+    const mine = new Set(["/monsters/rat"]);
+    const t3 = createMeter({ ability: h => info[h] || null, taskKnown: (name, hrid) => (name !== "Tal" ? -1 : mine.has(hrid) ? 1 : 0) }); n = 0; rat = bat = 9000; dR = dB = 0; id = 61;
+    start(t3, 61, 0); const hit3 = hitOn(t3), row3 = at => t3.snapshot(at).players.Tal.abilities.taskDamage;
+    hit3(0, 0, 60, false, 1000);
+    assert.ok(Math.abs(row3(1000).added - 10) < 1e-9, "the first hit on a listed task monster is credited");
+    hit3(0, 0, 100, true, 2000); hit3(0, 0, 100, true, 3000);
+    assert.equal(t3.tasks.Tal["/monsters/rat"].v, 1, "a listed task is not read from its crits");
+    hit3(0, 1, 40, false, 4000); hit3(0, 1, 121, true, 5000);
+    assert.equal(t3.tasks.Tal["/monsters/bat"].v, 1, "a monster not on the list is still read");
+    assert.ok(Math.abs(row3(5000).byMon.Bat - 161 / 6) < 1e-9);
+    mine.clear();
+    const was = row3(5000).byMon.Rat;
+    hit3(0, 0, 60, false, 6000);
+    assert.equal(t3.tasks.Tal["/monsters/rat"].v, 0, "off the list: over at once");
+    assert.equal(row3(6000).byMon.Rat, was);
+    t3.close(7000);
+
+    // A kept answer: after a reload the first hit counts.
+    const t4 = createMeter({ ability: h => info[h] || null, taskSaved: () => ({ Tal: { "/monsters/rat": 1 } }) }); n = 0; rat = bat = 9000; dR = dB = 0; id = 71;
+    start(t4, 71, 0); hitOn(t4)(0, 0, 60, false, 1000);
+    assert.ok(Math.abs(t4.snapshot(1000).players.Tal.abilities.taskDamage.added - 10) < 1e-9);
+    t4.close(2000);
     console.log("task monster from crits: ok");
 }

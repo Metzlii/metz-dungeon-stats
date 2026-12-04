@@ -46,7 +46,7 @@
     const VERSION = "0.2.36";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-03.6";
+    const BUILD = "2026-12-03.7";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1101,15 +1101,28 @@
         //   The hitter's state is the wave start's stats moved by the buffs that came or went since (amplify and crit
         // damage add, damage buffs multiply the max damage; a level buff changing leaves the crit unread); the target's
         // is its own stats with the debuffs kept from the casts that hit it.
-        //   Per player and monster: unknown until read; one plain crit settles "not a task", two task crits with no
-        // plain one between settle "task", and a settled answer changes only on two crits in a row saying otherwise (a
-        // task finished or a new one taken). While it is unknown each hit's shares are worked out both ways and the
-        // difference is held, paid when the answer is "task" and dropped otherwise, so the badge is credited from the
-        // first hit. The answers live as long as the page (tasks outlast a run); what is held ends with the session.
+        //   Per player and monster: unknown until read; one plain crit settles "not a task" and one crit at the task
+        // figure settles "task" (it was two until the operator's own Soul Hunter task took many waves to register,
+        // 2026-12-03: a dungeon shows a task monster a few times a run and most of its crits kill it or go unread. A
+        // crit matches a figure to within 1 in thousands, so one is enough: with a made-up badge on the players who
+        // have no task, none of their crits in the two recordings read as a task). A "task" answer goes back to "not
+        // a task" only on two plain crits in a row (a task finished). While it is unknown each hit's shares are worked
+        // out both ways and the difference is held, paid when the answer is "task" and dropped otherwise, so the
+        // badge is credited from the first hit. What is held outlasts the session (a dungeon run is a session and shows
+        // a task monster a few times, so the answer often comes a run or two later): it is then paid into the session
+        // in progress, a few hits dated late rather than lost. Measured on the 3 Dec frames against the task known
+        // from the start: two crits credited 53% of Dripyy's badge damage, one crit 89%, one crit with the held hits
+        // carried over all of it. The answers live as long as the page and "task" answers are kept across a reload
+        // (cfg.taskSaved / cfg.onTask), where two plain crits put a finished one right.
+        //   Our own tasks come from the game: it sends our task list (cfg.taskKnown: 1 a task in progress, 0 not on
+        // the list, -1 not known). A task on the list counts from the first hit with nothing read or held; one that
+        // leaves the list stops at once. A monster not on the list is still read like another player's, so nothing
+        // rests on the list being complete.
         //   Cost: the shares both ways come from one pass (hitShares); a pair that stays unread stops being held after
         // TASK_TRIES hits, and a settled pair's crits are read once in 5 s unless the last reading disagreed.
         const taskOf = {}, TASK_TRIES = 200, TASK_EVERY = 5000;
-        const taskRec = (u, tgt) => { if (!(Number(u.cs.taskDamage) > 0) || !tgt.hrid) return null; const o = taskOf[u.name] || (taskOf[u.name] = {}); return o[tgt.hrid] || (o[tgt.hrid] = { v: -1, run: 0, tries: 0, pend: null, at: 0 }); };
+        const taskRec = (u, tgt) => { if (!(Number(u.cs.taskDamage) > 0) || !tgt.hrid) return null; const o = taskOf[u.name] || (taskOf[u.name] = {}); return o[tgt.hrid] || (o[tgt.hrid] = { v: ((taskSaved || (taskSaved = (cfg.taskSaved && cfg.taskSaved()) || {}))[u.name] || {})[tgt.hrid] ? 1 : -1, run: 0, tries: 0, pend: null, at: 0 }); };
+        let taskSaved = null;
         const tailOf = h => String(h || "").split("/").pop();
         function critSeen(src, tgt, key, at, dmg) {
             const info = key === "auto" ? null : abilityOf(key), t0 = src.fx && src.fx.t0; if (!t0 || (key !== "auto" && !(info && info.dtype))) return -1;
@@ -1133,16 +1146,20 @@
             const put = (x, sign) => { const k = x.by + "|" + x.src, r = m.by.get(k); if (r) r.amt += sign * dmg * x.frac; else m.by.set(k, { by: x.by, src: x.src, amt: sign * dmg * x.frac }); };
             for (const x of alt) put(x, 1); for (const x of base) put(x, -1);
         }
-        function taskSee(rec, ev, hitter) {
+        function taskSee(rec, ev, hitter, hrid) {
             // How its crits read so far: plain, task, unread.
             const c = rec.n || (rec.n = [0, 0, 0]); c[ev < 0 ? 2 : ev]++;
             if (ev < 0) return;
             if (rec.v === ev) { rec.run = 0; return; }
-            if (rec.v === -1 && ev === 0) { rec.v = 0; rec.run = 0; rec.pend = null; return; }
-            if (++rec.run < 2) return;
-            rec.run = 0; rec.v = ev;
+            if (rec.v === 1 && ++rec.run < 2) return;
+            taskSet(rec, ev, hitter);
+            if (cfg.onTask) { try { cfg.onTask(hitter, hrid, ev === 1); } catch (_e) { /* keeping it is a convenience */ } }
+        }
+        // The answer for a pair; "task" pays what was held for it, anything else drops it.
+        function taskSet(rec, v, hitter) {
+            rec.run = 0; rec.v = v;
             const m = rec.pend; rec.pend = null;
-            if (ev !== 1 || !m || !cur) return;
+            if (v !== 1 || !m || !cur) return;
             for (const x of m.by.values()) { const pl = cur.players[x.by]; if (!pl || !x.amt) continue; const row = abilityRow(pl, x.src); row.added = (row.added || 0) + x.amt; const by = row.addedBy || (row.addedBy = {}); by[hitter] = (by[hitter] || 0) + x.amt;
                 if (x.src === "taskDamage") { const bm = row.byMon || (row.byMon = {}), bn = row.byMonN || (row.byMonN = {}); bm[m.mon] = (bm[m.mon] || 0) + x.amt; bn[m.mon] = (bn[m.mon] || 0) + m.n; } }
         }
@@ -1224,7 +1241,6 @@
             const s = cur; if (at) s.endAt = at; else s.endAt = s.lastAt;
             for (const name of Object.keys(down)) revive(name, s.endAt);
             cur = null; down = {}; recent = {}; oomSince = {}; okState = {};
-            for (const o of Object.values(taskOf)) for (const r of Object.values(o)) r.pend = null;
             return s;
         }
         function unit(u, i, isPlayer) {
@@ -1463,10 +1479,13 @@
                 if (/^dot:/.test(key)) payShares((e.s.dotShares || {})[who.s.name] || [], dmg, who.s.name, e.s.name);
                 else {
                     const tk = key === "auto" || /^\/abilities\//.test(key) ? taskRec(who.s, e.s) : null;
+                    const kn = tk && cfg.taskKnown ? cfg.taskKnown(who.s.name, e.s.hrid) : -1;
+                    if (kn === 1) { if (tk.v !== 1) taskSet(tk, 1, who.s.name); tk.own = true; }
+                    else if (tk && tk.own) { tk.own = false; if (kn === 0) taskSet(tk, 0, who.s.name); }
                     const shares = hitShares(who.s, e.s, key, at, e.dcrit > 0, !tk ? 0 : tk.v === 1 ? 1 : tk.v === -1 && tk.tries < TASK_TRIES ? 2 : 0); payShares(shares, dmg, who.s.name, e.s.name);
                     if (shares.alt) { tk.tries++; taskPend(tk, shares, shares.alt, dmg, e.s.name); }
                     const inf2 = abilityOf(key); if (inf2 && inf2.dot) (e.s.dotShares || (e.s.dotShares = {}))[who.s.name] = shares;
-                    if (tk && who === actor && e.isCrit && e.ddmg === 1 && e.s.hp > 0 && !(okAdd > 0) && (tk.v === -1 || tk.run > 0 || at - tk.at >= TASK_EVERY)) { tk.at = at; taskSee(tk, critSeen(who.s, e.s, key, at, dmg), who.s.name); }
+                    if (tk && kn !== 1 && who === actor && e.isCrit && e.ddmg === 1 && e.s.hp > 0 && !(okAdd > 0) && (tk.v === -1 || tk.run > 0 || at - tk.at >= TASK_EVERY)) { tk.at = at; taskSee(tk, critSeen(who.s, e.s, key, at, dmg), who.s.name, e.s.hrid); }
                 }
                 if (who.afterHit) { who.afterHit(); who.afterHit = null; }
             }
@@ -1660,7 +1679,7 @@
     // </meter>
 
     let buffSources = null;
-    state.meter = createMeter({ isBoss: h => !!(ref.bosses && ref.bosses.has(h)), ability: h => (ref.abilities && ref.abilities[h] && ref.abilities[h].meter) || null,
+    state.meter = createMeter({ isBoss: h => !!(ref.bosses && ref.bosses.has(h)), taskKnown: (name, hrid) => taskKnown(name, hrid), taskSaved: () => tasksAll(), onTask: (name, hrid, isTask) => noteTask(name, hrid, isTask), ability: h => (ref.abilities && ref.abilities[h] && ref.abilities[h].meter) || null,
         // The ability a buff comes from, by the buff's own id.
         // The drink a buff comes from: the one of that buff's drinks the player carries.
         buffItem: (u, cons) => ((ref.buffItems && ref.buffItems[u]) || []).find(h => (cons || []).includes(h)) || null,
@@ -2435,6 +2454,36 @@
     // stats (combatStats), so for them a changed stat is recorded instead -- leaving out any stat a buff running at
     // either moment acts on (in a capture of 67 waves the only stats that moved were ones with such a buff).
     const LOADOUT_KEY = "mds-loadouts-v1";
+    // Our own tasks (0.2.36): the login carries the task list (characterQuests) and a changed task comes as
+    // endCharacterQuests, so our own task monsters are known and need no reading. A task counts while it is in
+    // progress; one finished and not yet claimed is left to the crits (it is not known here whether the badge still
+    // counts on it). Before the list has been seen (taskOn null) nothing is known.
+    const quests = new Map();
+    let taskOn = null, taskMaybe = new Set();
+    function noteQuests(list, whole) {
+        if (!Array.isArray(list)) return;
+        if (whole) quests.clear();
+        for (const q of list) { if (!q || q.id == null) continue; if (q.status === "/quest_status/claimed" || q.status === "/quest_status/discarded") quests.delete(q.id); else quests.set(q.id, q); }
+        taskOn = new Set(); taskMaybe = new Set();
+        for (const q of quests.values()) if (q.monsterHrid) (q.status === "/quest_status/in_progress" ? taskOn : taskMaybe).add(q.monsterHrid);
+    }
+    const taskKnown = (name, hrid) => (!taskOn || !name || name !== state.characterName ? -1 : taskOn.has(hrid) ? 1 : taskMaybe.has(hrid) ? -1 : 0);
+    // Another player's task monsters, as the crits gave them: kept by name for a week, so a reload does not start the
+    // reading over.
+    const TASKS_KEY = "mds-tasks-v1";
+    let tasksSaved = null;
+    function tasksAll() {
+        if (tasksSaved) return tasksSaved;
+        try { tasksSaved = JSON.parse(localStorage.getItem(TASKS_KEY) || "{}") || {}; } catch (_e) { tasksSaved = {}; }
+        const old = Date.now() - 7 * 864e5;
+        for (const [n, o] of Object.entries(tasksSaved)) { for (const [h, at] of Object.entries(o || {})) if (!(at > old)) delete o[h]; if (!o || !Object.keys(o).length) delete tasksSaved[n]; }
+        return tasksSaved;
+    }
+    function noteTask(name, hrid, isTask) {
+        const all = tasksAll(), o = all[name];
+        if (isTask) (all[name] || (all[name] = {}))[hrid] = Date.now(); else if (o && o[hrid]) { delete o[hrid]; if (!Object.keys(o).length) delete all[name]; } else return;
+        try { localStorage.setItem(TASKS_KEY, JSON.stringify(all)); } catch (_e) { /* kept for this page */ }
+    }
     // Worn task badges (0.2.36, operator 2026-12-03: "stats should have access to party profiles"). A profile the game
     // sends (profile_shared: opened by hand, or by the helper collecting the party) carries every worn item with its
     // enhancement level, so the badge of the Task Badge row is the one the player wears, not a reading of its value.
@@ -4003,6 +4052,8 @@
             if (m.abilityCombatTriggersMap && typeof m.abilityCombatTriggersMap === "object") state.triggers.ability = m.abilityCombatTriggersMap;
             if (m.consumableCombatTriggersMap && typeof m.consumableCombatTriggersMap === "object") state.triggers.consumable = m.consumableCombatTriggersMap;
             if (type === "init_character_data" && Array.isArray(m.characterTalismans)) talismans.setAll(m.characterTalismans);
+            if (type === "init_character_data") { try { noteQuests(m.characterQuests, true); } catch (error) { warn("tasks", error); } }
+            else if (Array.isArray(m.endCharacterQuests)) { try { noteQuests(m.endCharacterQuests, false); } catch (error) { warn("tasks", error); } }
             if (type === "init_character_data") { if (ON_TEST_SERVER) { try { labLogin = trimTestLogin(type, m); if (lab) lab.setLogin(labLogin); } catch (error) { warn("lab login", error); } } onInitCharacter(m); return; }
             if (!state.characterId) return; // nothing before we know who we are
             retainFrame(type, m, "in");
@@ -6434,7 +6485,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 sumAdd += tot;
                 const id = "abilities|taskDamage", isOpen = metSubs.has(id), dash = `<td class="n">–</td>`, hits = m => `<td class="n">${num(cnt[m]).toLocaleString()}</td>`;
                 const badge = badgeOf(num(p.taskDmg));
-                const main = `<tr class="mds-subhead${isOpen ? " open" : ""}" data-sub="${id}" title="${badge.worn ? esc(`${itemName(badge.item)}${badge.lvl ? ` +${badge.lvl}` : ""}`) + "&#10;" : ""}${esc(t("What the task badge added on this player's task monsters (+{pct} damage). A critical hit has no roll, so a monster counts as a task once two of them land that much above the plain figure. Click for each monster", { pct: p.taskDmg > 0 ? `${+(p.taskDmg * 100).toFixed(2)}%` : "?" }))}"><td>${icon(badge.item)}${esc(t("Task Badge"))}</td>${dash.repeat(4)}<td class="n">${list.reduce((x, m) => x + num(cnt[m]), 0).toLocaleString()}</td>${dash.repeat(5)}${tail({ add: tot, prev: 0 })}</tr>`;
+                const main = `<tr class="mds-subhead${isOpen ? " open" : ""}" data-sub="${id}" title="${badge.worn ? esc(`${itemName(badge.item)}${badge.lvl ? ` +${badge.lvl}` : ""}`) + "&#10;" : ""}${esc(t("What the task badge added on this player's task monsters (+{pct} damage). Your own task monsters come from the game's task list; another player's are read from critical hits, which have no roll: one landing that much above the plain figure marks the monster. Click for each monster", { pct: p.taskDmg > 0 ? `${+(p.taskDmg * 100).toFixed(2)}%` : "?" }))}"><td>${icon(badge.item)}${esc(t("Task Badge"))}</td>${dash.repeat(4)}<td class="n">${list.reduce((x, m) => x + num(cnt[m]), 0).toLocaleString()}</td>${dash.repeat(5)}${tail({ add: tot, prev: 0 })}</tr>`;
                 return isOpen ? main + list.map(m => `<tr class="mds-subrow"><td translate="no">${monsterIcon(mon[m])}${esc(mon[m] ? gameName("monsterNames", mon[m], m) : m)}</td>${"<td></td>".repeat(4)}${hits(m)}${"<td></td>".repeat(5)}${tail({ add: by[m], prev: 0 })}</tr>`).join("") : main;
             };
             // The total line (operator, 2026-11-23): it stays under the rows however they are sorted.
