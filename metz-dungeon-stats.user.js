@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.36
+// @version      0.2.37
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.36";
+    const VERSION = "0.2.37";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-04.1";
@@ -358,7 +358,7 @@
         ref.bosses = new Set(Object.entries(data.combatMonsterDetailMap || {}).filter(([, v]) => v && v.isBoss).map(([h]) => h));
         ref.dungeons = {}; ref.keyActions = {}; ref.keyItems = new Set(); ref.realKeys = new Set(); ref.dungeonLoot = new Set(); ref.chestItems = {}; ref.items = {}; ref.buffItems = {};
         for (const [hrid, item] of Object.entries(data.itemDetailMap)) {
-            ref.items[hrid] = { name: item.name, category: item.categoryHrid, openable: !!item.isOpenable, openKey: item.openKeyItemHrid || null, tradable: item.isTradable === true, sellPrice: num(item.sellPrice), hp: num(item.consumableDetail && item.consumableDetail.hitpointRestore), hpOverMs: num(item.consumableDetail && item.consumableDetail.recoveryDuration) / 1e6 };
+            ref.items[hrid] = { name: item.name, category: item.categoryHrid, openable: !!item.isOpenable, openKey: item.openKeyItemHrid || null, tradable: item.isTradable === true, sellPrice: num(item.sellPrice), hp: num(item.consumableDetail && item.consumableDetail.hitpointRestore), hpOverMs: num(item.consumableDetail && item.consumableDetail.recoveryDuration) / 1e6, cdMs: num(item.consumableDetail && item.consumableDetail.cooldownDuration) / 1e6 };
             if (item.categoryHrid === "/item_categories/dungeon_key") ref.keyItems.add(hrid);
             for (const bf of (item.consumableDetail && item.consumableDetail.buffs) || []) if (bf && bf.uniqueHrid) ((ref.buffItems || (ref.buffItems = {}))[bf.uniqueHrid] || (ref.buffItems[bf.uniqueHrid] = [])).push(hrid);
         }
@@ -2458,7 +2458,11 @@
                 now[c.itemHrid] = num(c.count); where[c.itemHrid] = { kind, slot: six ? (i < 3 ? i : i - 3) : seq[kind] }; seq[kind]++;
             });
             for (const k of Object.keys(rec)) if (!(k in now)) delete rec[k];
-            for (const [item, count] of Object.entries(now)) { let r = rec[item]; if (!r) r = rec[item] = { t0: at, used: 0, count, t: at }; else { if (count < r.count) r.used += r.count - count; r.count = count; r.t = at; } r.kind = where[item].kind; r.slot = where[item].slot; }
+            // 0.2.37 (operator, 2026-12-06): a fall counts as use only up to what the cooldown allows since the last
+            // wave start. A teammate's count can bounce after a restock (a wave start with the new stack, then one
+            // still carrying the old count, then the new one again): the fall counted ~5,000 star fruit yogurt as
+            // eaten in 28 minutes and the rise back as a restock. Anything past the cap is a stock change, like a rise.
+            for (const [item, count] of Object.entries(now)) { let r = rec[item]; if (!r) r = rec[item] = { t0: at, used: 0, count, t: at }; else { if (count < r.count) { const drop = r.count - count, cd = (ref.items[item] && ref.items[item].cdMs) || 0; r.used += cd > 0 ? Math.min(drop, Math.floor(Math.max(0, at - r.t) / cd) + 1) : drop; } r.count = count; r.t = at; } r.kind = where[item].kind; r.slot = where[item].slot; }
         }
         for (const k of Object.keys(state.partyCons)) if (!seen.has(k)) delete state.partyCons[k];
         try { localStorage.setItem("mds-partycons-v1", JSON.stringify({ at, who: state.characterName, cons: state.partyCons })); } catch (_e) { /* fine */ }
