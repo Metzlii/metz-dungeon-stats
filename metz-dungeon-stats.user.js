@@ -2368,7 +2368,14 @@
     // ---------------------------------------------------------------------------------------------------------------
     // Market listings (your orders)
     // ---------------------------------------------------------------------------------------------------------------
-    function seedListings(rows) { if (!Array.isArray(rows)) return; for (const l of rows) if (isObj(l) && l.id != null) state.listings.set(l.id, snapshotListing(l)); }
+    // The login's list is every order the player has: one missing from it was claimed or cancelled while the script
+    // was not watching (Xtreme, 2026-12-08: two lumber buy orders kept as open, 151,000 "on order" each and 1.26b
+    // added to the crafting budget), so it leaves the saved list.
+    function seedListings(rows) {
+        if (!Array.isArray(rows)) return;
+        const ids = new Set(); for (const l of rows) if (isObj(l) && l.id != null) { ids.add(l.id); state.listings.set(l.id, snapshotListing(l)); }
+        for (const id of [...state.listings.keys()]) if (!ids.has(id)) state.listings.delete(id);
+    }
     const snapshotListing = l => ({ id: l.id, itemHrid: l.itemHrid, level: num(l.enhancementLevel), isSell: !!l.isSell, price: num(l.price), orderQuantity: num(l.orderQuantity), filledQuantity: num(l.filledQuantity), taxTaken: num(l.taxTaken), unclaimedCoinCount: num(l.unclaimedCoinCount), unclaimedItemCount: num(l.unclaimedItemCount), status: l.status, createdTimestamp: l.createdTimestamp });
     function onListings(m) {
         const rows = Array.isArray(m.endMarketListings) ? m.endMarketListings : [];
