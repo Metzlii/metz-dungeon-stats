@@ -2559,7 +2559,9 @@
         if (document.querySelector("[class*='SharableProfile_modal']")) clSeen = true;
         else if (clSeen || Date.now() - clSince > 15000) { clStop(); return; }
         for (const grid of document.querySelectorAll("[class*='SharableProfile_skillGrid']")) {
-            const modal = grid.closest("[class*='SharableProfile_modal']"), nameEl = modal && modal.querySelector("[class*='SharableProfile_name']");
+            // The player's name is in the window's header; SharableProfile_name is a house room's or shrine's, and every
+            // tab is on the page at once (hidden), so the first of those is a room name.
+            const modal = grid.closest("[class*='SharableProfile_modal__']"), nameEl = modal && modal.querySelector("[class*='SharableProfile_header']");
             const text = profileCl.cl.toFixed(2), old = grid.querySelector(".mds-cl");
             if (nameEl && !nameEl.textContent.includes(profileCl.name)) { if (old) old.remove(); continue; } // another player's window
             if (old) { if (old !== grid.lastElementChild) grid.appendChild(old); const v = old.querySelector(".mds-cl-v"); if (v && v.textContent !== text) v.textContent = text; continue; }
