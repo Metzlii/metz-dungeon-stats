@@ -2534,6 +2534,17 @@
     // Combat level on a profile's Skills tab (operator, 2026-12-08: "displays calculated CL on player profiles ... the open
     // square on the skills tab", two decimals). The game's formula on the profile's own skill levels; checked against the
     // combatLevel the game sends on five recorded profiles, all equal. Drawn as one more square in the skill grid.
+    // The square's icon, drawn the way the game's skill icons are (flat fills, the same shape again in white to lighten
+    // it, off-white shine, no outlines): a gold star for the level with a sword across it for combat.
+    const CL_ICON = '<svg viewBox="0 0 40 40" fill="none" width="100%" height="100%" aria-hidden="true">'
+        + '<path d="m20 1.5 5.4 11 12.1 1.8-8.8 8.5 2.1 12.1L20 29.2 9.2 34.9l2.1-12.1-8.8-8.5 12.1-1.8L20 1.5Z" fill="#FAA21E"/>'
+        + '<path d="m20 1.5 5.4 11 12.1 1.8-8.8 8.5 2.1 12.1L20 29.2 9.2 34.9l2.1-12.1-8.8-8.5 12.1-1.8L20 1.5Z" fill="#fff" fill-opacity=".2"/>'
+        + '<path d="M17.3 9.3c.8-1.6 1.6-3 2.7-4.8" stroke="#FEFEFE" stroke-width="1.8" stroke-linecap="round"/>'
+        + '<path d="M11.6 26.4 28 10l4-1.5-1.5 4-16.4 16.4-2.5-2.5Z" fill="#898989"/>'
+        + '<path d="M11.6 26.4 28 10l4-1.5-1.5 4-16.4 16.4-2.5-2.5Z" fill="#fff" fill-opacity=".8"/>'
+        + '<path d="m9 24.8 6.2 6.2" stroke="#D0333D" stroke-width="2.6" stroke-linecap="round"/>'
+        + '<path d="m12.3 28.7-4.4 4.4" stroke="#D0333D" stroke-width="2.4" stroke-linecap="round"/>'
+        + '<circle cx="6.9" cy="34.1" r="1.9" fill="#D0333D"/><circle cx="6.9" cy="34.1" r="1.9" fill="#fff" fill-opacity=".3"/></svg>';
     let profileCl = null;
     function noteProfileCl(m) {
         const p = (m && m.profile) || {}, name = (p.sharableCharacter || {}).name, lv = {};
@@ -2562,17 +2573,17 @@
             // The player's name is in the window's header; SharableProfile_name is a house room's or shrine's, and every
             // tab is on the page at once (hidden), so the first of those is a room name.
             const modal = grid.closest("[class*='SharableProfile_modal__']"), nameEl = modal && modal.querySelector("[class*='SharableProfile_header']");
-            const text = profileCl.cl.toFixed(2), old = grid.querySelector(".mds-cl");
+            const text = "Lv." + profileCl.cl.toFixed(2), old = grid.querySelector(".mds-cl");
             if (nameEl && !nameEl.textContent.includes(profileCl.name)) { if (old) old.remove(); continue; } // another player's window
             if (old) { if (old !== grid.lastElementChild) grid.appendChild(old); const v = old.querySelector(".mds-cl-v"); if (v && v.textContent !== text) v.textContent = text; continue; }
             const first = grid.querySelector("[class*='Skill_skill']"); if (!first) continue;
-            const levelEl = first.querySelector("[class*='Skill_level']");
+            const levelEl = first.querySelector("[class*='Skill_level']"), iconEl = first.querySelector("[class*='Skill_iconContainer']");
             const tile = document.createElement("div"); tile.className = first.className + " mds-cl";
             tile.title = "Combat level from these skills: 0.1 × (Stamina + Intelligence + Attack + Defense + best of Melee/Ranged/Magic) + 0.5 × best of Attack/Defense/Melee/Ranged/Magic";
-            const tag = document.createElement("div"); if (levelEl) tag.className = levelEl.className; tag.textContent = "CL";
-            const v = document.createElement("div"); v.className = "mds-cl-v"; v.textContent = text;
-            v.style.cssText = "grid-area:1/1;margin:auto;font-weight:600;font-variant-numeric:tabular-nums";
-            tile.append(tag, v); grid.appendChild(tile);
+            const icon = document.createElement("div"); if (iconEl) icon.className = iconEl.className; else icon.style.cssText = "grid-area:1/1;margin:18%;width:64%;height:64%";
+            icon.innerHTML = CL_ICON;
+            const v = document.createElement("div"); if (levelEl) v.className = levelEl.className; v.classList.add("mds-cl-v"); v.textContent = text;
+            tile.append(icon, v); grid.appendChild(tile);
         }
     }
     function wornBadge(name) {
