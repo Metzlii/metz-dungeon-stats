@@ -2531,6 +2531,48 @@
         const names = Object.keys(all); if (names.length > 60) for (const n of names.sort((a, b) => all[a].at - all[b].at).slice(0, names.length - 60)) delete all[n];
         try { localStorage.setItem(BADGE_KEY, JSON.stringify(all)); } catch (_e) { /* kept for this page */ }
     }
+    // Combat level on a profile's Skills tab (operator, 2026-12-08: "displays calculated CL on player profiles ... the open
+    // square on the skills tab", two decimals). The game's formula on the profile's own skill levels; checked against the
+    // combatLevel the game sends on five recorded profiles, all equal. Drawn as one more square in the skill grid.
+    let profileCl = null;
+    function noteProfileCl(m) {
+        const p = (m && m.profile) || {}, name = (p.sharableCharacter || {}).name, lv = {};
+        for (const s of p.characterSkills || []) if (s && s.skillHrid) lv[String(s.skillHrid).split("/").pop()] = Number(s.level) || 0;
+        if (!name || !("stamina" in lv)) return;
+        const g = k => lv[k] || 0, style = Math.max(g("melee"), g("ranged"), g("magic"));
+        profileCl = { name, cl: 0.1 * (g("stamina") + g("intelligence") + g("attack") + g("defense") + style) + 0.5 * Math.max(g("attack"), g("defense"), style) };
+        clWatch();
+    }
+    // Watches the page only while a profile window is coming or open: stops once it closes, or 15 s after a profile that
+    // never opened one (the Helper collecting the party, an officer check that closed it), so battles are not watched.
+    let clObserver = null, clQueued = false, clSeen = false, clSince = 0;
+    function clStop() { if (clObserver) { clObserver.disconnect(); clObserver = null; } }
+    function clWatch() {
+        clSeen = false; clSince = Date.now();
+        clDraw();
+        if (clObserver || typeof MutationObserver !== "function" || !document.body) return;
+        clObserver = new MutationObserver(() => { if (clQueued) return; clQueued = true; Promise.resolve().then(() => { clQueued = false; try { clDraw(); } catch (error) { warn("profile combat level", error); } }); });
+        clObserver.observe(document.body, { childList: true, subtree: true });
+    }
+    function clDraw() {
+        if (!profileCl) return;
+        if (document.querySelector("[class*='SharableProfile_modal']")) clSeen = true;
+        else if (clSeen || Date.now() - clSince > 15000) { clStop(); return; }
+        for (const grid of document.querySelectorAll("[class*='SharableProfile_skillGrid']")) {
+            const modal = grid.closest("[class*='SharableProfile_modal']"), nameEl = modal && modal.querySelector("[class*='SharableProfile_name']");
+            const text = profileCl.cl.toFixed(2), old = grid.querySelector(".mds-cl");
+            if (nameEl && !nameEl.textContent.includes(profileCl.name)) { if (old) old.remove(); continue; } // another player's window
+            if (old) { if (old !== grid.lastElementChild) grid.appendChild(old); const v = old.querySelector(".mds-cl-v"); if (v && v.textContent !== text) v.textContent = text; continue; }
+            const first = grid.querySelector("[class*='Skill_skill']"); if (!first) continue;
+            const levelEl = first.querySelector("[class*='Skill_level']");
+            const tile = document.createElement("div"); tile.className = first.className + " mds-cl";
+            tile.title = "Combat level from these skills: 0.1 × (Stamina + Intelligence + Attack + Defense + best of Melee/Ranged/Magic) + 0.5 × best of Attack/Defense/Melee/Ranged/Magic";
+            const tag = document.createElement("div"); if (levelEl) tag.className = levelEl.className; tag.textContent = "CL";
+            const v = document.createElement("div"); v.className = "mds-cl-v"; v.textContent = text;
+            v.style.cssText = "grid-area:1/1;margin:auto;font-weight:600;font-variant-numeric:tabular-nums";
+            tile.append(tag, v); grid.appendChild(tile);
+        }
+    }
     function wornBadge(name) {
         if (!name) return null;
         if (name === state.characterName) { for (const r of state.inventory.values()) if (r.itemLocationHrid && r.itemLocationHrid !== INV && r.count > 0 && isBadge(r.itemHrid)) return { item: r.itemHrid, lvl: r.enhancementLevel || 0 }; }
@@ -4095,7 +4137,7 @@
             switch (type) {
                 case "new_battle": onNewBattle(m); try { noteClasses(m); } catch (error) { warn("classes", error); } try { trackPartyCons(m); trackPartyXp(m); } catch (error) { warn("party consumables", error); } try { trackLoadouts(m); } catch (error) { warn("change log", error); } meterOnNewBattle(m); break;
                 case "battle_updated": meterOnUpdate(m); break;
-                case "profile_shared": try { noteProfileBadge(m); } catch (error) { warn("profile badge", error); } break;
+                case "profile_shared": try { noteProfileBadge(m); } catch (error) { warn("profile badge", error); } try { noteProfileCl(m); } catch (error) { warn("profile combat level", error); } break;
                 case "talismans_updated": try { noteTalismanRolls(m); } catch (error) { warn("talisman rolls", error); } try { noteTalismanSpend(m); } catch (error) { warn("talisman spend", error); } talismans.update(m.endCharacterTalismans, m.deletedTalismanIds); break;
                 case "new_guild_battle": try { noteTrialPlayers(m); } catch (error) { warn("trial players", error); } break;
                 case "guild_battle_updated": try { noteTrialCasts(m); } catch (error) { warn("trial casts", error); } break;
