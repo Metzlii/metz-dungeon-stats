@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.41
+// @version      0.2.42
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.41";
+    const VERSION = "0.2.42";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-04.1";
@@ -4494,7 +4494,10 @@
         // be a Cowbell Bag's 18% or a rounded-up small sale).
         const saleTax = s => {
             if (s.imported && s.taxBasis === "rate") { const t = Math.round(n(s.gross) * marketTaxRate(s.item, s.at)); return { tax: t, net: n(s.gross) - t }; }
-            return { tax: n(s.tax), net: s.net != null ? n(s.net) : n(s.gross) * (1 - marketTaxRate(s.item, s.at)) };
+            // Tax is always gross − net, so Net's "Sold before tax − Tax" adds up; a sale whose tax was not captured is
+            // taxed at the game's rate in both.
+            const net = s.net != null ? n(s.net) : n(s.gross) * (1 - marketTaxRate(s.item, s.at));
+            return { tax: s.tax != null ? n(s.tax) : n(s.gross) - net, net };
         };
         // Cash out: buys and craft coins.
         const buyBy = {}; let buyTotal = 0;
@@ -5777,7 +5780,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 card("Loot at open", fmtCoins(M.loot.atOpen), [`${M.loot.opened} Dungeon chest${M.loot.opened === 1 ? "" : "s"} opened, at bid`, M.loot.nestedOpened ? `${M.loot.nestedOpened} Chest${M.loot.nestedOpened === 1 ? "" : "s"} from inside them` : "", M.loot.tokens.value ? `${fmtCoins(M.loot.tokens.value)} of it Tokens, at the best shop bid per token${M.loot.tokens.now ? ` (${fmtQ(M.loot.tokens.now)} at today's bid)` : ""}` : "", `+ ${fmtCoins(M.loot.coins)} Coins`]),
                 card("Sold", fmtCoins(M.sold.loot.net), [`${M.sold.loot.qty} Items, after tax`, M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
                 card("Tax paid", fmtCoins(M.sold.loot.tax), [`${(M.tax.rate * 100).toFixed(1)}% of ${fmtCoins(M.sold.loot.gross)} loot sold${assumed}`, M.belowBid.value >= 0 ? `Sold ${fmtCoins(M.belowBid.value)} below the bid at open` : `Sold ${fmtCoins(-M.belowBid.value)} above the bid at open`, M.belowBid.unpriced ? `${fmtQ(M.belowBid.unpriced)} sold with no bid at open, left out` : ""]),
-                card("Net", fmtCoins(M.net), [`Sold ${fmtCoins(M.sold.loot.net)}`, `+ Chest coins ${fmtCoins(M.loot.coins)}`, `− Spent ${fmtCoins(M.spent.total)}`, `Held loot ${fmtCoins(M.heldLoot)} at bid`, M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(M.missingLoot)}`, M.reviewRows ? `${M.reviewRows} To review` : ""]),
+                card("Net", fmtCoins(M.net), [`Sold before tax ${fmtCoins(M.sold.loot.gross)}`, `− Tax ${fmtCoins(M.sold.loot.tax)}`, `+ Chest coins ${fmtCoins(M.loot.coins)}`, `− Spent ${fmtCoins(M.spent.total)}`, `Held loot ${fmtCoins(M.heldLoot)} at bid`, M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(M.missingLoot)}`, M.reviewRows ? `${M.reviewRows} To review` : ""]),
             );
             els["mds-cards"].innerHTML = sortCards("cards", cards).join("");
             // Consumables as Insight laid them out: icon, quantity held, name; the tile opens the item in the marketplace.
