@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.45
+// @version      0.2.46
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.45";
+    const VERSION = "0.2.46";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-04.1";
@@ -5771,7 +5771,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const assumed = M.tax.measured ? "" : " assumed";
             const cards = [
                 card("Clears", G.read ? G.total.clears : S.clears, [
-                    G.read ? `${G.log.clears} in the game's Loot & XP Log, up to ${fmtClock(G.lastEnd)}` : "This record only: open the Loot & XP Log for the game's count", G.read && G.own.clears ? `+ ${G.own.clears} this record saw that the log doesn't have yet` : "",
+                    G.read ? `${G.log.clears} in the game's Loot & XP Log` : "This record only: open the Loot & XP Log for the game's count", G.read && G.own.clears ? `+ ${G.own.clears} this record saw that the log doesn't have yet` : "",
                     G.read ? `${S.clears} timed by this record` : "",
                     `${S.fails} Failed${S.failRate != null ? ` (${(S.failRate * 100).toFixed(1)}%)` : ""}`, `${S.cancelled} Cancelled`, S.unknown ? `${S.unknown} End unknown` : ""]),
                 card("Average run", S.avgClearMs != null ? fmtDur(S.avgClearMs) : "–", S.clearMs.length ? [S.avgRunMs != null && S.fails ? `${fmtDur(S.avgRunMs)} counting fails` : "", `Fastest ${fmtDur(S.fastestMs)}`, `Slowest ${fmtDur(S.slowestMs)}`] : ["No completed run yet"]),
