@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.44
+// @version      0.2.45
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.44";
+    const VERSION = "0.2.45";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-04.1";
@@ -4513,6 +4513,7 @@
         // tables: a Large Treasure Chest counts wherever it was opened, since it is a large part of a Pirate Chest's
         // value). A box no dungeon chest drops (a task reward and the crates inside it) goes to "other boxes", out of
         // the loot and the net.
+        const droppedKeys = {};
         const other = { opened: 0, value: 0, coins: 0, kinds: {} }; const otherIds = new Set();
         // Tokens (operator, 2026-11-22): a token is worth the best bid per token among the shop items it buys, at the
         // opening, the same plain bid the rest of the loot is valued at. An opening recorded since 0.1.2 carries that
@@ -4544,8 +4545,11 @@
             for (const g of (o.gains || [])) {
                 if (g.item === "/items/coin") continue;
                 if (g.counted || X.isCounted(g.item)) { cb.counted[g.item] = (cb.counted[g.item] || 0) + n(g.qty); continue; }
+                // A key out of a chest goes into stock at no cost and opens a later chest, whose contents are counted then;
+                // its own bid would count that chest twice (operator, 2026-12-09: 123 Pirate Chest Keys, 0.495b).
                 const gi = bump(gained, g.item, () => ({ qty: 0, value: 0, priced: 0, chests: {} }));
                 gi.qty += n(g.qty); gi.chests[o.chest] = (gi.chests[o.chest] || 0) + n(g.qty);
+                if (X.isKey(g.item)) { droppedKeys[g.item] = (droppedKeys[g.item] || 0) + n(g.qty); continue; }
                 if (n(g.bid) > 0) { gi.value += g.bid * n(g.qty); gi.priced += n(g.qty); v += g.bid * n(g.qty); }
                 else if (X.isToken(g.item)) {
                     const t = tokenAt(g, n(o.at)); tokenLoot.qty += n(g.qty);
@@ -4561,7 +4565,7 @@
         let revalued = 0;
         for (const [chest, cb] of Object.entries(chestBy)) { const gi = gained[chest]; if (!gi) continue; const avgBid = gi.priced ? gi.value / gi.priced : 0; const opened = Math.min(cb.opened, gi.qty); gi.opened = cb.opened; revalued += avgBid * opened; }
         const chestValue = Object.values(chestBy).reduce((s, c) => s + c.value, 0), chestCoins = Object.values(chestBy).reduce((s, c) => s + c.coins, 0);
-        const loot = { atOpen: chestValue - revalued, atOpenRaw: chestValue, revalued, coins: chestCoins, opened: Object.values(chestBy).filter(c => c.dungeon).reduce((s, c) => s + c.opened, 0), nestedOpened: Object.values(chestBy).filter(c => !c.dungeon).reduce((s, c) => s + c.opened, 0), other, otherIds, tokens: tokenLoot, tokenRates };
+        const loot = { atOpen: chestValue - revalued, atOpenRaw: chestValue, revalued, coins: chestCoins, opened: Object.values(chestBy).filter(c => c.dungeon).reduce((s, c) => s + c.opened, 0), nestedOpened: Object.values(chestBy).filter(c => !c.dungeon).reduce((s, c) => s + c.opened, 0), other, otherIds, tokens: tokenLoot, tokenRates, droppedKeys };
         // Redemptions: tokens out, items in. What came in is dungeon loot too.
         const tokens = {};
         for (const [item, gi] of Object.entries(gained)) if (X.isToken(item)) { const t = bump(tokens, item, () => ({ gained: 0, redeemed: 0, received: {} })); t.gained += gi.qty; }
@@ -5767,8 +5771,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const assumed = M.tax.measured ? "" : " assumed";
             const cards = [
                 card("Clears", G.read ? G.total.clears : S.clears, [
-                    G.read ? `Game's Loot & XP Log, read ${fmtClock(G.lastEnd)}${G.own.clears ? ` + ${G.own.clears} since` : ""}` : "This record only: open the Loot & XP Log for the game's count",
-                    G.read ? `${S.clears} timed by this record` : "", G.uncovered ? `${G.uncovered} session${G.uncovered === 1 ? "" : "s"} from before the record not in the count` : "",
+                    G.read ? `${G.log.clears} in the game's Loot & XP Log, up to ${fmtClock(G.lastEnd)}` : "This record only: open the Loot & XP Log for the game's count", G.read && G.own.clears ? `+ ${G.own.clears} this record saw that the log doesn't have yet` : "",
+                    G.read ? `${S.clears} timed by this record` : "",
                     `${S.fails} Failed${S.failRate != null ? ` (${(S.failRate * 100).toFixed(1)}%)` : ""}`, `${S.cancelled} Cancelled`, S.unknown ? `${S.unknown} End unknown` : ""]),
                 card("Average run", S.avgClearMs != null ? fmtDur(S.avgClearMs) : "–", S.clearMs.length ? [S.avgRunMs != null && S.fails ? `${fmtDur(S.avgRunMs)} counting fails` : "", `Fastest ${fmtDur(S.fastestMs)}`, `Slowest ${fmtDur(S.slowestMs)}`] : ["No completed run yet"]),
                 card("Chests earned", earnedTotal, chestLines.length ? chestLines : ["None yet"]),
@@ -5780,7 +5784,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             { const XS = xpSummary(serverNow()); if (XS && XS.total > 0) cards.push(card("XP", fmtCoins(XS.total), [XS.perHour != null ? `${fmtCoins(XS.perHour)} / h` : "", XS.today ? `Today ${fmtCoins(XS.today.total)}` : "", `Active ${fmtHm(XS.activeMs)}`])); }
             cards.push(
                 card("Spent", fmtCoins(M.spent.total), [`Entry keys ${fmtCoins(M.spent.entryKeys)}`, `Chest keys ${fmtCoins(M.spent.chestKeys)}`, `Consumables ${fmtCoins(M.spent.consumables)}`, `Bought ${fmtCoins(M.spent.buys + M.spent.craftCoins)} as stock, charged as used`]),
-                card("Loot at open", fmtCoins(M.loot.atOpen), [`${M.loot.opened} Dungeon chest${M.loot.opened === 1 ? "" : "s"} opened, at bid`, M.loot.nestedOpened ? `${M.loot.nestedOpened} Chest${M.loot.nestedOpened === 1 ? "" : "s"} from inside them` : "", M.loot.tokens.value ? `${fmtCoins(M.loot.tokens.value)} of it Tokens, at the best shop bid per token${M.loot.tokens.now ? ` (${fmtQ(M.loot.tokens.now)} at today's bid)` : ""}` : "", `+ ${fmtCoins(M.loot.coins)} Coins`]),
+                card("Loot at open", fmtCoins(M.loot.atOpen), [`${M.loot.opened} Dungeon chest${M.loot.opened === 1 ? "" : "s"} opened, at bid`, M.loot.nestedOpened ? `${M.loot.nestedOpened} Chest${M.loot.nestedOpened === 1 ? "" : "s"} from inside them` : "", M.loot.tokens.value ? `${fmtCoins(M.loot.tokens.value)} of it Tokens` : "", ...Object.entries(M.loot.droppedKeys).map(([k, q]) => `${fmtQ(q)} ${it(k)}${q === 1 ? "" : "s"} dropped, used as chest keys at no cost`), `+ ${fmtCoins(M.loot.coins)} Coins`]),
                 card("Sold", fmtCoins(M.sold.loot.net), [`${M.sold.loot.qty} Items, after tax`, M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
                 card("Tax paid", fmtCoins(M.sold.loot.tax), [`${(M.tax.rate * 100).toFixed(1)}% of ${fmtCoins(M.sold.loot.gross)} loot sold${assumed}`, M.belowBid.value >= 0 ? `Sold ${fmtCoins(M.belowBid.value)} below the bid at open` : `Sold ${fmtCoins(-M.belowBid.value)} above the bid at open`, M.belowBid.unpriced ? `${fmtQ(M.belowBid.unpriced)} sold with no bid at open, left out` : ""]),
                 card("Net", fmtCoins(M.net), [`Sold before tax ${fmtCoins(M.sold.loot.gross)}`, `− Tax ${fmtCoins(M.sold.loot.tax)}`, `+ Chest coins ${fmtCoins(M.loot.coins)}`, `− Spent ${fmtCoins(M.spent.total)}`, S.totalMs >= 864e5 ? `${fmtCoins(M.net / (S.totalMs / 864e5))} / day over ${(S.totalMs / 864e5).toFixed(1)} days` : "", `Held loot ${fmtCoins(M.heldLoot)} at bid`, M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(M.missingLoot)}`, M.reviewRows ? `<button class="mds-act" data-act="goto" data-tab="loot" data-target="mds-missing" title="Loot no longer held whose bid moved more than 50% since the open, or has no bid: left out of Net until you accept a value for it on the Loot tab">${M.reviewRows} to value on the Loot tab</button>` : ""]),
