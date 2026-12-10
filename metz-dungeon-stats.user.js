@@ -5710,9 +5710,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         let cardOrders = {};
         try { cardOrders = JSON.parse(localStorage.getItem(CARDS_KEY) || "{}") || {}; } catch (_e) { cardOrders = {}; }
         // Default order of the Overview cards (operator's, 2026-11-01); a saved order replaces it, unknown cards follow.
-        const DEFAULT_CARD_ORDER = { cards: ["clears", "average-run", "chests-earned", "holdover-chests", "loot-at-open", "spent", "net", "sold", "cowbells", "in-dungeons", "between-runs"] };
+        const DEFAULT_CARD_ORDER = { cards: ["clears", "average-run", "chests-earned", "holdover-chests", "loot-at-open", "spent", "net", "sold", "tax-paid", "cowbells", "in-dungeons", "between-runs"] };
         function sortCards(container, htmls) {
-            const order = cardOrders[container] || DEFAULT_CARD_ORDER[container] || []; const keyOf = h => (h.match(/data-card="([^"]*)"/) || [])[1] || "";
+            let order = cardOrders[container] || DEFAULT_CARD_ORDER[container] || [];
+            // A card added after the order was saved sits beside its neighbour in the default order, not at the end.
+            const def = DEFAULT_CARD_ORDER[container] || [];
+            for (const [k, after] of [["tax-paid", "sold"]]) if (def.includes(k) && !order.includes(k) && order.includes(after)) { order = order.slice(); order.splice(order.indexOf(after) + 1, 0, k); }
+            const keyOf = h => (h.match(/data-card="([^"]*)"/) || [])[1] || "";
             return htmls.map((h, i) => ({ h, i, pos: order.indexOf(keyOf(h)) })).sort((a, b) => (a.pos < 0 ? 1e9 + a.i : a.pos) - (b.pos < 0 ? 1e9 + b.i : b.pos)).map(x => x.h);
         }
         function setCardOrder(container, order) { cardOrders[container] = order; try { localStorage.setItem(CARDS_KEY, JSON.stringify(cardOrders)); } catch (_e) { /* fine */ } render(); }
@@ -5769,7 +5773,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 card("Spent", fmtCoins(M.spent.total), [`Entry keys ${fmtCoins(M.spent.entryKeys)}`, `Chest keys ${fmtCoins(M.spent.chestKeys)}`, `Consumables ${fmtCoins(M.spent.consumables)}`, `Bought ${fmtCoins(M.spent.buys + M.spent.craftCoins)} as stock, charged as used`]),
                 card("Loot at open", fmtCoins(M.loot.atOpen), [`${M.loot.opened} Dungeon chest${M.loot.opened === 1 ? "" : "s"} opened, at bid`, M.loot.nestedOpened ? `${M.loot.nestedOpened} Chest${M.loot.nestedOpened === 1 ? "" : "s"} from inside them` : "", M.loot.tokens.value ? `${fmtCoins(M.loot.tokens.value)} of it Tokens, at the best shop bid per token${M.loot.tokens.now ? ` (${fmtQ(M.loot.tokens.now)} at today's bid)` : ""}` : "", `+ ${fmtCoins(M.loot.coins)} Coins`]),
                 card("Sold", fmtCoins(M.sold.loot.net), [`${M.sold.loot.qty} Items`, `${fmtCoins(M.sold.loot.tax)} Tax (${(M.tax.rate * 100).toFixed(1)}%${assumed})`, M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
-                card("Net", fmtCoins(M.net), [`Sold ${fmtCoins(M.sold.loot.net)}`, M.sold.loot.tax ? `after ${fmtCoins(M.sold.loot.tax)} tax paid` : "", `+ Chest coins ${fmtCoins(M.loot.coins)}`, `− Spent ${fmtCoins(M.spent.total)}`, `Held loot ${fmtCoins(M.heldLoot)} at bid`, M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(M.missingLoot)}`, M.reviewRows ? `${M.reviewRows} To review` : ""]),
+                card("Tax paid", fmtCoins(M.sold.loot.tax), [`${(M.tax.rate * 100).toFixed(1)}% of ${fmtCoins(M.sold.loot.gross)} loot sold${assumed}`, "Sold is after this tax"]),
+                card("Net", fmtCoins(M.net), [`Sold ${fmtCoins(M.sold.loot.net)}`, `+ Chest coins ${fmtCoins(M.loot.coins)}`, `− Spent ${fmtCoins(M.spent.total)}`, `Held loot ${fmtCoins(M.heldLoot)} at bid`, M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(M.missingLoot)}`, M.reviewRows ? `${M.reviewRows} To review` : ""]),
             );
             els["mds-cards"].innerHTML = sortCards("cards", cards).join("");
             // Consumables as Insight laid them out: icon, quantity held, name; the tile opens the item in the marketplace.
