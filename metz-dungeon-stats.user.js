@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.43
+// @version      0.2.44
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.43";
+    const VERSION = "0.2.44";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-04.1";
@@ -4645,7 +4645,8 @@
             const accepted = { qty: Math.min(acc.qty, missing), value: acc.qty ? acc.value * Math.min(acc.qty, missing) / acc.qty : 0 };
             const remaining = Math.max(0, missing - accepted.qty);
             const drift = bidNow != null && bidAtOpen ? Math.abs(bidNow - bidAtOpen) / bidAtOpen : null;
-            const review = remaining > 0 && (bidNow == null || (drift != null && drift > (X.reviewPct != null ? X.reviewPct : 0.5)));
+            const sellable = !X.isKey(item) && !X.isChest(item) && X.isTradable(item);
+            const review = sellable && remaining > 0 && (bidNow == null || (drift != null && drift > (X.reviewPct != null ? X.reviewPct : 0.5)));
             const netBid = bidNow != null ? bidNow * (1 - taxOn(item)) : null;
             rows.push({
                 item, gained: gainedQty, fromChests: gi.qty, redeemed: gi.redeemed || 0, opened, sold: s.qty, soldNet: s.net, soldTax: s.tax || 0, belowBid: s.qty > 0 && gi.priced ? s.qty * (gi.value / gi.priced) - s.gross : null, held: heldRecord, bag: held, holdover, listed: onMarket, kept, missing,
@@ -6028,8 +6029,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // The review list: review events not yet dismissed, plus the loot rows whose value needs a decision.
         function renderReview() {
             const done = new Set(Array.isArray(state.meta.reviewDone) ? state.meta.reviewDone : []);
-            const evs = state.timeline.filter(e => e.kind === "review" && !done.has(e.id)).slice(-100).reverse();
-            const M = getMoney(); const lootReview = M.rows.filter(r => r.review);
+            const M = getMoney();
+            const craftById = new Map(state.timeline.filter(e => e.kind === "craft").map(e => [e.id, e]));
+            const settled = e => { if (e.reason !== "key craft used materials with no recorded purchase price") return false; const c = craftById.get(e.craftId); const outs = c ? (c.outputs || []) : []; return outs.length > 0 && outs.every(o => M.keys[o.item] && M.keys[o.item].costPerKey != null); };
+            const evs = state.timeline.filter(e => e.kind === "review" && !done.has(e.id) && !settled(e)).slice(-100).reverse(); const lootReview = M.rows.filter(r => r.review);
             const detail = e => { const o = {}; for (const [k, v] of Object.entries(e)) if (!["id", "kind", "at", "clock", "src", "v", "reason", "fromRecord"].includes(k)) o[k] = v; const t = JSON.stringify(o); return t.length > 160 ? t.slice(0, 157) + "…" : t; };
             const rows = [];
             if (lootReview.length) rows.push(`<tr><td class="t">now</td><td>${lootReview.length} loot item${lootReview.length === 1 ? "" : "s"} no longer held with a bid that moved more than 50% since the open: value ${lootReview.length === 1 ? "it" : "them"} on the Loot tab</td><td class="d">${lootReview.map(r => itIcon(r.item) + " ×" + fmtQ(r.remaining)).join(", ")}</td><td></td></tr>`);
