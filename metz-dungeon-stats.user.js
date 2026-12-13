@@ -913,6 +913,7 @@
         // k weighs w(k) = k! (n - k)! / (n + 1)!; the badge gets the sum of w(k) (f - 1) M[S], each other one the sum of
         // (w(k) + f w(k + 1)) (M[S + it] - M[S]), out of f x M[all]. `task`: 0 without it, 1 with it, 2 both (the
         // shares without it, and the ones with it as `.alt`), for a monster not yet known to be a task or not.
+        const finisherOn = tgt => { const m = Number(tgt.mhp) || 0, before = (Number(tgt.hp) || 0) - (Number(tgt.dhpNow) || 0); return m > 0 && before < 0.5 * m; };
         function hitShares(src, tgt, key, at, isCrit, task) {
             if (!src.fx || !tgt.debuffs) return [];
             const hk = /^dot:/.test(key) ? key.slice(4) : key; if (hk !== "auto" && !/^\/abilities\//.test(hk)) return [];
@@ -923,6 +924,9 @@
             const mine = [...src.fx.list.values()].filter(x => x.until > at && readM.has(x.type)), theirs = [...tgt.debuffs.values()].filter(x => x.until > at && readT.has(x.type));
             const tal = (k, on) => { const v = on ? Number(src.cs[k]) || 0 : 0; if (v > 0) mine.push({ type: k, flat: v, ratio: 0, until: Infinity, src: k, by: src.name }); };
             tal("smite", tgt.boss); tal("shatter", isCrit); tal("consistency", hk === "auto");
+            // Finisher (the Taurus Slasher, test server 2026-12-13): +30% on a direct hit at an enemy below half its HP
+            // as the hit is rolled (the kernel's rule, attack.rs). Its own factor on the hit, credited to the hitter.
+            tal("finisher", !/^dot:/.test(key) && finisherOn(tgt));
             const tf = task ? 1 + (Number(src.cs.taskDamage) || 0) : 1, badge = frac => ({ by: src.name, src: "taskDamage", frac });
             const ids = [], seen = new Map();
             for (const x of mine.concat(theirs)) { x.bit = -1; if (!x.src || !x.by) continue; const k = x.src + "|" + x.by; if (!seen.has(k)) { if (ids.length >= 14) continue; seen.set(k, ids.length); ids.push(x); } x.bit = seen.get(k); }
@@ -931,7 +935,7 @@
             const rk = RES[d] || RES.physical, lvKey = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel", pen = Number(src.cs[rk[2]]) || 0, baseRes = Number(tgt.res[rk[1]]) || 0;
             const C = [[mine, AMP[d], "flat"], [mine, "damage", "ratio"], [mine, lvKey, "ratio"], [mine, lvKey, "flat"], [mine, "attackLevel", "ratio"], [mine, "attackLevel", "flat"], [mine, "accuracy", "ratio"],
                 [mine, "criticalRate", "flat"], [mine, "criticalDamage", "flat"], [mine, "smite", "flat"], [mine, "shatter", "flat"], [mine, "consistency", "flat"],
-                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"]];
+                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"], [mine, "finisher", "flat"]];
             const nc = C.length, base = new Float64Array(nc), coef = new Float64Array(nc * n);
             for (let c = 0; c < nc; c++) { const l = C[c][0], type = C[c][1], f = C[c][2]; for (const x of l) if (x.type === type) { if (x.bit < 0) base[c] += x[f]; else coef[c * n + x.bit] += x[f]; } }
             const lvBase = src.fx.lvBase, fb = src.fx.base, accSt = src.acc[st] || 0, accDen = (10 + (src.lv.attackLevel || 0)) * (1 + src.fx.acc0), evaSt = tgt.eva[st] || 0;
@@ -941,7 +945,7 @@
                 const h = hitChance(acc, evaSt * (1 + S[12]) + S[13]);
                 let pc = crB + S[7]; if (st === "ranged") pc += 0.3 * h;
                 const r = baseRes * (1 + S[14]) + S[15];
-                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]);
+                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]) * (1 + S[17]);
                 return { v: v0 * resistRatio(r, pen), vc: v0 * resistRatio(r, pen + S[10]), roll: 1 + S[11], pc: Math.max(0, Math.min(1, pc)), cd: cdB + S[8] };
             };
             const all = (1 << n) - 1, Sall = base.slice(); for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) Sall[c] += coef[c * n + i];
@@ -1149,7 +1153,7 @@
             const top = Math.floor((1 + (Number(src.cs[ak]) || 0) + amp - t0[ak]) * (ratio * maxD + flat) * (1 + (Number(src.cs.criticalDamage) || 0) + cd - t0.criticalDamage));
             let rr = 0, rf = 0, dt = Number(tgt.cs.damageTaken) || 0;
             for (const x of tgt.debuffs.values()) { if (!(x.until > at)) continue; if (x.type === rk[0]) { rr += x.ratio; rf += x.flat; } else if (x.type === "damageTaken") dt += x.flat; }
-            const k = resistRatio((Number(tgt.res[rk[1]]) || 0) * (1 + rr) + rf, (Number(src.cs[rk[2]]) || 0) + (Number(src.cs.shatter) || 0)) * (1 + dt) * (tgt.boss ? 1 + (Number(src.cs.smite) || 0) : 1) * (1 + (Number(src.cs[key === "auto" ? "autoAttackDamage" : "abilityDamage"]) || 0));
+            const k = resistRatio((Number(tgt.res[rk[1]]) || 0) * (1 + rr) + rf, (Number(src.cs[rk[2]]) || 0) + (Number(src.cs.shatter) || 0)) * (1 + dt) * (tgt.boss ? 1 + (Number(src.cs.smite) || 0) : 1) * (key !== "auto" && !/^\/abilities\//.test(key) || !finisherOn(tgt) ? 1 : 1 + (Number(src.cs.finisher) || 0)) * (1 + (Number(src.cs[key === "auto" ? "autoAttackDamage" : "abilityDamage"]) || 0));
             const near = f => dmg >= Math.ceil(top * k * f) - 1 && dmg <= Math.ceil((top + 1) * k * f) + 1;
             return near(1) ? 0 : near(1 + Number(src.cs.taskDamage)) ? 1 : -1;
         }
@@ -1494,6 +1498,7 @@
                     const kn = tk && cfg.taskKnown ? cfg.taskKnown(who.s.name, e.s.hrid) : -1;
                     if (kn === 1) { if (tk.v !== 1) taskSet(tk, 1, who.s.name); tk.own = true; }
                     else if (tk && tk.own) { tk.own = false; if (kn === 0) taskSet(tk, 0, who.s.name); }
+                    e.s.dhpNow = e.dhp;   // Finisher reads the target's HP before this message's damage
                     const shares = hitShares(who.s, e.s, key, at, e.dcrit > 0, !tk ? 0 : tk.v === 1 ? 1 : tk.v === -1 && tk.tries < TASK_TRIES ? 2 : 0); payShares(shares, dmg, who.s.name, e.s.name);
                     if (shares.alt) { tk.tries++; taskPend(tk, shares, shares.alt, dmg, e.s.name); }
                     const inf2 = abilityOf(key); if (inf2 && inf2.dot) (e.s.dotShares || (e.s.dotShares = {}))[who.s.name] = shares;
@@ -6279,7 +6284,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const pct1 = (a, b) => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : "–");
         const fmtN = v => (Math.abs(v) >= 1000 ? fmtCoins(v) : String(Math.round(v || 0)));
         // Our words through t() where a line is built from parts (localize() translates whole text nodes only).
-        const meterKeyName = k => k === "auto" ? t("Auto attack") : k === "bloom" ? t("Bloom") : k === "parry" ? t("Parry") : k === "thorns" ? t("Thorns and retaliation") : k === "dot:?" ? t("Damage over time") : /^dot:/.test(k) ? t("{ability} over time", { ability: abilityName(k.slice(4)) }) : /^\/abilities\//.test(k) ? abilityName(k) : /^\/items\//.test(k) ? itemName(k) : k === "curse" ? t("Curse (gear)") : k === "taskDamage" ? t("Task Badge") : k === "fury" ? t("Fury (gear)") : k === "weaken" ? t("Weaken (gear)") : TALISMAN_ROWS[k] ? t(TALISMAN_ROWS[k]) : k;
+        const meterKeyName = k => k === "auto" ? t("Auto attack") : k === "bloom" ? t("Bloom") : k === "parry" ? t("Parry") : k === "thorns" ? t("Thorns and retaliation") : k === "dot:?" ? t("Damage over time") : /^dot:/.test(k) ? t("{ability} over time", { ability: abilityName(k.slice(4)) }) : /^\/abilities\//.test(k) ? abilityName(k) : /^\/items\//.test(k) ? itemName(k) : k === "curse" ? t("Curse (gear)") : k === "taskDamage" ? t("Task Badge") : k === "fury" ? t("Fury (gear)") : k === "weaken" ? t("Weaken (gear)") : k === "finisher" ? t("Finisher (gear)") : TALISMAN_ROWS[k] ? t(TALISMAN_ROWS[k]) : k;
         const TALISMAN_ROWS = { smite: "Smite (talisman)", shatter: "Shatter (talisman)", consistency: "Consistency (talisman)", echo: "Echo (talisman)", overkill: "Overkill (talisman)", fortify: "Fortify (talisman)" };
         const meterKeyIcon = k => { const h = /^dot:/.test(k) ? k.slice(4) : k; return /^\/abilities\//.test(h) ? abilityIcon(h) : /^\/items\//.test(h) ? icon(h) : ""; };
         const sessTotal = s => Object.values((s && s.players) || {}).reduce((a, p) => a + (p.dealt || 0), 0);

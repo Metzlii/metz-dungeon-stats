@@ -274,6 +274,19 @@ console.log("meter: rules ok");
     console.log("talisman rows: ok");
 }
 
+// Finisher (the Taurus Slasher, test server 2026-12-13): +30% on a hit at an enemy below half its HP, the hitter's own row.
+{
+    const fm = createMeter({ ability: h => info[h] || null });
+    fm.newBattle({ type: "new_battle", battleId: 33, wave: 1, players: [player("Fin", 1, 1000, "", { finisher: 0.3 })], monsters: [monster("Rat", 1000)] }, 0);
+    // From full HP (1000 -> 400): not below half as the hit rolled, nothing to Finisher.
+    fm.update(upd(33, { 0: { atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 400, dmgCounter: 1 } }), 1000);
+    assert.ok(!fm.snapshot(1000).players.Fin.abilities.finisher, "no Finisher above half HP");
+    // From 400 of 1000: its share of the 130 is 0.3 / 1.3, 30.
+    fm.update(upd(33, { 0: { atkCounter: 2, isAutoAtk: true } }, { 0: { cHP: 270, dmgCounter: 2 } }), 2000);
+    assert.ok(Math.abs(fm.snapshot(2000).players.Fin.abilities.finisher.added - 30) < 1e-9, "Finisher: 0.3 / 1.3 of the hit");
+    console.log("finisher row: ok");
+}
+
 const capture = arg("--capture");
 if (capture) {
     const gd = JSON.parse(fs.readFileSync(arg("--game-data") || path.join(here, "..", "..", "rust_combat_Metz", "dist", "zone-site", "init_client_data.json"), "utf8")).abilityDetailMap;
