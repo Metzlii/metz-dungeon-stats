@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.46
+// @version      0.2.47
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@9c8edf889176d95f675ff2d853e024d22669603a/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@78c082b46e7da0e55fd4bf81060e1093a8e9781e/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.46";
+    const VERSION = "0.2.47";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-04.1";
+    const BUILD = "2026-12-13.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
