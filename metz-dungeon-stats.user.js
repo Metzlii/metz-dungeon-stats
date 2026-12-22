@@ -7580,7 +7580,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         };
         put(`{"schema":"metz-dungeon-stats-lab-frames/2","version":${JSON.stringify(VERSION)},"build":${JSON.stringify(BUILD)},"exportedAt":${serverNow()},"gameVersion":${JSON.stringify(ref.version == null ? null : ref.version)},"frames":[`);
         await state.record.eachBatch("frames", 2000, rows => {
-            for (const f of rows) if (f && (f.rule === "lab-battle" || f.type === "lab_mark")) buf.push(f);
+            // On the test server the battle messages are kept whole under the test rules, which come first in
+            // FRAME_RULES, so none is ever stored as "lab-battle" there (2026-12-22: a test-server export held the
+            // labels and no combat). They are the same messages; the trim below makes them the same shape.
+            for (const f of rows) if (f && (f.rule === "lab-battle" || f.type === "lab_mark" || (ON_TEST_SERVER && (f.rule === "test-battle" || f.rule === "test-new-battle")))) buf.push(f);
             if (buf.length >= 4000) { buf.sort(byTime); emit(buf.splice(0, buf.length - 2000)); }
         });
         buf.sort(byTime); emit(buf); buf = [];
