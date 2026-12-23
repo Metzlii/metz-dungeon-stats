@@ -10,7 +10,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const arg = k => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
 const text = fs.readFileSync(arg("--source") || path.join(here, "..", "metz-dungeon-stats.user.js"), "utf8");
-const { createMeter, meterAbilityInfo } = new Function(`${text.slice(text.indexOf("// <meter>"), text.indexOf("// </meter>"))}\nreturn { createMeter, meterAbilityInfo };`)();
+const { createMeter, meterAbilityInfo } = new Function(`const num = v => Number(v) || 0; // the script's own helper, defined outside the block\n${text.slice(text.indexOf("// <meter>"), text.indexOf("// </meter>"))}\nreturn { createMeter, meterAbilityInfo };`)();
 
 const ABILITIES = {
     "/abilities/water_strike": { abilityEffects: [{ effectType: "/ability_effect_types/damage" }] },
@@ -289,7 +289,7 @@ console.log("meter: rules ok");
 
 const capture = arg("--capture");
 if (capture) {
-    const gd = JSON.parse(fs.readFileSync(arg("--game-data") || path.join(here, "..", "..", "rust_combat_Metz", "dist", "zone-site", "init_client_data.json"), "utf8")).abilityDetailMap;
+    const gd = JSON.parse(fs.readFileSync(arg("--game-data") || path.join(here, "..", "..", "metz-combat-simulator-source", "dist", "zone-site", "init_client_data.json"), "utf8")).abilityDetailMap;
     // A capture is the capture command's { rows: [[ms, message], ...] }, or the rows on their own (a slice cut out of one).
     const readRows = () => { const j = JSON.parse(fs.readFileSync(capture, "utf8")); return Array.isArray(j) ? j : j.rows; };
     const m2 = createMeter({ ability: h => (gd[h] ? meterAbilityInfo(gd[h]) : null) }), out = [];
@@ -541,4 +541,51 @@ if (capture) {
     assert.ok(Math.abs(t4.snapshot(1000).players.Tal.abilities.taskDamage.added - 10) < 1e-9);
     t4.close(2000);
     console.log("task monster from crits: ok");
+}
+
+// 0.2.49: a planet has no waves and gives every fight the next battle id (from 1 each time the action starts), so
+// the fights that follow each other are one session, the stretch. A dungeon wave and a planet fight are never one
+// session, even with the same id.
+{
+    const solo = (battleId, hp = 1000) => ({ type: "new_battle", battleId, wave: 0, players: [player("Mage", 1, hp, "")], monsters: [monster("Imp", 400)] });
+    const kill = (m, id, n, at) => m.update(upd(id, { 0: { cHP: 1000, atkCounter: n, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 1 } }), at);
+    const m = createMeter({ ability: () => null });
+    assert.equal(m.newBattle(solo(1), 0), null); m.update(upd(1, { 0: { cHP: 1000, atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 1 } }), 1000);
+    assert.equal(m.newBattle(solo(2), 2000), null, "the next fight carries the stretch on");
+    assert.equal(m.update(upd(1, { 0: { cHP: 1000, atkCounter: 2, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 1 } }), 2500), false, "a message of the fight before is not this fight's");
+    m.update(upd(2, { 0: { cHP: 1000, atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 1 } }), 3000);
+    assert.equal(m.newBattle(solo(3), 4000), null);
+    let s = m.snapshot();
+    assert.deepEqual([s.stretch, s.battleId, s.fight, s.waves, s.players.Mage.dealt, s.check.waves, s.check.balanced, s.combatMs], [true, 1, 3, 3, 800, 2, 2, 4000], "three fights, one session, time without a break");
+    // A dungeon wave with the id the stretch is at: another session. Then a planet fight with the run's id: another again.
+    const closed = m.newBattle(wave(3, 1, [monster("Crab", 500)]), 5000);
+    assert.deepEqual([closed && closed.stretch, closed && closed.waves, m.session.stretch, m.session.battleId], [true, 3, undefined, 3], "the dungeon run closes the stretch");
+    const run = m.newBattle(solo(3), 6000);
+    assert.deepEqual([run && run.firstWave, run && run.stretch, m.session.stretch, m.session.fight], [1, undefined, true, 3], "a planet fight closes the run, same id or not");
+    // The action started again (ids from 1), or ten quiet minutes: a new stretch.
+    assert.equal(m.newBattle(solo(4), 7000), null);
+    const again = m.newBattle(solo(1), 8000);
+    assert.deepEqual([again && again.waves, m.session.battleId], [2, 1], "ids starting over begin a new stretch");
+    const quiet = m.newBattle(solo(2), 8000 + 10 * 60e3);
+    assert.deepEqual([quiet && quiet.waves, m.session.battleId], [1, 2], "ten quiet minutes end a stretch");
+    // A lost fight (nobody standing) is not a gap in the check; a won one is checked.
+    m.update(upd(2, { 0: { cHP: 0, dmgCounter: 1 } }, { 0: { cHP: 400, atkCounter: 1 } }), 9000 + 10 * 60e3);
+    m.newBattle(solo(3), 20000 + 10 * 60e3); kill(m, 3, 1, 21000 + 10 * 60e3); m.newBattle(solo(4), 30000 + 10 * 60e3);
+    s = m.snapshot();
+    assert.deepEqual([s.check.waves, s.check.balanced, s.check.gap, s.players.Mage.deaths], [1, 1, 0, 1], "the lost fight is left out of the check");
+    // A reload in a stretch: the piece kept by the page before joins the stretch the new page is in.
+    const before = createMeter({ ability: () => null }), after = createMeter({ ability: () => null });
+    before.newBattle(solo(7), 0); kill(before, 7, 1, 1000); before.newBattle(solo(8), 2000); kill(before, 8, 1, 3000);
+    const kept = JSON.parse(JSON.stringify(before.snapshot()));
+    after.newBattle(solo(10), 9000); kill(after, 10, 1, 9500);
+    assert.equal(after.stitch(kept), true);
+    s = after.snapshot();
+    assert.deepEqual([s.battleId, s.fight, s.waves, s.players.Mage.dealt, s.stitched], [7, 10, 3, 1200, 1], "the stretch is whole again, under its first fight's id");
+    const fresh = () => { const x = createMeter({ ability: () => null }); return x; };
+    let x = fresh(); x.newBattle(solo(8), 9000); assert.equal(x.stitch(kept), false, "the same fight again is not a later piece");
+    x = fresh(); x.newBattle(solo(1), 9000); assert.equal(x.stitch(kept), false, "ids starting over: another stretch");
+    x = fresh(); x.newBattle(solo(10), 3000 + 10 * 60e3); assert.equal(x.stitch(kept), false, "too long after the piece ended");
+    x = fresh(); x.newBattle(wave(9, 2, [monster("Crab", 500)]), 9000); assert.equal(x.stitch(kept), false, "a dungeon run is no piece of a stretch");
+    x = fresh(); assert.equal(x.stitch(kept), true); assert.equal(x.newBattle(solo(9), 9000), null, "with no fight seen yet the kept piece is taken up and carried on");
+    console.log("planet stretches: ok");
 }

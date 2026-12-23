@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.48
+// @version      0.2.49
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.48";
+    const VERSION = "0.2.49";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-22.1";
+    const BUILD = "2026-12-22.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1229,8 +1229,13 @@
         const abilityRow = (p, key) => p.abilities[key] || (p.abilities[key] = { dmg: 0, hits: 0, misses: 0, casts: 0, heal: 0 });
         function open(m, at) {
             cur = { v: 1, battleId: m.battleId, startAt: at, lastAt: at, firstWave: Number(m.wave) || 0, lastWave: Number(m.wave) || 0, waves: 0, combatMs: 0, players: {}, monsters: {}, monsterHpLost: 0, monsterHealed: 0, unassigned: 0, check: { waves: 0, balanced: 0, gap: 0 } };
+            // A planet (no waves): the session is the whole stretch. `battleId` stays its first fight's id, `fight` is the
+            // id of the fight in progress.
+            if (!(Number(m.wave) > 0)) { cur.stretch = true; cur.fight = m.battleId; }
             return cur;
         }
+        // The longest quiet between two fights of one stretch on a planet (a respawn is well inside it).
+        const STRETCH_GAP_MS = 10 * 60e3;
         // The check, for a wave that ended in a win (the next wave began, or the run was cleared): every monster was
         // seen going to 0 HP and every point it lost was credited to a player. A missed message leaves HP standing.
         // Time in combat runs without a break (operator, 2026-11-23: it paused between waves): a wave counts from its
@@ -1274,11 +1279,23 @@
         // A new wave. Returns the session it closed, if this battle is not the session's battle.
         function newBattle(m, at) {
             // 0.2.31: the wave just ended, for the actions the players took between it and this one.
-            const prevB = battle && cur && cur.battleId === m.battleId ? battle : null;
+            // 0.2.49 (operator, 2026-12-22: solo after the dungeon group stops). A dungeon run keeps one battle id from
+            // wave 1 to its end. A planet has no waves (wave 0) and every fight gets the next battle id, from 1 each
+            // time the action starts (the test server's frames of 12-04 to 12-07: 1,094 wave starts, every planet
+            // fight its own id with wave 0, both dungeon runs one id with waves 1 up). So a stretch on a planet is the
+            // fights that follow each other: the id went up and the quiet between them was short. A dungeon wave
+            // after a planet fight, or the other way round, is another session even when the two ids are the same
+            // number (run 1 of a dungeon, fight 1 of a planet). Each planet fight used to be a session of its own.
+            const planet = !(Number(m.wave) > 0);
+            const same = !!cur && (planet ? !!cur.stretch && m.battleId > cur.fight && at - cur.lastAt < STRETCH_GAP_MS : !cur.stretch && cur.battleId === m.battleId);
+            // The between-waves rule below was measured on dungeon waves only; a planet's fights keep out of it.
+            const prevB = battle && same && !planet ? battle : null;
             let closed = null;
-            if (cur && cur.battleId !== m.battleId) closed = close(undefined, cur.result === "clear");
-            else closeWave(true, at);
+            if (cur && !same) closed = close(undefined, cur.result === "clear");
+            // A planet fight that ended with nobody standing was lost: the HP its monsters kept is no gap in the check.
+            else closeWave(!planet || !battle || battle.p.some(u => u.hp > 0), at);
             if (!cur) open(m, at);
+            if (cur.stretch) cur.fight = m.battleId;
             const players = (m.players || []).map((u, i) => unit(u, i, true)), monsters = (m.monsters || []).map((u, i) => unit(u, i, false));
             battle = { p: players, m: monsters, startAt: at, lastAt: at, spawnHp: monsters.reduce((s, u) => s + u.hp, 0), lost: 0, healed: 0, unassigned: 0, wave: Number(m.wave) || 0, mon: [...new Set(monsters.map(u => u.name))].join(", ") };
             cur.waves++; cur.lastWave = Number(m.wave) || cur.lastWave; cur.lastAt = at;
@@ -1352,7 +1369,7 @@
             return closed;
         }
         function update(m, at) {
-            if (!battle || !cur || m.battleId !== cur.battleId) return false;
+            if (!battle || !cur || m.battleId !== (cur.stretch ? cur.fight : cur.battleId)) return false;
             const prevAt = battle.lastAt;
             battle.lastAt = at; cur.lastAt = at;
             // 0.2.35: every monster of the wave was already dead before this message, so what the players do in it is
@@ -1618,7 +1635,12 @@
         function stitch(saved) {
             if (!saved || !saved.players) return false;
             if (!cur) { restore(saved); return true; }
-            if (cur.battleId !== saved.battleId || num(saved.lastWave) >= num(cur.firstWave)) return false;
+            // Two pieces of one stretch on a planet: this page began at a later fight, soon after the saved piece ended.
+            if (cur.stretch || saved.stretch) {
+                if (!cur.stretch || !saved.stretch || !(cur.battleId > num(saved.fight ?? saved.battleId)) || !(num(cur.startAt) >= num(saved.lastAt)) || num(cur.startAt) - num(saved.lastAt) >= STRETCH_GAP_MS) return false;
+                if (cur.zone != null && saved.zone != null && (cur.zone !== saved.zone || num(cur.tier) !== num(saved.tier))) return false;
+                cur.battleId = saved.battleId;
+            } else if (cur.battleId !== saved.battleId || num(saved.lastWave) >= num(cur.firstWave)) return false;
             meterAdd(cur, saved);
             for (const k of ["zone", "tier", "runId"]) if (cur[k] == null && saved[k] != null) cur[k] = saved[k];
             cur.stitched = (cur.stitched || 0) + (saved.stitched || 0) + 1;
@@ -1736,17 +1758,20 @@
         // The dungeon run of this battle wins over the queue, and corrects an earlier tag (2026-12-02): joining a party
         // straight from a solo planet, the queue still showed the planet and the whole Pirate Cove session was filed
         // under Infernal Abyss.
-        const run = state.run && state.run.battleId === s.battleId && state.run.zone ? state.run : null;
+        // 0.2.49 (operator, 2026-12-22): a stretch on a planet is never the dungeon's, whatever the queue or an open
+        // run says. With the group stopped mid-run the run stayed open, and its battle id or the dungeon action in
+        // the queue filed the solo fights under the dungeon, so they were added to the party's total.
+        const planet = !!s.stretch;
+        const run = !planet && state.run && state.run.battleId === s.battleId && state.run.zone ? state.run : null;
         if (run && (s.zone !== run.zone || s.tier !== run.tier)) { s.zone = run.zone; s.tier = run.tier; }
         if (!s.zone) {
-            const a = currentDungeonAction() || currentAction();
+            const a = planet ? currentPlanetAction() : currentDungeonAction() || currentAction();
             if (a) { s.zone = a.actionHrid; s.tier = num(a.difficultyTier); }
-            else if (meterZoneLast && serverNow() - meterZoneLast.at < METER_STALE_MS) { s.zone = meterZoneLast.zone; s.tier = meterZoneLast.tier; }
+            else if (meterZoneLast && serverNow() - meterZoneLast.at < METER_STALE_MS && !ref.dungeons[meterZoneLast.zone] === planet) { s.zone = meterZoneLast.zone; s.tier = meterZoneLast.tier; }
         }
         if (s.zone) meterZoneLast = { zone: s.zone, tier: s.tier, at: serverNow() };
-        if (!s.runId && state.run && state.run.battleId === s.battleId) s.runId = state.run.id;
+        if (!planet && !s.runId && state.run && state.run.battleId === s.battleId) s.runId = state.run.id;
     }
-    const meterInCombat = () => { const s = state.meter.session; return !!(currentAction() || state.run || (s && serverNow() - num(s.lastAt) < 60e3)); };
     function meterSave(s, result) {
         if (!s || !s.waves || !s.players || !Object.keys(s.players).length) return null;
         delete s.live; delete s.seq; delete s.closeAfter;
@@ -1761,24 +1786,54 @@
         state.damage.push(ev);
         return ev;
     }
-    // The battle tab's running total (operator, 2026-11-23): every session closed on this page since the party went
-    // into combat, whole runs and parts alike. It ends when the combat action leaves the queue, the place or tier
-    // changes, or ten minutes pass with no battle; a reload starts it again.
+    // The battle tab's running total (operator, 2026-11-23): every session closed on this page at one place and tier,
+    // whole runs and parts alike. 0.2.49 (operator, 2026-12-22: the group stops, everyone fights solo for a while,
+    // the group starts again): one total per place. state.streak is the one of the place being fought; another
+    // place's is put aside and taken up again when the fight goes back there, so a stretch on a planet between two
+    // dungeon runs neither joins the party's total nor ends it. A total ends two hours after its last hit (the
+    // longest stop in the party log of 2026-12-04 was 80 minutes), on a reload, or with Reset damage data. Before,
+    // it ended when the place changed or ten minutes passed, and it was the planet fights filed under the dungeon
+    // that kept the party's alive, with the solo damage added to it.
+    const STREAK_KEEP_MS = 2 * 3600e3;
+    const streakKey = s => `${s.zone || "?"}|${s.tier ?? ""}`;
+    function streakTurn(k) {
+        const now = serverNow(), aside = state.streakAside || (state.streakAside = {});
+        for (const [key, p] of Object.entries(aside)) if (now - num(p.lastAt) > STREAK_KEEP_MS) delete aside[key];
+        if (state.streak && state.streak.key === k) return;
+        if (state.streak) aside[state.streak.key] = state.streak;
+        state.streak = aside[k] || null; delete aside[k];
+    }
     function streakAdd(s) {
         if (!s || !s.players || !Object.keys(s.players).length) return;
-        const k = `${s.zone || "?"}|${s.tier ?? ""}`;
-        if (!state.streak || state.streak.key !== k) state.streak = { key: k, streak: true, zone: s.zone || null, tier: s.tier ?? null, players: {}, runs: 0 };
-        const gap = num(s.startAt) - num(state.streak.lastAt);
-        if (state.streak.runs && gap > 0 && gap < 120e3) state.streak.combatMs = num(state.streak.combatMs) + gap;
+        const k = streakKey(s);
+        streakTurn(k);
+        const st = state.streak || (state.streak = { key: k, streak: true, zone: s.zone || null, tier: s.tier ?? null, players: {}, runs: 0 });
+        const gap = num(s.startAt) - num(st.lastAt);
+        if (st.runs && gap > 0 && gap < 120e3) st.combatMs = num(st.combatMs) + gap;
         // "N runs" counts runs, not pieces (operator, 2026-11-23: "2 runs" matched nothing): two pieces of one run,
-        // either side of a reload or a reset, are one run.
-        const ids = state.streak.ids || (state.streak.ids = []);
-        if (s.battleId == null || !ids.includes(s.battleId)) { state.streak.runs++; if (s.battleId != null) ids.push(s.battleId); }
-        meterAdd(state.streak, s);
+        // either side of a reload or a reset, are one run. A piece carries on from the piece before it: the same
+        // battle id and a later wave. The id alone no longer says so, now that a total lasts across stops: a
+        // dungeon's ids count its runs from 1 again each time the group starts, and every stretch on a planet
+        // begins at fight 1.
+        const piece = !s.stretch && s.battleId != null && s.battleId === st.lastId && num(s.firstWave) > num(st.lastIdWave);
+        if (!piece) st.runs++;
+        if (s.battleId != null) { const ids = st.ids || (st.ids = []); if (!ids.includes(s.battleId)) ids.push(s.battleId); st.lastId = s.battleId; st.lastIdWave = num(s.lastWave); }
+        meterAdd(st, s);
     }
     function streakCheck() {
-        const st = state.streak, s = state.meter.session; if (!st) return;
-        if (!meterInCombat() || (s && s.zone && `${s.zone}|${s.tier ?? ""}` !== st.key) || serverNow() - num(st.lastAt) > METER_STALE_MS && !(s && serverNow() - num(s.lastAt) < METER_STALE_MS)) state.streak = null;
+        const s = state.meter.session, now = serverNow();
+        if (s && s.zone) streakTurn(streakKey(s));
+        const st = state.streak; if (!st) return;
+        if (now - num(st.lastAt) > STREAK_KEEP_MS && !(s && streakKey(s) === st.key && now - num(s.lastAt) < STREAK_KEEP_MS)) state.streak = null;
+    }
+    // The running total the meter may show: the current place's. With a fight in progress somewhere else (a place
+    // not tagged yet) there is none to show, and the meter shows the fight.
+    function streakShown() { const st = state.streak, s = state.meter.session; return st && (!s || streakKey(s) === st.key) ? st : null; }
+    // A stretch on a planet has no last wave: it closes a few seconds after its action leaves the queue, or (the
+    // timer below) after ten quiet minutes.
+    function meterOnActions(rows) {
+        const s = state.meter.session; if (!s || !s.stretch || !s.zone || s.closeAfter || !Array.isArray(rows)) return;
+        if (rows.some(a => a && a.isDone && a.actionHrid === s.zone) && ![...queue.actions.values()].some(a => a.actionHrid === s.zone)) s.closeAfter = serverNow() + METER_SETTLE_MS;
     }
     function meterClosed(s, result) { if (result) s.result = result; if (s.battleId !== meterNoStreakBattle) streakAdd(s); else meterNoStreakBattle = null; return meterSave(s); }
     // Off (Settings → Damage meter, 0.2.1, operator 2026-11-23: some play on very old PCs): battle messages are not read
@@ -1786,7 +1841,7 @@
     const METER_OFF_KEY = PANEL_KEY + "-meter";
     const meterEnabled = () => { try { return localStorage.getItem(METER_OFF_KEY) !== "off"; } catch (_e) { return true; } };
     function meterDisable() {
-        state.meter.restore(null); state.streak = null; meterLast = null; meterCheckpointAt = 0;
+        state.meter.restore(null); state.streak = null; state.streakAside = {}; meterLast = null; meterCheckpointAt = 0;
         if (state.record) state.record.queue("meta", { key: "meterOpen", value: null });
     }
     // After Reset damage data the meter records again from the next wave, but the rest of the run the reset was
@@ -1805,22 +1860,27 @@
     function meterOnNewBattle(m) {
         if (!meterEnabled()) return;
         meterFoodRestore();
-        if (meterLast && meterLast.battleId === m.battleId && meterLast.wave === num(m.wave)) return; // duplicate roster send
-        meterLast = { battleId: m.battleId, wave: num(m.wave) };
+        // A duplicate roster send repeats the battle's start time as well (three in the test server's frames of 12-04
+        // to 12-07, 4 to 7 s after the first, the fight already under way). The same id and wave with another start
+        // time is a new fight: a planet's action stopped after its first fight and started again.
+        const start = m.combatStartTime || null;
+        if (meterLast && meterLast.battleId === m.battleId && meterLast.wave === num(m.wave) && (!start || !meterLast.start || start === meterLast.start)) return;
+        meterLast = { battleId: m.battleId, wave: num(m.wave), start };
         const closed = state.meter.newBattle(m, serverNow());
-        if (closed) meterClosed(closed);
+        if (closed) meterClosed(closed); else if (state.meter.session && state.meter.session.stretch) delete state.meter.session.closeAfter;
         meterTag(state.meter.session); streakCheck(); meterCheckpoint(); panel.meterPing();
     }
     function meterOnUpdate(m) { if (!meterEnabled()) return; state.meter.update(m, serverNow()); panel.meterPing(); }
     // A run that ended: its session closes once the last messages are in. A clear counts its last wave in the check.
     function meterRunEnded(run, result) {
-        const s = state.meter.session; if (!s || !run || (s.runId !== run.id && s.battleId !== run.battleId)) return;
+        const s = state.meter.session; if (!s || !run || s.stretch || (s.runId !== run.id && s.battleId !== run.battleId)) return;
         s.result = result; s.closeAfter = serverNow() + METER_SETTLE_MS;
     }
     setInterval(() => {
         try {
             const s = state.meter.session; if (!s) return;
             if (s.closeAfter && serverNow() >= s.closeAfter) { const r = s.result; meterClosed(state.meter.close(undefined, r === "clear"), r); panel.touch(); return; }
+            if (s.stretch && serverNow() - num(s.lastAt) > METER_STALE_MS) { meterClosed(state.meter.close()); panel.touch(); return; }
             if (Date.now() % 5000 < 1000) meterCheckpoint();
         } catch (error) { warn("damage meter timer", error); }
     }, 1000);
@@ -2249,7 +2309,10 @@
         const players = Array.isArray(m.players) ? m.players : [];
         const self = players.find(p => p && p.character && String(p.character.id) === state.characterId) || null;
         state.battleItems = new Set((self && self.combatConsumables || []).map(c => c.itemHrid).filter(Boolean));
-        const zone = currentDungeonZone();
+        // 0.2.49: a battle with no wave is a planet's (a dungeon's first wave is 1). With the group stopped mid-run the
+        // run was still open, so the open run named the dungeon and every solo fight after it closed one run as
+        // "ended early" and opened another (operator's report, 2026-12-22, replayed on the test page).
+        const zone = wave === 0 ? null : currentDungeonZone();
         if (!zone) { if (state.run) closeRun("stop", { reason: "left dungeon" }, "new_battle"); return; }
         const party = players.map(p => p.character && p.character.name).filter(Boolean);
         const tier = currentTier();
@@ -2275,6 +2338,8 @@
     // A dungeon action anywhere in the queue is the one being fought (2026-12-02): a planet kept queued behind it, as
     // the operator always has, is not, whatever the order says.
     function currentDungeonAction() { for (const a of queue.actions.values()) if (a.actionHrid && ref.dungeons[a.actionHrid]) return a; return null; }
+    // The planet being fought: the combat action in front that is not a dungeon.
+    function currentPlanetAction() { let best = null; for (const a of queue.actions.values()) if (a.actionHrid && a.actionHrid.startsWith("/actions/combat/") && !ref.dungeons[a.actionHrid]) { if (!best || num(a.ordinal) < num(best.ordinal)) best = a; } return best; }
     function currentDungeonZone() { const a = currentDungeonAction() || currentAction(); if (a && ref.dungeons[a.actionHrid]) return a.actionHrid; if (state.run) return state.run.zone; return null; }
     function currentTier() { const a = currentDungeonAction() || currentAction(); return a ? num(a.difficultyTier) : (state.run ? state.run.tier : 0); }
 
@@ -2285,6 +2350,7 @@
         if (Object.keys(xpDeltas).length) xpTick(xpDeltas, at);
         const diffs = applyRows(m.endCharacterItems, false);
         if (a.id != null) { if (a.isDone) queue.actions.delete(a.id); else queue.actions.set(a.id, a); }
+        if (a.isDone) meterOnActions([a]);
         if (ref.keyActions[a.actionHrid]) return onKeyCraft(m, a, diffs, at);
         if (ref.dungeons[a.actionHrid]) {
             const d = ref.dungeons[a.actionHrid]; const wave = num(a.wave);
@@ -4160,7 +4226,7 @@
                 case "new_guild_battle": try { noteTrialPlayers(m); } catch (error) { warn("trial players", error); } break;
                 case "guild_battle_updated": try { noteTrialCasts(m); } catch (error) { warn("trial casts", error); } break;
                 case "action_completed": onActionCompleted(m); break;
-                case "actions_updated": applyActions(m.endCharacterActions); streakCheck(); if (state.run && !currentDungeonZone()) closeRun("stop", { reason: "dungeon action removed from the queue" }, "actions_updated"); break;
+                case "actions_updated": applyActions(m.endCharacterActions); meterOnActions(m.endCharacterActions); streakCheck(); if (state.run && !currentDungeonZone()) closeRun("stop", { reason: "dungeon action removed from the queue" }, "actions_updated"); break;
                 case "items_updated": { const diffs = applyRows(m.endCharacterItems, false); if (diffs.length) onInventoryDiffs(diffs, "items_updated", m); break; }
                 case "skills_updated": { const d = applySkills(m.endCharacterSkills); if (Object.keys(d).length) { xpTick(d, serverNow()); noteSkillingXp(d, null, serverNow()); } break; }
                 case "loot_opened": onLootOpened(m); break;
@@ -6300,7 +6366,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             : s.aggregate ? t(s.runs === 1 ? "totals: {n} full run" : "totals: {n} full runs", { n: s.runs }) + (s.pieces ? ", " + t(s.pieces === 1 ? "{n} partly seen run" : "{n} partly seen runs", { n: s.pieces }) : "")
             : s.live ? (s.result ? t("{result}, closing", { result: resultWord(s.result) }) : serverNow() - num(s.lastAt) > METER_STALE_MS ? t("paused") : t("in progress")) + rejoined(s)
             : resultWord(s.result) + rejoined(s));
-        const wavesText = s => (s.aggregate || s.streak ? t("{n} waves", { n: num(s.waves).toLocaleString() }) : s.firstWave === s.lastWave ? t("wave {n}", { n: s.lastWave }) : t("waves {a}–{b}", { a: s.firstWave, b: s.lastWave }));
+        // A planet has fights, not waves (0.2.49: its sessions are whole stretches, and read "wave 0" before).
+        const wavesText = s => (!num(s.lastWave) && !(s.zone && ref.dungeons[s.zone]) ? t(num(s.waves) === 1 ? "{n} fight" : "{n} fights", { n: num(s.waves).toLocaleString() })
+            : s.aggregate || s.streak ? t("{n} waves", { n: num(s.waves).toLocaleString() }) : s.firstWave === s.lastWave ? t("wave {n}", { n: s.lastWave }) : t("waves {a}–{b}", { a: s.firstWave, b: s.lastWave }));
         // Live figures inside a sentence, each in a slot wide enough for its largest value, so a number changing does
         // not push the words after it (operator, 2026-11-23). Always "number label" with the number right-aligned in
         // its slot, so any blank is to the left of the number, the same everywhere. Marks are \u0001N\u0001 in the translated text.
@@ -6809,7 +6877,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const isRun = s => !!(s.zone && ref.dungeons[s.zone]);
             // Current run (0.2.29, operator): the combat session -- the battle card's All runs total with the run in
             // progress added in, the way the card builds it; copied only when it is shown.
-            const st = state.streak;
+            const st = streakShown();
             const sitting = () => {
                 const x = JSON.parse(JSON.stringify(st)), s0 = state.meter.session;
                 if (s0 && `${s0.zone || "?"}|${s0.tier ?? ""}` === st.key) { const gap = num(s0.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) x.combatMs = num(x.combatMs) + gap; x.liveNew = !(x.ids || []).includes(s0.battleId); state.meter.addLive(x, serverNow(), false); x.live = true; }
@@ -7319,7 +7387,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
             const info = [...host.children].find(c => /BattlePanel_infoArea__/.test(c.className || ""));
             if (info) { if (info.nextElementSibling !== bmEl) info.after(bmEl); } else if (bmEl.parentNode !== host) host.appendChild(bmEl);
-            const st = state.streak, streakView = !bmPerRun() && !!st, live0 = state.meter.session;
+            const st = streakShown(), streakView = !bmPerRun() && !!st, live0 = state.meter.session;
             let s = streakView ? live0 : perfTime("  └ meter: this battle's totals", () => state.meter.snapshot(serverNow()));
             const tq = performance.now();
             if (streakView) {
@@ -7648,7 +7716,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         if (!state.record) return;
         if (!W.confirm(t("Delete all damage meter data: {n} saved sessions, the totals per place and the run in progress? Runs, loot, XP and everything else stay.", { n: state.damage.length }))) return;
         for (const e of state.damage) state.record.remove("events", e.id);
-        state.damage = []; state.meta.damagePartial = {}; state.streak = null;
+        state.damage = []; state.meta.damagePartial = {}; state.streak = null; state.streakAside = {};
         state.record.queue("meta", { key: "damagePartial", value: {} }); state.record.queue("meta", { key: "meterOpen", value: null });
         meterNoStreakBattle = (state.meter.session && state.meter.session.battleId) ?? (meterLast && meterLast.battleId) ?? null;
         meterLast = null; // the next wave of this battle opens a fresh session
