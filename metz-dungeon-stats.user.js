@@ -46,7 +46,7 @@
     const VERSION = "0.2.54";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-24.6";
+    const BUILD = "2026-12-24.7";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -376,9 +376,19 @@
             }
             return { folded, before: drop.length ? drop[0][0] : 0 };
         }
+        // Delete the frames `pick(frame)` says yes to, one at a time under a cursor. Returns how many.
+        function deleteFrames(pick) {
+            return new Promise(resolve => {
+                try {
+                    let n = 0; const tx = db.transaction("frames", "readwrite"), c = tx.objectStore("frames").openCursor();
+                    c.onsuccess = () => { const cur = c.result; if (!cur) return; if (pick(cur.value || {})) { cur.delete(); n++; } cur.continue(); };
+                    tx.oncomplete = () => resolve(n); tx.onerror = tx.onabort = () => resolve(n);
+                } catch (_e) { resolve(0); }
+            });
+        }
         function count(store) { return new Promise(resolve => { try { const r = db.transaction(store, "readonly").objectStore(store).count(); r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(0); } catch (_e) { resolve(0); } }); }
         function clearAll() { return new Promise(resolve => { try { const names = [...db.objectStoreNames]; const tx = db.transaction(names, "readwrite"); for (const n of names) tx.objectStore(n).clear(); tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false); } catch (_e) { resolve(false); } }); }
-        const api = { queue, remove, flush, getAll, eachBatch, get, count, foldOld, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
+        const api = { queue, remove, flush, getAll, eachBatch, get, count, foldOld, deleteFrames, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
         const settle = () => { try { if (state.ready) queue("meta", { key: "ledger", value: ledgerState() }); } catch (_e) { /* fine */ } flush(); };
         W.addEventListener("pagehide", settle);
         document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") settle(); });
@@ -7760,6 +7770,17 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
     // memory; the file's shape is unchanged. Keys run in the order the frames were written, which is their time
     // order on one device; a short buffer puts back the few that crossed, and `ordered` at the end of the file says
     // whether every frame came out in time order. `onProgress(frames, packing)` is called as it goes.
+    // The frames "Export frames" would write, deleted (0.2.54, operator 2026-12-24: a long recording from weeks before
+    // kept every export at 33 MB and nothing but the caps ever removed it). The counts per page load start over, so a
+    // label started afterwards records in full.
+    const labFrame = f => f.rule === "lab-battle" || f.type === "lab_mark" || (ON_TEST_SERVER && (f.rule === "test-battle" || f.rule === "test-new-battle"));
+    async function labDeleteFrames() {
+        if (!state.record) return 0;
+        await state.record.flush();
+        const n = await state.record.deleteFrames(labFrame);
+        for (const k of [...state.frameCounts.keys()]) if (/^(lab-battle|test-battle|test-new-battle):/.test(k)) state.frameCounts.delete(k);
+        return n;
+    }
     async function labExportFrames(onProgress) {
         if (!state.record) return 0;
         await state.record.flush();
@@ -7782,7 +7803,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // On the test server the battle messages are kept whole under the test rules, which come first in
             // FRAME_RULES, so none is ever stored as "lab-battle" there (2026-12-22: a test-server export held the
             // labels and no combat). They are the same messages; the trim below makes them the same shape.
-            for (const f of rows) if (f && (f.rule === "lab-battle" || f.type === "lab_mark" || (ON_TEST_SERVER && (f.rule === "test-battle" || f.rule === "test-new-battle")))) buf.push(f);
+            for (const f of rows) if (f && labFrame(f)) buf.push(f);
             if (buf.length >= 4000) { buf.sort(byTime); emit(buf.splice(0, buf.length - 2000)); }
         });
         buf.sort(byTime); emit(buf); buf = [];
@@ -8006,7 +8027,7 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
 #mds-lab tr[data-k],#mds-lab .mdl-sec{cursor:pointer}#mds-lab tr.mdl-p td{background:#17212b}#mds-lab tr.mdl-m td{background:#131b23}#mds-lab tr[data-k]:hover td{background:#1d2a35}
 #mds-lab .mdl-sec{margin-top:8px;color:#9fb3c4;font-weight:600;user-select:none}
 #mds-lab .mdl-cols{display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0;color:#c9d4de}#mds-lab .mdl-cols label{white-space:nowrap;cursor:pointer}#mds-lab .mdl-cols input{width:auto;margin:0 3px 0 0}</style>
-<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export" title="The lab's rows, summary and cards as JSON">Export</button><button id="mdl-frames" title="The raw messages the game sent while a label was recording, as one gzipped file: about two hours of a dungeon, or about a day with Settings \u2192 Long lab recording">Export frames</button><button id="mdl-cols" title="Choose the columns of the hit table">Columns</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
+<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export" title="The lab's rows, summary and cards as JSON">Export</button><button id="mdl-frames" title="The raw messages the game sent while a label was recording, as one gzipped file: about two hours of a dungeon, or about a day with Settings \u2192 Long lab recording">Export frames</button><button id="mdl-delframes" title="Delete every raw message the lab has kept, so the next Export frames holds only what is recorded from now on. The lab's rows and the rest of the record stay">Delete frames</button><button id="mdl-cols" title="Choose the columns of the hit table">Columns</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
 <div class="mdl-main"><div id="mdl-body"></div></div>`;
         document.body.appendChild(root); labUi.root = root; labUi.body = root.querySelector("#mdl-body");
         const input = root.querySelector("#mdl-label");
@@ -8020,6 +8041,12 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
             const b = e.currentTarget; if (b.disabled) return;
             const label = b.textContent; b.disabled = true;
             labExportFrames((done, packing) => { b.textContent = `${packing ? "Packing" : "Reading"} ${done.toLocaleString("en-US")}`; }).catch(error => warn("export frames", error)).then(() => { b.disabled = false; b.textContent = label; });
+        });
+        root.querySelector("#mdl-delframes").addEventListener("click", e => {
+            const b = e.currentTarget; if (b.disabled) return;
+            if (!W.confirm("Delete every raw message the lab has kept? The lab's rows and the rest of the record stay.")) return;
+            const label = b.textContent; b.disabled = true; b.textContent = "Deleting";
+            labDeleteFrames().catch(error => { warn("delete frames", error); return 0; }).then(n => { b.textContent = `Deleted ${Number(n || 0).toLocaleString("en-US")}`; setTimeout(() => { b.disabled = false; b.textContent = label; }, 2500); });
         });
         root.querySelector("#mdl-cols").addEventListener("click", () => { labUi.showCols = !labUi.showCols; labDraw(true); });
         labUi.body.addEventListener("change", e => { const box = e.target.closest("input[data-col]"); if (!box) return;
