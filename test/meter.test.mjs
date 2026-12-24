@@ -287,6 +287,23 @@ console.log("meter: rules ok");
     console.log("finisher row: ok");
 }
 
+// 0.2.54, the operator's recording of 2026-12-24 with thorns on both players: one breath hits both, the monster loses
+// one figure. Shared by their thorns figures at first, then by each one's average thorns hit.
+{
+    const both = { type: "new_battle", battleId: 51, wave: 1, players: [player("Big", 1, 2000, "", { physicalThorns: 0.015, elementalThorns: 0.015 }), player("Small", 2, 2800, "", { parry: 0.084, physicalThorns: 0.005, elementalThorns: 0.005 })], monsters: [monster("Dragon", 30000)] };
+    const bm = createMeter({ ability: h => info[h] || null });
+    bm.newBattle(both, 0);
+    bm.update(upd(51, { 0: { cHP: 1900, dmgCounter: 1 }, 1: { cHP: 2700, dmgCounter: 1 } }, { 0: { cHP: 29960, atkCounter: 1, dmgCounter: 1 } }), 1000);
+    let b = bm.snapshot(1000);
+    assert.equal(b.unassigned, 0, "two thorns holders hit by one attack share the monster's loss");
+    assert.equal(b.players.Big.abilities.thorns.dmg, 30); assert.equal(b.players.Small.abilities.thorns.dmg, 10);
+    bm.update(upd(51, { 0: { cHP: 1800, dmgCounter: 2 }, 1: { cHP: 2600, dmgCounter: 2 } }, { 0: { cHP: 29940, atkCounter: 2, dmgCounter: 2 } }), 2000);
+    b = bm.snapshot(2000);
+    assert.equal(b.players.Big.abilities.thorns.dmg + b.players.Small.abilities.thorns.dmg, 60, "the total stays what the monster lost");
+    assert.equal(b.players.Big.abilities.thorns.dmg, 45); assert.equal(b.unassigned, 0);
+    console.log("two thorns holders, one attack: ok");
+}
+
 // 0.2.50, from the operator's duo recording of 2026-12-24 (a Parry holder and a player with thorns on a talisman).
 {
     const duo = (id, mons) => ({ type: "new_battle", battleId: id, wave: 1, players: [player("Thorn", 1, 2000, "", { physicalThorns: 0.015, elementalThorns: 0.015 }), player("Sword", 2, 2800, "", { parry: 0.084 })], monsters: mons });

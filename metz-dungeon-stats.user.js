@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.53
+// @version      0.2.54
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.53";
+    const VERSION = "0.2.54";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-24.5";
+    const BUILD = "2026-12-24.6";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1317,7 +1317,7 @@
                 prep: u.isPreparingAutoAttack ? "auto" : (u.preparingAbilityHrid || "auto"), flags: Object.fromEntries(FLAGS.map(f => [f, !!u[f]])),
                 // 0.2.30: the game sends physicalThorns / elementalThorns, never "thorns" (a thorny monster's reflected HP went
                 // to the hitter's "Own actions (HP cost)"); `parries` tells a parry from thorns when the counter took no HP.
-                counters: (Number(det.parry) || 0) + (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, parries: (Number(det.parry) || 0) > 0, thorny: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) > 0, reflects: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, dotBy: {}, dotFrom: null, hrid: isPlayer ? null : u.hrid || null, boss: !isPlayer && !!(cfg.isBoss && cfg.isBoss(u.hrid)),
+                counters: (Number(det.parry) || 0) + (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, parries: (Number(det.parry) || 0) > 0, thorny: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) > 0, reflects: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, thornPow: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0), dotBy: {}, dotFrom: null, hrid: isPlayer ? null : u.hrid || null, boss: !isPlayer && !!(cfg.isBoss && cfg.isBoss(u.hrid)),
                 cs: det, res: u.combatDetails || {}, debuffs: new Map(), fx: null, crit: Number(u.criticalDamageSplatCounter) || 0,
                 lv: Object.fromEntries(["attackLevel", "magicLevel", "meleeLevel", "rangedLevel"].map(k => [k, Number((u.combatDetails || {})[k]) || 0])), cons: (u.combatConsumables || []).filter(c => c && c.itemHrid).map(c => c.itemHrid),
                 acc: Object.fromEntries(["stab", "slash", "smash", "ranged", "magic"].map(k => [k, Number((u.combatDetails || {})[k + "AccuracyRating"]) || 0])), eva: Object.fromEntries(["stab", "slash", "smash", "ranged", "magic"].map(k => [k, Number((u.combatDetails || {})[k + "EvasionRating"]) || 0])) };
@@ -1559,6 +1559,17 @@
                         for (const x of cands.filter(c => c.ddmg > 0)) { const q = P(x), r = abilityRow(q, "thorns"), part = Math.min(left, r.hits > 0 ? Math.round(r.dmg / r.hits) : 0); if (part > 0) { q.dealt += part; r.dmg += part; r.hits++; q.hits++; left -= part; } }
                         dmg = left; cands = cands.filter(x => !(x.ddmg > 0));
                         if (!(dmg > 0)) continue;
+                    }
+                    // 0.2.54 (operator's recording of 2026-12-24, both players of a duo with thorns: 42 breaths that hit
+                    // both, 502 HP uncredited, no wave checked out). Several thorns holders struck by one attack: the
+                    // monster's loss is one figure and each one's part is a roll the messages never show. Shared by each
+                    // one's average thorns hit so far, or by their thorns figures until every one of them has a hit.
+                    if (cands.length > 1 && ma.length && cands.every(x => x.ddmg > 0 && x.s.reflects)) {
+                        const rows = cands.map(x => { const q = P(x); return { q, r: abilityRow(q, "thorns"), pow: x.s.thornPow || 0 }; });
+                        const known = rows.every(x => x.r.hits > 0 && x.r.dmg > 0), w = rows.map(x => (known ? x.r.dmg / x.r.hits : x.pow)), sum = w.reduce((a, b) => a + b, 0);
+                        let left = dmg;
+                        rows.forEach((x, i) => { const part = i === rows.length - 1 ? left : Math.min(left, Math.round(dmg * (sum > 0 ? w[i] / sum : 1 / rows.length))); left -= part; x.q.dealt += part; x.r.dmg += part; x.r.hits++; x.q.hits++; });
+                        continue;
                     }
                     if (cands.length === 1) { who = cands[0]; key = ma.length ? (who.dhp < 0 || !who.s.parries ? "thorns" : "parry") : `dot:${e.s.dotBy[who.s.name] || "?"}`;
                         if (key === "thorns" && who.dhp < 0 && who.s.parries && !who.s.thorny && ma.length && (ma[0].s.counters || !who.s.reflects)) { key = "parry"; parryThorn.add(who); } }
