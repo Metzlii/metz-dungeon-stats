@@ -46,7 +46,7 @@
     const VERSION = "0.2.52";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-24.3";
+    const BUILD = "2026-12-24.4";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6066,8 +6066,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         }
         function renderPlan() {
             // 0.2.52 (operator, 2026-12-24: "instead of alphabetical, put the dungeons in tier order. IE D1, D2"): by the
-            // dungeon the key belongs to, in the game's own order, chest key before entry key.
-            const dgOf = k => { for (const d of Object.values(ref.dungeons)) if (d.keyItem === k || d.chests.some(c => ref.chestItems[c] && ref.chestItems[c].key === k)) return d.index || 99; return 99; };
+            // dungeon the key belongs to, in the game's own order, entry key before chest key ("Let's keep entry key before
+            // chest key").
+            const dgOf = k => { for (const d of Object.values(ref.dungeons)) if (d.keyItem === k || d.chests.some(c => ref.chestItems[c] && ref.chestItems[c].key === k)) return (d.index || 99) * 2 + (d.keyItem === k ? 0 : 1); return 999; };
             const sel = els["mds-plan-key"]; const keys = [...ref.realKeys].filter(k => planRecipe(k)).sort((a, b) => dgOf(a) - dgOf(b) || it(a).localeCompare(it(b)));
             if (!keys.length) { sel.innerHTML = ""; els["mds-plan"].innerHTML = `<tr><td colspan="8" class="t">Key recipes come with the game data; log in first.</td></tr>`; els["mds-plan-sum"].textContent = ""; return; }
             if (!plan.key || !keys.includes(plan.key)) plan.key = keys.includes("/items/pirate_chest_key") ? "/items/pirate_chest_key" : keys[0];
