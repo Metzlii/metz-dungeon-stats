@@ -319,6 +319,22 @@ console.log("meter: rules ok");
     dm.update(upd(41, { 0: { cHP: 1900, dmgCounter: 4 }, 1: { cHP: 2800, dmgCounter: 1 } }, { 0: { cHP: 27084, atkCounter: 8, dmgCounter: 5 } }), 8000);
     d = dm.snapshot(8000);
     assert.equal(d.unassigned, 0); assert.equal(d.players.Thorn.abilities.thorns.dmg, 16); assert.equal(d.players.Sword.abilities.parry.dmg, 2900);
+    // 0.2.51, the second duo recording: the monster has thorns from a buff (Spike Shell), which its card never shows.
+    // The parry's counter hits for 700 and the thorns take 4 off the parrier, who carries a number; the ally is healed.
+    const before = dm.snapshot(8000).players.Sword.abilities.parry.dmg;
+    dm.update(upd(41, { 0: { cHP: 1800, dmgCounter: 5 } }, { 0: { cHP: 27084, atkCounter: 9 } }), 9000);
+    dm.update(upd(41, { 0: { cHP: 1900, dmgCounter: 5 }, 1: { cHP: 2796, dmgCounter: 2 } }, { 0: { cHP: 26384, atkCounter: 10, dmgCounter: 6 } }), 10000);
+    d = dm.snapshot(10000);
+    assert.equal(d.unassigned, 0, "nobody else can answer for the monster's loss: the listed Parry holder did it");
+    assert.equal(d.players.Sword.abilities.parry.dmg, before + 700); assert.equal(d.players.Thorn.healBy["Sword: parry"], 300);
+    // The parrier lowest on HP heals themself while the thorns answer: one figure under 100, counter hit or missed.
+    const done = d.players.Sword.healDone;
+    dm.update(upd(41, { 1: { cHP: 2000, dmgCounter: 3 } }, { 0: { cHP: 26384, atkCounter: 11 } }), 11000);
+    dm.update(upd(41, { 1: { cHP: 2094, dmgCounter: 4 } }, { 0: { cHP: 25884, atkCounter: 12, dmgCounter: 7 } }), 12000);
+    dm.update(upd(41, { 1: { cHP: 2184, dmgCounter: 5 } }, { 0: { cHP: 25884, atkCounter: 13, dmgCounter: 8 } }), 13000);
+    d = dm.snapshot(13000);
+    assert.equal(d.players.Sword.healDone, done + 94 + 90, "what is left of the 100 after the monster's thorns is Parry's heal");
+    assert.equal(d.unassigned, 0);
     console.log("duo counters and Parry's heal: ok");
 }
 

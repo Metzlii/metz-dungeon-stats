@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.50
+// @version      0.2.51
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.50";
+    const VERSION = "0.2.51";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-24.1";
+    const BUILD = "2026-12-24.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1508,6 +1508,11 @@
                     // number and all (50 such parries there), so against a monster with thorns a Parry holder counts
                     // with a number too.
                     let cands = listed.length <= 1 ? listed : ma.length ? listed.filter(x => (x.ddmg > 0 ? x.s.reflects || (x.s.parries && ma[0].s.counters) : x.s.parries)) : listed.filter(x => e.s.dotBy[x.s.name]);
+                    // 0.2.51 (operator's second duo recording, 2026-12-24: 3 parries uncredited, 1,640 HP). A monster's
+                    // thorns can come from a buff (the Evergreen Dragon's Spike Shell), which its stats never show:
+                    // the parrier then carries a number and a small HP loss with no thorns on the monster's card.
+                    // With nobody else to answer for the monster's loss, a listed Parry holder did it.
+                    if (!cands.length && ma.length) cands = listed.filter(x => x.s.parries);
                     // One parry and thorns in the same message (an attack on several players): the monster's HP is
                     // sent as one figure. Each thorns holder gets their own average thorns hit so far, the parry the
                     // rest, so the total stays what the monster lost.
@@ -1518,7 +1523,7 @@
                         if (!(dmg > 0)) continue;
                     }
                     if (cands.length === 1) { who = cands[0]; key = ma.length ? (who.dhp < 0 || !who.s.parries ? "thorns" : "parry") : `dot:${e.s.dotBy[who.s.name] || "?"}`;
-                        if (key === "thorns" && who.dhp < 0 && who.s.parries && !who.s.thorny && ma.length && ma[0].s.counters) { key = "parry"; parryThorn.add(who); } }
+                        if (key === "thorns" && who.dhp < 0 && who.s.parries && !who.s.thorny && ma.length && (ma[0].s.counters || !who.s.reflects)) { key = "parry"; parryThorn.add(who); } }
                 }
                 if (!who) { cur.unassigned += dmg; battle.unassigned += dmg; continue; }
                 let okAdd = 0;
@@ -1619,7 +1624,12 @@
                     // no player acting, a gain of exactly 100 or a smaller one that fills the player. The parrier is
                     // the one whose parry took HP in this message, else the only living player with Parry, else the
                     // one listed with no damage number, else the healed player if they have it.
-                    const parryBy = !pa.length && ma.length && e.ddmg === 0 && (gain === 100 || (gain < 100 && e.s.hp >= e.s.mhp)) ? parrierOf(e) : null;
+                    // 0.2.51: the parrier healing themself while the monster's thorns answer the counter shows the two as one
+                    // figure, under 100 with a number on them (8 heals averaging 92 read "Other" in the operator's meter):
+                    // what is left of the 100 is the parry's heal. The counter may have missed (4 of the 12 in the recording):
+                    // thorns answer a miss too. A hit on a Parry holder takes HP; a gain under a monster's action with a
+                    // number on them is only ever this.
+                    const parryBy = pa.length || !ma.length ? null : e.ddmg === 0 ? (gain === 100 || (gain < 100 && e.s.hp >= e.s.mhp) ? parrierOf(e) : null) : e.s.parries && gain < 100 && (!parried || parried === e.s) ? e.s : null;
                     const healer = bloom || (info && (info.heal || (info.drain && actor === e))) ? actor : parryBy ? { s: parryBy } : null;
                     const how = bloom ? "bloom" : parryBy ? "parry" : actor && actor.used;
                     const key = !healer ? "regen" : healer.s.name === e.s.name ? how : `${healer.s.name}: ${how}`;
@@ -6426,7 +6436,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function meterHeadShort(s) {
             const total = sessTotal(s), secs = sessSecs(s), c = s.check || {};
             const span = s.streak || s.aggregate ? meterResult(s) : `${wavesText(s)}${s.stitched ? ", " + t("stitched after a reload") : ""}${s.live ? "" : `, ${meterResult(s)}`}`;
-            const tip = `${span}. ${t("Checked {a} of {b} finished waves: every monster seen at 0 HP and every point credited to a player.", { a: c.balanced || 0, b: c.waves || 0 })}${c.gap ? " " + t("{n} HP unexplained.", { n: fmtN(c.gap) }) : ""}${s.unassigned ? " " + t("{n} not credited.", { n: fmtN(s.unassigned) }) : ""}`;
+            // 0.2.51 (operator, 2026-12-24: "the counter on the hover seems to maybe be doubling the amount"): a wave's gap is
+            // the HP its monsters kept plus the points nobody was credited with, so the two lines named the same points
+            // twice. "Unexplained" is now only the HP the monsters kept.
+            const left = Math.max(0, (c.gap || 0) - (s.unassigned || 0));
+            const tip = `${span}. ${t("Checked {a} of {b} finished waves: every monster seen at 0 HP and every point credited to a player.", { a: c.balanced || 0, b: c.waves || 0 })}${left > 0 ? " " + t("{n} HP unexplained.", { n: fmtN(left) }) : ""}${s.unassigned ? " " + t("{n} not credited.", { n: fmtN(s.unassigned) }) : ""}`;
             const ok = !c.gap && !s.unassigned;
             return { total: fmtN(total), dps: fmtInt(Math.round(total / secs)), line: `${meterWhere(s)} · <span title="${esc(t("Time in combat the meter has counted"))}">${fmtDur(num(s.combatMs))}</span>${s.live || s.streak ? "" : ` · ${esc(meterResult(s))}`}`, badge: `<span class="mds-check${ok ? "" : " bad"}" title="${esc(tip)}">${ok ? "✓" : "!"} ${c.balanced || 0}/${c.waves || 0}</span>` };
         }
