@@ -406,6 +406,7 @@
  "{n} used in the record": "紀錄中已使用 {n}",
  "{n} waves": "{n} 波",
  "{n} {key} = {crafts}, {total} to buy": "{n} 把 {key} = {crafts}，購買需 {total}",
+ "{n} {key}, {have} owned = {crafts}, {total} to buy": "{n} 把 {key}，已有 {have} 把 = {crafts}，購買需 {total}",
  "{over} over the budget of {budget}": "超出 {budget} 的預算 {over}",
  "{result}, closing": "{result}，正在結束",
  "{time} in combat": "戰鬥 {time}",

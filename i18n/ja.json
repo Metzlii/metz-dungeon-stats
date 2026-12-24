@@ -406,6 +406,7 @@
  "{n} used in the record": "記録内で {n} 使用",
  "{n} waves": "{n} ウェーブ",
  "{n} {key} = {crafts}, {total} to buy": "{key} {n} 個 = {crafts}、購入なら {total}",
+ "{n} {key}, {have} owned = {crafts}, {total} to buy": "{key} {n} 個、所持 {have} 個 = {crafts}、購入なら {total}",
  "{over} over the budget of {budget}": "予算 {budget} を {over} 超過",
  "{result}, closing": "{result}、終了処理中",
  "{time} in combat": "戦闘 {time}",

@@ -648,6 +648,7 @@
  "{n} used in the record",
  "{n} waves",
  "{n} {key} = {crafts}, {total} to buy",
+ "{n} {key}, {have} owned = {crafts}, {total} to buy",
  "{n}/day",
  "{over} over the budget of {budget}",
  "{pct} within 20 ms",

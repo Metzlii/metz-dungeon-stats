@@ -406,6 +406,7 @@
  "{n} used in the record": "{n} utilisés dans le registre",
  "{n} waves": "{n} vagues",
  "{n} {key} = {crafts}, {total} to buy": "{n} {key} = {crafts}, {total} à l'achat",
+ "{n} {key}, {have} owned = {crafts}, {total} to buy": "{n} {key}, {have} en stock = {crafts}, {total} à l'achat",
  "{over} over the budget of {budget}": "{over} au-delà du budget de {budget}",
  "{result}, closing": "{result}, fermeture",
  "{time} in combat": "{time} en combat",

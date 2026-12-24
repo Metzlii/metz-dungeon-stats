@@ -406,6 +406,7 @@
  "{n} used in the record": "использовано в записи: {n}",
  "{n} waves": "волн: {n}",
  "{n} {key} = {crafts}, {total} to buy": "{key} ×{n} = {crafts}, купить за {total}",
+ "{n} {key}, {have} owned = {crafts}, {total} to buy": "{key} ×{n}, в наличии {have} = {crafts}, купить за {total}",
  "{over} over the budget of {budget}": "на {over} больше бюджета {budget}",
  "{result}, closing": "{result}, закрытие",
  "{time} in combat": "{time} в бою",

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.55
+// @version      0.2.56
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.55";
+    const VERSION = "0.2.56";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-24.8";
+    const BUILD = "2026-12-24.9";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6197,7 +6197,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); const t = rowsFor(mid); if (t.cost <= budget && !t.unpriced.length) lo = mid; else hi = mid - 1; }
                 want = lo;
             }
-            const { crafts, rows, cost: total, unpriced } = rowsFor(Math.max(want, 0));
+            // 0.2.56 (operator, 2026-12-24: 500 wanted with 114 in the bag planned 500 crafts): keys already held count
+            // toward Keys wanted, under the same box as owned materials. A budget plan asks for no number, so it has none.
+            const have = mode === "wanted" && plan.owned ? Math.min(held(plan.key, 0), Math.max(want, 0)) : 0;
+            const { crafts, rows, cost: total, unpriced } = rowsFor(Math.max(want - have, 0));
             lastPlanRows = rows;
             els["mds-plan"].innerHTML = rows.map(x => `<tr><td class="k">${itemLink(x.item)}${x.tea ? "<small>artisan tea, by craft time</small>" : ""}</td><td>${x.item === "/items/coin" ? fmtCoins(x.perKey) : x.perKey.toFixed(x.perKey >= 10 ? 1 : 3)}</td><td>${x.item === "/items/coin" ? fmtCoins(x.need) : fmtQ(x.need)}</td><td>${x.item === "/items/coin" ? fmtCoins(x.owned) : fmtQ(x.owned)}${x.ordered ? `<small translate="no">${esc(t("+{n} on order", { n: fmtQ(x.ordered) }))}</small>` : ""}</td><td>${x.buy > 0 ? (x.item === "/items/coin" ? fmtCoins(x.buy) : fmtQ(x.buy)) : "–"}</td><td>${x.item === "/items/coin" ? "–" : coinsOr(x.ask, "no ask")}</td><td>${x.buy > 0 && x.cost != null ? fmtCoins(x.cost) : "–"}</td><td class="mds-acts mds-acts-plan">${x.item !== "/items/coin" && x.buy > 0 && !(ref.items[x.item] && ref.items[x.item].tradable === false) ? `<button class="mds-act" data-act="buy" data-item="${esc(x.item)}" data-qty="${x.buy}" title="${esc(t("Opens the game's buy window with {n} filled in", { n: fmtQ(x.buy) }))}">Buy</button>` : (x.item !== "/items/coin" ? (x.ordered ? "<small>on order</small>" : "<small>enough owned</small>") : "")}</td></tr>`).join("");
             // Cost per key at ask (everything bought now) beside the key's own ask.
@@ -6210,8 +6213,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const unpricedText = unpriced.length ? " " + t("({items} unpriced)", { items: unpriced.map(itemName).join(", ") }) : "";
             const head = mode === "budget"
                 ? (want > 0 ? t("A budget of {budget} buys {n} {key} ({crafts}) for {total}", { budget: fmtCoins(budget), n: want.toLocaleString(), key: keyName, crafts: craftsText, total: fmtCoins(total) }) : t("A budget of {budget} does not cover one {key}", { budget: fmtCoins(budget), key: keyName }) + unpricedText)
-                : t("{n} {key} = {crafts}, {total} to buy", { n: want.toLocaleString(), key: keyName, crafts: craftsText, total: fmtCoins(total) }) + ", " + (over > 0 ? t("{over} over the budget of {budget}", { over: fmtCoins(over), budget: fmtCoins(budget) }) : t("within the budget of {budget}", { budget: fmtCoins(budget) })) + unpricedText;
-            lastPlanWant = want;
+                : (have > 0 ? t("{n} {key}, {have} owned = {crafts}, {total} to buy", { n: want.toLocaleString(), have: have.toLocaleString(), key: keyName, crafts: craftsText, total: fmtCoins(total) }) : t("{n} {key} = {crafts}, {total} to buy", { n: want.toLocaleString(), key: keyName, crafts: craftsText, total: fmtCoins(total) })) + ", " + (over > 0 ? t("{over} over the budget of {budget}", { over: fmtCoins(over), budget: fmtCoins(budget) }) : t("within the budget of {budget}", { budget: fmtCoins(budget) })) + unpricedText;
+            lastPlanWant = Math.max(want - have, 0);
             els["mds-plan-sum"].setAttribute("translate", "no");
             els["mds-plan-sum"].textContent = `${head}${lockedTotal > 0 ? " (" + t("{n} of it in buy orders", { n: fmtCoins(lockedTotal) }) + ")" : ""}, ${art ? t("artisan {pct}", { pct: (art.rate * 100).toFixed(1) + "%" }) : t("no artisan tea slotted")}. ${t("Crafting cost {cost} per key at ask", { cost: perKeyOk ? fmtCoins(perKeyCost) : "?" })}${keyAsk != null ? " " + t("against {ask} to buy a key", { ask: fmtCoins(keyAsk) }) + ` (${perKeyOk ? (perKeyCost < keyAsk ? t("crafting saves {n}", { n: fmtCoins(keyAsk - perKeyCost) }) : t("buying saves {n}", { n: fmtCoins(perKeyCost - keyAsk) })) : "?"})` : ""}.`;
         }

@@ -406,6 +406,7 @@
  "{n} used in the record": "기록 중 {n} 사용",
  "{n} waves": "{n}웨이브",
  "{n} {key} = {crafts}, {total} to buy": "{key} {n}개 = {crafts}, 구매 시 {total}",
+ "{n} {key}, {have} owned = {crafts}, {total} to buy": "{key} {n}개, 보유 {have}개 = {crafts}, 구매 시 {total}",
  "{over} over the budget of {budget}": "예산 {budget}에서 {over} 초과",
  "{result}, closing": "{result}, 닫는 중",
  "{time} in combat": "전투 {time}",
