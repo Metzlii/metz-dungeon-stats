@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.52
+// @version      0.2.53
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.52";
+    const VERSION = "0.2.53";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-24.4";
+    const BUILD = "2026-12-24.5";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -250,6 +250,21 @@
     // ---------------------------------------------------------------------------------------------------------------
     // IndexedDB record: one database per character, small writes, batched into one transaction per second.
     // ---------------------------------------------------------------------------------------------------------------
+    // A newer version on Greasy Fork (operator, 2026-12-24: a member a version behind hit a problem already fixed; a
+    // script cannot make Tampermonkey update): the listing's own version line is read half a minute after the page
+    // loads and every six hours, and the panel says so with a link that opens the script manager's install prompt.
+    const UPDATE_META = "https://update.greasyfork.org/scripts/603399/Metz%20Dungeon%20Stats.meta.js", UPDATE_SCRIPT = "https://update.greasyfork.org/scripts/603399/Metz%20Dungeon%20Stats.user.js";
+    const UPDATE = { latest: null, dismissed: null, checkedAt: 0 };
+    const versionNewer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; } return false; };
+    function checkUpdate() {
+        return fetch(UPDATE_META, { credentials: "omit", cache: "no-store" }).then(r => (r.ok ? r.text() : "")).then(text => {
+            const m = /^\/\/\s*@version\s+([0-9][0-9.]*)\s*$/m.exec(text); UPDATE.checkedAt = Date.now();
+            const latest = m && versionNewer(m[1], VERSION) ? m[1] : null;
+            if (latest !== UPDATE.latest) { UPDATE.latest = latest; try { panel.touch(); } catch (_e) { /* no panel yet */ } }
+            return latest;
+        }).catch(() => null);
+    }
+    if (/milkywayidle/.test(location.hostname)) { setTimeout(checkUpdate, 30e3); setInterval(checkUpdate, 6 * 3600e3); }
     const STORES = { events: { keyPath: "id" }, runs: { keyPath: "id" }, inventory: { keyPath: "hash" }, meta: { keyPath: "key" }, frames: { keyPath: "id" }, xp: { keyPath: "id" } };
 
     function openDb(characterId) {
@@ -338,9 +353,32 @@
                 } catch (_e) { resolve(0); }
             });
         }
+        // Keep the newest `keep` events of a kind; hand each older one to `fold` and delete it, 200 at a time, the
+        // value `metaOf()` returns written in the same step so a tab closed half way loses nothing. Only keys and
+        // times are held: the events are never all in memory (0.2.53: a record of 54,000 damage sessions).
+        async function foldOld(kind, keep, timeOf, fold, metaOf) {
+            const only = IDBKeyRange.only(kind);
+            const total = await new Promise(resolve => { try { const r = db.transaction("events", "readonly").objectStore("events").index("kind").count(only); r.onsuccess = () => resolve(r.result || 0); r.onerror = () => resolve(0); } catch (_e) { resolve(0); } });
+            if (total <= keep) return { folded: 0, before: 0 };
+            const list = await new Promise(resolve => { const out = []; try { const c = db.transaction("events", "readonly").objectStore("events").index("kind").openCursor(only); c.onsuccess = () => { const cur = c.result; if (!cur) return resolve(out); out.push([timeOf(cur.value), cur.primaryKey]); cur.continue(); }; c.onerror = () => resolve([]); } catch (_e) { resolve([]); } });
+            list.sort((a, b) => b[0] - a[0]);
+            const drop = list.slice(keep); let folded = 0;
+            for (let i = 0; i < drop.length; i += 200) {
+                const part = drop.slice(i, i + 200);
+                const ok = await new Promise(resolve => {
+                    try {
+                        const tx = db.transaction(["events", "meta"], "readwrite"), os = tx.objectStore("events"); let left = part.length;
+                        for (const [, key] of part) { const g = os.get(key); g.onsuccess = () => { if (g.result) { fold(g.result); os.delete(key); } if (--left === 0) tx.objectStore("meta").put(metaOf(drop[0][0])); }; }
+                        tx.oncomplete = () => resolve(true); tx.onerror = tx.onabort = () => resolve(false);
+                    } catch (_e) { resolve(false); }
+                });
+                if (!ok) break; folded += part.length;
+            }
+            return { folded, before: drop.length ? drop[0][0] : 0 };
+        }
         function count(store) { return new Promise(resolve => { try { const r = db.transaction(store, "readonly").objectStore(store).count(); r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(0); } catch (_e) { resolve(0); } }); }
         function clearAll() { return new Promise(resolve => { try { const names = [...db.objectStoreNames]; const tx = db.transaction(names, "readwrite"); for (const n of names) tx.objectStore(n).clear(); tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false); } catch (_e) { resolve(false); } }); }
-        const api = { queue, remove, flush, getAll, eachBatch, get, count, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
+        const api = { queue, remove, flush, getAll, eachBatch, get, count, foldOld, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
         const settle = () => { try { if (state.ready) queue("meta", { key: "ledger", value: ledgerState() }); } catch (_e) { /* fine */ } flush(); };
         W.addEventListener("pagehide", settle);
         document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") settle(); });
@@ -1797,6 +1835,17 @@
         all[key] = agg; state.meta.damagePartial = all;
         if (state.record) state.record.queue("meta", { key: "damagePartial", value: all });
     }
+    // 0.2.53 (operator, 2026-12-24: a member's record held 54,000 saved sessions from before 0.2.49, when every planet
+    // fight was one; any button froze the tab at 6 GB). The newest DAMAGE_KEEP sessions stay as sessions (the picker
+    // lists 300); an older one goes into its place's total, counted there as a full run, and is deleted. Done when the
+    // record opens, before the sessions are read, so a record already that large opens.
+    const DAMAGE_KEEP = 300;
+    function meterFold(e) {
+        const key = `${e.zone || "?"}|${e.tier ?? ""}`, all = isObj(state.meta.damagePartial) ? state.meta.damagePartial : {};
+        const agg = all[key] || { zone: e.zone || null, tier: e.tier ?? null, players: {}, pieces: 0 };
+        meterAdd(agg, e); if (meterWhole(e)) agg.whole = (agg.whole || 0) + 1; else agg.pieces = (agg.pieces || 0) + 1;
+        all[key] = agg; state.meta.damagePartial = all;
+    }
     function meterCheckpoint() {
         const s = state.meter.session; if (!s || !state.record || !state.ready || s.lastAt === meterCheckpointAt) return;
         const snap = state.meter.snapshot(); delete snap.live; delete snap.seq;
@@ -3022,6 +3071,8 @@
             const mine = ids.get(e.id);
             if (mine) { if (JSON.stringify(mine) === JSON.stringify(e)) out.duplicate++; else out.conflict++; continue; }
             if (IMPORT_SKIP.has(e.kind)) { out.skipped++; continue; }
+            // A damage session from before the ones already moved into the totals would be counted twice.
+            if (e.kind === "damage" && num(e.endAt || e.at) <= num(state.meta.damageFoldedBefore)) { out.duplicate++; continue; }
             const k = naturalKey(e);
             if ((k && nat.has(k)) || sameTimed(e)) { out.duplicate++; continue; }
             const ev = { ...e, fromRecord: d.device || label || "import" };
@@ -3151,6 +3202,10 @@
             if (retaxed.length) { for (const e of retaxed) state.record.queue("events", e); for (const e of state.events) fixImportedTax(e); info(`imported sales re-taxed by the game's rule: ${retaxed.length}`); }
             });
             state.consumeTotals = new Map(); for (const c of await state.record.getAll("events", "kind", IDBKeyRange.only("consume"))) addConsume(c);
+            {
+                const r = await state.record.foldOld("damage", DAMAGE_KEEP, e => num(e.endAt || e.at), meterFold, at => { state.meta.damageFoldedBefore = Math.max(num(state.meta.damageFoldedBefore), at); return { key: "damagePartial", value: state.meta.damagePartial }; });
+                if (r.folded) { state.record.queue("meta", { key: "damageFoldedBefore", value: state.meta.damageFoldedBefore }); info(`damage sessions: ${r.folded} older than the newest ${DAMAGE_KEEP} moved into the totals per place`); }
+            }
             state.damage = await state.record.getAll("events", "kind", IDBKeyRange.only("damage"));
             { // Sessions saved with no place (the login race above): the run record that covers them names it.
                 const lost = state.damage.filter(e => !e.zone);
@@ -4873,6 +4928,7 @@
 #mds-root .mds-status{margin:0 0 10px;color:#c5d4de;font-size:.929em}
 #mds-root .mds-banner{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:7px 10px;border:1px solid #45c8d8;border-radius:8px;color:#a9e9f1;font-size:.929em}
 #mds-root .mds-banner[hidden]{display:none}
+#mds-root .mds-banner a{color:#fff;font-weight:600;text-decoration:underline;cursor:pointer}
 #mds-root .mds-banner .mds-x{margin-left:auto;background:none;border:0;color:#a9e9f1;font-size:1.3em;line-height:1;cursor:pointer}
 #mds-root .mds-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
 #mds-root .mds-bar button,#mds-root .mds-bar select,#mds-root .mds-bar label,#mds-root button.mds-act{background:transparent;border:1px solid rgba(230,239,243,.16);color:#e6eff3;border-radius:8px;padding:6px 10px;font:500 .929em/1.2 "Inter",system-ui,sans-serif;cursor:pointer}
@@ -5363,6 +5419,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div>
 <div class="mds-body">
 <p class="mds-status" id="mds-status"></p>
+<div class="mds-banner" id="mds-update" hidden><span id="mds-update-text" translate="no"></span><a id="mds-update-go" target="_blank" rel="noopener">Update</a><button class="mds-x" title="Dismiss for this session">×</button></div>
 <div class="mds-banner" id="mds-banner" hidden><span>Open the game's Loot &amp; XP Log once this session (Combat → Loot &amp; XP Log) so the record can check its clears and chests against the game's own count.</span><button class="mds-x" title="Dismiss for this session">×</button></div>
 <div class="mds-pane" data-pane="overview">
  <h4>Summary</h4>
@@ -5521,6 +5578,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             els.wrap = root.querySelector(".mds-pane[data-pane=data] .mds-wrap"); els.runsWrap = root.querySelector(".mds-wrap-runs");
             root.querySelector(".mds-head .mds-x").addEventListener("click", () => setOpen(false));
             root.querySelector("#mds-banner .mds-x").addEventListener("click", () => { bannerDismissed = true; render(); });
+            root.querySelector("#mds-update .mds-x").addEventListener("click", () => { UPDATE.dismissed = UPDATE.latest; render(); });
             root.querySelector(".mds-tabs").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (b) setTab(b.dataset.tab); });
             els["mds-filter"].addEventListener("change", e => { filter = e.target.value; els.wrap.scrollTop = 0; renderRows(true); });
             root.querySelector("#mds-export").addEventListener("click", exportRecord);
@@ -6905,7 +6963,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // saved the tab lagged). The sorted list and the totals per place are rebuilt only when what they are made of
         // changes: the saved sessions (array, count, newest id) or the partial runs (their count, pieces and last hit).
         const damageSig = () => { const d = state.damage, last = d.length ? d[d.length - 1] : null, pa = isObj(state.meta.damagePartial) ? Object.values(state.meta.damagePartial) : [];
-            return [d.length, last ? last.id : "", pa.length, pa.reduce((x, a) => x + num(a.pieces || 1), 0), pa.reduce((x, a) => Math.max(x, num(a.lastAt)), 0)].join("|"); };
+            return [d.length, last ? last.id : "", pa.length, pa.reduce((x, a) => x + num(a.pieces || 1) + num(a.whole), 0), pa.reduce((x, a) => Math.max(x, num(a.lastAt)), 0)].join("|"); };
         let dmgListCache = null, dmgTotCache = null;
         function damageSessions() {
             const sig = damageSig();
@@ -6919,7 +6977,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const by = new Map();
             const slot = (zone, tier) => { const k = `${zone || "?"}|${tier ?? ""}`; let t = by.get(k); if (!t) by.set(k, t = { id: `all:${k}`, aggregate: true, zone: zone || null, tier: tier ?? null, players: {}, runs: 0, pieces: 0 }); return t; };
             for (const e of state.damage) { const t = slot(e.zone, e.tier); meterAdd(t, e); t.runs++; }
-            for (const a of Object.values(isObj(state.meta.damagePartial) ? state.meta.damagePartial : {})) { const t = slot(a.zone, a.tier); meterAdd(t, a); t.pieces += a.pieces || 1; }
+            for (const a of Object.values(isObj(state.meta.damagePartial) ? state.meta.damagePartial : {})) { const t = slot(a.zone, a.tier); meterAdd(t, a); t.runs += num(a.whole); t.pieces += a.whole ? num(a.pieces) : a.pieces || 1; }
             const list = [...by.values()].sort((a, b) => num(b.lastAt) - num(a.lastAt));
             dmgTotCache = { arr: state.damage, sig, list };
             return list;
@@ -7657,6 +7715,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             els["mds-status"].setAttribute("translate", "no"); // put together from translated parts here; the name stays as it is
             els["mds-status"].textContent = `${state.characterName || t("waiting for login")}${state.meta.recordStart ? " · " + t("record since {date}", { date: fmtTime(state.meta.recordStart) }) : " · " + t("no record yet")} · ${t("{n} events", { n: state.counts.events })}${state.reviews ? " · " + t("{n} for review", { n: state.reviews }) : ""} · ${runLine}${used.n ? " · " + t("consumables used {n} ({cost} at purchase price, recent events)", { n: used.n, cost: fmtCoins(used.cost) }) : ""}`;
             root.querySelector("#mds-banner").hidden = bannerDismissed || state.lootLogReadThisSession || !state.ready;
+            { const u = root.querySelector("#mds-update"), show = !!UPDATE.latest && UPDATE.dismissed !== UPDATE.latest; u.hidden = !show; if (show) { root.querySelector("#mds-update-text").textContent = t("Version {v} is out. You have {cur}.", { v: UPDATE.latest, cur: VERSION }); root.querySelector("#mds-update-go").href = UPDATE_SCRIPT; } }
             setTimeout(() => perfTime("panel translate and fold counts", () => { foldSummaries(); localize(root); }), 0);
             for (const n of root.querySelectorAll(".mds-prices-note")) n.textContent = prices.fetching ? t("fetching…") : prices.at ? t("prices as of {date}", { date: fmtTime(prices.at) }) : prices.error ? t("prices: {error}", { error: prices.error }) : t("prices not fetched yet");
             if (tab === "overview") renderOverview();
