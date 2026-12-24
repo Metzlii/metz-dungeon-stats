@@ -287,6 +287,61 @@ console.log("meter: rules ok");
     console.log("finisher row: ok");
 }
 
+// 0.2.50, from the operator's duo recording of 2026-12-24 (a Parry holder and a player with thorns on a talisman).
+{
+    const duo = (id, mons) => ({ type: "new_battle", battleId: id, wave: 1, players: [player("Thorn", 1, 2000, "", { physicalThorns: 0.015, elementalThorns: 0.015 }), player("Sword", 2, 2800, "", { parry: 0.084 })], monsters: mons });
+    const dm = createMeter({ ability: h => info[h] || null });
+    dm.newBattle(duo(41, [monster("Dragon", 30000)]), 0);
+    // An attack on both: each gets a damage number, the sword holder loses HP, the monster loses 8 to the thorns.
+    dm.update(upd(41, { 0: { cHP: 2000, dmgCounter: 1 }, 1: { cHP: 2700, dmgCounter: 1 } }, { 0: { cHP: 29992, atkCounter: 1, dmgCounter: 1 } }), 1000);
+    let d = dm.snapshot(1000);
+    assert.equal(d.unassigned, 0, "two listed players with a counter each: the one with thorns and a number on them did it");
+    assert.equal(d.players.Thorn.abilities.thorns.dmg, 8);
+    // The sword holder parries (no number on them) and the counter hits for 900; the parry heals the ally lowest on HP: them.
+    dm.update(upd(41, { 1: { cHP: 2800, dmgCounter: 1 } }, { 0: { cHP: 29092, atkCounter: 2, dmgCounter: 2 } }), 2000);
+    d = dm.snapshot(2000);
+    assert.equal(d.players.Sword.abilities.parry.dmg, 900);
+    assert.equal(d.players.Sword.abilities.parry.heal, 100, "Parry's 100 is the parrier's healing");
+    assert.equal(d.players.Sword.healDone, 100); assert.equal(d.players.Sword.healBy.parry, 100);
+    // A parry at full HP heals the other player: both listed, neither with a number, the thorns holder up 100.
+    dm.update(upd(41, { 0: { cHP: 1900, dmgCounter: 2 } }, { 0: { cHP: 29092, atkCounter: 3 } }), 3000);
+    dm.update(upd(41, { 0: { cHP: 2000, dmgCounter: 2 }, 1: { cHP: 2800, dmgCounter: 1 } }, { 0: { cHP: 28092, atkCounter: 4, dmgCounter: 3 } }), 4000);
+    d = dm.snapshot(4000);
+    assert.equal(d.unassigned, 0, "the healed ally has no Parry and no number on them: the parry is the sword holder's");
+    assert.equal(d.players.Sword.abilities.parry.dmg, 1900); assert.equal(d.players.Sword.healDone, 200); assert.equal(d.players.Thorn.healBy["Sword: parry"], 100);
+    // A parry whose counter missed still heals; a gain that is not 100 and does not fill the player is not Parry's.
+    dm.update(upd(41, { 0: { cHP: 1800, dmgCounter: 3 } }, { 0: { cHP: 28092, atkCounter: 5 } }), 5000);
+    dm.update(upd(41, { 0: { cHP: 1900, dmgCounter: 3 }, 1: { cHP: 2800, dmgCounter: 1 } }, { 0: { cHP: 28092, atkCounter: 6, dmgCounter: 4 } }), 6000);
+    dm.update(upd(41, { 0: { cHP: 1950, dmgCounter: 3 } }, { 0: { cHP: 28092, atkCounter: 7 } }), 7000);
+    d = dm.snapshot(7000);
+    assert.equal(d.players.Sword.healDone, 300, "the counter missed, the heal still landed"); assert.equal(d.players.Thorn.healBy["Sword: parry"], 200);
+    // A parry and thorns in one message: the thorns holder gets their average thorns hit (8), the parry the rest.
+    dm.update(upd(41, { 0: { cHP: 1900, dmgCounter: 4 }, 1: { cHP: 2800, dmgCounter: 1 } }, { 0: { cHP: 27084, atkCounter: 8, dmgCounter: 5 } }), 8000);
+    d = dm.snapshot(8000);
+    assert.equal(d.unassigned, 0); assert.equal(d.players.Thorn.abilities.thorns.dmg, 16); assert.equal(d.players.Sword.abilities.parry.dmg, 2900);
+    console.log("duo counters and Parry's heal: ok");
+}
+
+// Mayhem and Pierce (the patch of 2026-12-23): an auto attack at the last enemy deals 5% more (Mayhem) or carries 10% more
+// armour penetration (Pierce), on the hitter's own rows; nothing while another enemy stands.
+{
+    const armoured = (name, hp) => ({ ...monster(name, hp), combatDetails: { totalArmor: 100, combatStats: {} } });
+    const mm = createMeter({ ability: h => info[h] || null });
+    mm.newBattle({ type: "new_battle", battleId: 51, wave: 1, players: [player("Flail", 1, 1000, "", { mayhem: 0.8 }), player("Bow", 2, 1000, "", { pierce: 0.25 })], monsters: [armoured("Rat", 1000), armoured("Crab", 1000)] }, 0);
+    mm.update(upd(51, { 0: { atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 1 } }), 1000);
+    let s2 = mm.snapshot(1000);
+    assert.ok(!s2.players.Flail.abilities.mayhem, "two enemies standing as the flail swung: no Mayhem bonus");
+    // The crab is the last one now. 105 from the flail: 5 is Mayhem's. 110 from the bow: armour 100 at 10% penetration
+    // is 90.9, so the hit is 1 / 1.909 against 1 / 2 without: 4.545% of it.
+    mm.update(upd(51, { 0: { atkCounter: 2, isAutoAtk: true } }, { 1: { cHP: 895, dmgCounter: 1 } }), 2000);
+    mm.update(upd(51, { 1: { atkCounter: 1, isAutoAtk: true } }, { 1: { cHP: 785, dmgCounter: 2 } }), 2500);
+    s2 = mm.snapshot(2500);
+    assert.ok(Math.abs(s2.players.Flail.abilities.mayhem.added - 5) < 1e-9, "Mayhem: 0.05 / 1.05 of the hit");
+    assert.ok(Math.abs(s2.players.Bow.abilities.pierce.added - 110 * (1 - 0.5 / (100 / (100 + 100 / 1.1)))) < 1e-9, "Pierce: what 10% armour penetration added");
+    assert.ok(!s2.players.Bow.abilities.mayhem && !s2.players.Flail.abilities.pierce);
+    console.log("mayhem and pierce rows: ok");
+}
+
 const capture = arg("--capture");
 if (capture) {
     const gd = JSON.parse(fs.readFileSync(arg("--game-data") || path.join(here, "..", "..", "metz-combat-simulator-source", "dist", "zone-site", "init_client_data.json"), "utf8")).abilityDetailMap;

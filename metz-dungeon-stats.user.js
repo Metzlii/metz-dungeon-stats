@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.49
+// @version      0.2.50
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.49";
+    const VERSION = "0.2.50";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-22.2";
+    const BUILD = "2026-12-24.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -927,6 +927,14 @@
             // Finisher (the Taurus Slasher, test server 2026-12-13): +30% on a direct hit at an enemy below half its HP
             // as the hit is rolled (the kernel's rule, attack.rs). Its own factor on the hit, credited to the hitter.
             tal("finisher", !/^dot:/.test(key) && finisherOn(tgt));
+            // Mayhem and Pierce (the patch of 2026-12-23; 0.2.50): an auto attack at the last enemy deals 5% more damage
+            // (Mayhem) or carries 10% more armour penetration (Pierce); one enemy alone is the last. The two figures
+            // are the game's rule and in no data. "Last" as the kernel reads it: the only one standing as the swing
+            // starts. Each is its own factor on the hit, credited to the hitter's own row.
+            if (key === "auto" && tgt.lastNow) {
+                if (Number(src.cs.mayhem) > 0) mine.push({ type: "mayhemLast", flat: 0.05, ratio: 0, until: Infinity, src: "mayhem", by: src.name });
+                if (Number(src.cs.pierce) > 0 && rk0[0] === "armor") mine.push({ type: "pierceLast", flat: 0.1, ratio: 0, until: Infinity, src: "pierce", by: src.name });
+            }
             const tf = task ? 1 + (Number(src.cs.taskDamage) || 0) : 1, badge = frac => ({ by: src.name, src: "taskDamage", frac });
             const ids = [], seen = new Map();
             for (const x of mine.concat(theirs)) { x.bit = -1; if (!x.src || !x.by) continue; const k = x.src + "|" + x.by; if (!seen.has(k)) { if (ids.length >= 14) continue; seen.set(k, ids.length); ids.push(x); } x.bit = seen.get(k); }
@@ -935,7 +943,7 @@
             const rk = RES[d] || RES.physical, lvKey = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel", pen = Number(src.cs[rk[2]]) || 0, baseRes = Number(tgt.res[rk[1]]) || 0;
             const C = [[mine, AMP[d], "flat"], [mine, "damage", "ratio"], [mine, lvKey, "ratio"], [mine, lvKey, "flat"], [mine, "attackLevel", "ratio"], [mine, "attackLevel", "flat"], [mine, "accuracy", "ratio"],
                 [mine, "criticalRate", "flat"], [mine, "criticalDamage", "flat"], [mine, "smite", "flat"], [mine, "shatter", "flat"], [mine, "consistency", "flat"],
-                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"], [mine, "finisher", "flat"]];
+                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"], [mine, "finisher", "flat"], [mine, "mayhemLast", "flat"], [mine, "pierceLast", "flat"]];
             const nc = C.length, base = new Float64Array(nc), coef = new Float64Array(nc * n);
             for (let c = 0; c < nc; c++) { const l = C[c][0], type = C[c][1], f = C[c][2]; for (const x of l) if (x.type === type) { if (x.bit < 0) base[c] += x[f]; else coef[c * n + x.bit] += x[f]; } }
             const lvBase = src.fx.lvBase, fb = src.fx.base, accSt = src.acc[st] || 0, accDen = (10 + (src.lv.attackLevel || 0)) * (1 + src.fx.acc0), evaSt = tgt.eva[st] || 0;
@@ -945,8 +953,8 @@
                 const h = hitChance(acc, evaSt * (1 + S[12]) + S[13]);
                 let pc = crB + S[7]; if (st === "ranged") pc += 0.3 * h;
                 const r = baseRes * (1 + S[14]) + S[15];
-                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]) * (1 + S[17]);
-                return { v: v0 * resistRatio(r, pen), vc: v0 * resistRatio(r, pen + S[10]), roll: 1 + S[11], pc: Math.max(0, Math.min(1, pc)), cd: cdB + S[8] };
+                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]) * (1 + S[17]) * (1 + S[18]);
+                return { v: v0 * resistRatio(r, pen + S[19]), vc: v0 * resistRatio(r, pen + S[19] + S[10]), roll: 1 + S[11], pc: Math.max(0, Math.min(1, pc)), cd: cdB + S[8] };
             };
             const all = (1 << n) - 1, Sall = base.slice(); for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) Sall[c] += coef[c * n + i];
             const top = val(Sall), crit = isCrit && top.pc > 0;
@@ -1271,7 +1279,7 @@
                 prep: u.isPreparingAutoAttack ? "auto" : (u.preparingAbilityHrid || "auto"), flags: Object.fromEntries(FLAGS.map(f => [f, !!u[f]])),
                 // 0.2.30: the game sends physicalThorns / elementalThorns, never "thorns" (a thorny monster's reflected HP went
                 // to the hitter's "Own actions (HP cost)"); `parries` tells a parry from thorns when the counter took no HP.
-                counters: (Number(det.parry) || 0) + (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, parries: (Number(det.parry) || 0) > 0, thorny: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) > 0, dotBy: {}, dotFrom: null, hrid: isPlayer ? null : u.hrid || null, boss: !isPlayer && !!(cfg.isBoss && cfg.isBoss(u.hrid)),
+                counters: (Number(det.parry) || 0) + (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, parries: (Number(det.parry) || 0) > 0, thorny: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) > 0, reflects: (Number(det.physicalThorns) || 0) + (Number(det.elementalThorns) || 0) + (Number(det.retaliation) || 0) > 0, dotBy: {}, dotFrom: null, hrid: isPlayer ? null : u.hrid || null, boss: !isPlayer && !!(cfg.isBoss && cfg.isBoss(u.hrid)),
                 cs: det, res: u.combatDetails || {}, debuffs: new Map(), fx: null, crit: Number(u.criticalDamageSplatCounter) || 0,
                 lv: Object.fromEntries(["attackLevel", "magicLevel", "meleeLevel", "rangedLevel"].map(k => [k, Number((u.combatDetails || {})[k]) || 0])), cons: (u.combatConsumables || []).filter(c => c && c.itemHrid).map(c => c.itemHrid),
                 acc: Object.fromEntries(["stab", "slash", "smash", "ranged", "magic"].map(k => [k, Number((u.combatDetails || {})[k + "AccuracyRating"]) || 0])), eva: Object.fromEntries(["stab", "slash", "smash", "ranged", "magic"].map(k => [k, Number((u.combatDetails || {})[k + "EvasionRating"]) || 0])) };
@@ -1472,24 +1480,50 @@
             // A parry whose counter struck a thorny monster (0.2.31): the parrier loses HP to the monster's thorns, not to its
             // attack (the parry cancelled that). Only when the parrier has no thorns of their own, or it is ambiguous.
             const parryThorn = new Set();
+            // The player whose parry took HP off a monster in this message.
+            let parried = null;
+            // Mayhem and Pierce read "the last enemy": how many monsters stood before this message's damage.
+            const mDhp = new Map(ch.filter(x => x.side === "m").map(x => [x.s, x.dhp]));
+            const aliveBefore = battle.m.reduce((a, u) => a + (u && u.hp - (mDhp.get(u) || 0) > 0 ? 1 : 0), 0);
             // Damage to monsters.
             for (const e of ch) {
                 if (e.side !== "m") continue;
                 if (e.dhp > 0) { battle.healed += e.dhp; cur.monsterHealed += e.dhp; continue; }
                 if (e.dhp === 0) { if (actor && e.ddmg > 0) { abilityRow(P(actor), actor.used).misses++; P(actor).misses++; furyAttack(actor.s, false, at); } continue; }
-                const dmg = -e.dhp; battle.lost += dmg; cur.monsterHpLost += dmg;
+                let dmg = -e.dhp; battle.lost += dmg; cur.monsterHpLost += dmg;
                 let who = null, key = null;
                 if (actor) { who = actor; key = actor.used; const info = abilityOf(key); if (info && info.dot) e.s.dotBy[actor.s.name] = key; }
                 else if (!pa.length) {
                     // A monster acting: the listed player countered it (parry, or thorns when they took the hit).
                     // Nobody acting: the listed player's damage over time on it.
-                    const cands = listed.length <= 1 ? listed : ma.length ? listed.filter(x => x.s.counters) : listed.filter(x => e.s.dotBy[x.s.name]);
+                    // 0.2.50 (operator's duo recording of 2026-12-24, a Parry holder and a player with thorns on a
+                    // talisman): with several players listed, the one who countered is told by the damage number on
+                    // them. An attack that reached a player puts one there, hit or miss, and thorns and retaliation
+                    // answer it (5 of 5 misses on the thorns holder took HP off the monster); a parried attack puts
+                    // none on the parrier. So a player with a number counts when they have thorns or retaliation, a
+                    // player without one when they have Parry: the ally a parry healed (no number, no Parry) and a
+                    // parrier who was simply hit are neither. It used to take every listed player with any of the
+                    // three, and credited nobody when there were two. One exception, from the Pirate Cove recording of
+                    // 12-04: a parry whose counter struck a thorny monster puts the monster's thorns on the parrier,
+                    // number and all (50 such parries there), so against a monster with thorns a Parry holder counts
+                    // with a number too.
+                    let cands = listed.length <= 1 ? listed : ma.length ? listed.filter(x => (x.ddmg > 0 ? x.s.reflects || (x.s.parries && ma[0].s.counters) : x.s.parries)) : listed.filter(x => e.s.dotBy[x.s.name]);
+                    // One parry and thorns in the same message (an attack on several players): the monster's HP is
+                    // sent as one figure. Each thorns holder gets their own average thorns hit so far, the parry the
+                    // rest, so the total stays what the monster lost.
+                    if (cands.length > 1 && ma.length && cands.filter(x => !(x.ddmg > 0)).length === 1) {
+                        let left = dmg;
+                        for (const x of cands.filter(c => c.ddmg > 0)) { const q = P(x), r = abilityRow(q, "thorns"), part = Math.min(left, r.hits > 0 ? Math.round(r.dmg / r.hits) : 0); if (part > 0) { q.dealt += part; r.dmg += part; r.hits++; q.hits++; left -= part; } }
+                        dmg = left; cands = cands.filter(x => !(x.ddmg > 0));
+                        if (!(dmg > 0)) continue;
+                    }
                     if (cands.length === 1) { who = cands[0]; key = ma.length ? (who.dhp < 0 || !who.s.parries ? "thorns" : "parry") : `dot:${e.s.dotBy[who.s.name] || "?"}`;
                         if (key === "thorns" && who.dhp < 0 && who.s.parries && !who.s.thorny && ma.length && ma[0].s.counters) { key = "parry"; parryThorn.add(who); } }
                 }
                 if (!who) { cur.unassigned += dmg; battle.unassigned += dmg; continue; }
                 let okAdd = 0;
                 const p = P(who), row = abilityRow(p, key); p.dealt += dmg; row.dmg += dmg; row.hits++; p.hits++;
+                if (key === "parry") parried = who.s;
                 if (key === "parry" && ma.length) { (cur.parryWait || (cur.parryWait = [])).push({ by: who.s.name, src: ma[0].s.name, how: ma[0].used }); parryPay(); }
                 // A damage-over-time tick is a fixed share of the hit that applied it (the kernel: the ticks are set
                 // from that hit's damage and nothing later changes them), so it carries that hit's shares.
@@ -1516,6 +1550,7 @@
                     if (kn === 1) { if (tk.v !== 1) taskSet(tk, 1, who.s.name); tk.own = true; }
                     else if (tk && tk.own) { tk.own = false; if (kn === 0) taskSet(tk, 0, who.s.name); }
                     e.s.dhpNow = e.dhp;   // Finisher reads the target's HP before this message's damage
+                    e.s.lastNow = aliveBefore === 1;
                     const shares = hitShares(who.s, e.s, key, at, e.dcrit > 0, !tk ? 0 : tk.v === 1 ? 1 : tk.v === -1 && tk.tries < TASK_TRIES ? 2 : 0); payShares(shares, dmg, who.s.name, e.s.name);
                     if (shares.alt) { tk.tries++; taskPend(tk, shares, shares.alt, dmg, e.s.name); }
                     const inf2 = abilityOf(key); if (inf2 && inf2.dot) (e.s.dotShares || (e.s.dotShares = {}))[who.s.name] = shares;
@@ -1548,6 +1583,7 @@
             // What each player's regeneration tick gives, learnt from ticks on the clock with several players healing.
             if (plainGains >= 2 && !pa.length && onRegenClock(at)) for (const x of ch) if (x.side === "p" && x.dhp > 0 && !creditedHeal(x) && x.s.hp < x.s.mhp) regenHp[x.s.name] = x.dhp;
             const foodOf = (name, t) => { const f = (foods[name] || []).slice().reverse().find(x => t >= x.at - 1500 && t <= x.at + x.overMs + 1500); return f ? `food:${f.item}` : "food"; };
+            const parrierOf = e => { if (parried) return parried; const all = battle.p.filter(u => u && u.parries && u.hp > 0); if (all.length === 1) return all[0]; const clean = listed.filter(x => x.s.parries && !(x.ddmg > 0) && !(x.dhp < 0)); return clean.length === 1 ? clean[0].s : e.s.parries ? e.s : null; };
             const weakenBy = (mon, pl) => { const w = Number(pl.cs.weaken) || 0; if (w > 0 && mon.debuffs) stackUp(mon.debuffs, "weaken", at, st => ({ type: "damage", flat: 0, ratio: -w * st, src: "weaken", by: pl.name })); };
             // Players: damage taken, healing, deaths. A splat with no HP lost while a monster acts: its attack missed.
             for (const e of ch) {
@@ -1577,8 +1613,15 @@
                     const gain = e.dhp; p.healed += gain; if (e.s.hp > 0) { e.s.dead = false; revive(e.s.name, at); }
                     const info = actor && abilityOf(actor.used);
                     const bloom = e === bloomTarget;
-                    const healer = bloom || (info && (info.heal || (info.drain && actor === e))) ? actor : null;
-                    const how = bloom ? "bloom" : actor && actor.used;
+                    // Parry's heal (the patch of 2026-12-23; 0.2.50): each parry heals the ally lowest on HP for a flat
+                    // 100, never past their maximum, whether or not the counter hit (the solo recording of 12-22: 46 of
+                    // 46; the duo recording of 12-24: 3 of 3, one with the counter missing). So: a monster acting,
+                    // no player acting, a gain of exactly 100 or a smaller one that fills the player. The parrier is
+                    // the one whose parry took HP in this message, else the only living player with Parry, else the
+                    // one listed with no damage number, else the healed player if they have it.
+                    const parryBy = !pa.length && ma.length && e.ddmg === 0 && (gain === 100 || (gain < 100 && e.s.hp >= e.s.mhp)) ? parrierOf(e) : null;
+                    const healer = bloom || (info && (info.heal || (info.drain && actor === e))) ? actor : parryBy ? { s: parryBy } : null;
+                    const how = bloom ? "bloom" : parryBy ? "parry" : actor && actor.used;
                     const key = !healer ? "regen" : healer.s.name === e.s.name ? how : `${healer.s.name}: ${how}`;
                     if (healer) { const h = P(healer), row = abilityRow(h, how); h.healDone += gain; row.heal += gain; if (bloom) row.hits++; }
                     p.healBy[key] = (p.healBy[key] || 0) + gain; p.healHits[key] = (p.healHits[key] || 0) + 1;
@@ -6350,7 +6393,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const pct1 = (a, b) => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : "–");
         const fmtN = v => (Math.abs(v) >= 1000 ? fmtCoins(v) : String(Math.round(v || 0)));
         // Our words through t() where a line is built from parts (localize() translates whole text nodes only).
-        const meterKeyName = k => k === "auto" ? t("Auto attack") : k === "bloom" ? t("Bloom") : k === "parry" ? t("Parry") : k === "thorns" ? t("Thorns and retaliation") : k === "dot:?" ? t("Damage over time") : /^dot:/.test(k) ? t("{ability} over time", { ability: abilityName(k.slice(4)) }) : /^\/abilities\//.test(k) ? abilityName(k) : /^\/items\//.test(k) ? itemName(k) : k === "curse" ? t("Curse (gear)") : k === "taskDamage" ? t("Task Badge") : k === "fury" ? t("Fury (gear)") : k === "weaken" ? t("Weaken (gear)") : k === "finisher" ? t("Finisher (gear)") : TALISMAN_ROWS[k] ? t(TALISMAN_ROWS[k]) : k;
+        const meterKeyName = k => k === "auto" ? t("Auto attack") : k === "bloom" ? t("Bloom") : k === "parry" ? t("Parry") : k === "thorns" ? t("Thorns and retaliation") : k === "dot:?" ? t("Damage over time") : /^dot:/.test(k) ? t("{ability} over time", { ability: abilityName(k.slice(4)) }) : /^\/abilities\//.test(k) ? abilityName(k) : /^\/items\//.test(k) ? itemName(k) : k === "curse" ? t("Curse (gear)") : k === "taskDamage" ? t("Task Badge") : k === "fury" ? t("Fury (gear)") : k === "weaken" ? t("Weaken (gear)") : k === "finisher" ? t("Finisher (gear)") : k === "mayhem" ? t("Mayhem (gear)") : k === "pierce" ? t("Pierce (gear)") : TALISMAN_ROWS[k] ? t(TALISMAN_ROWS[k]) : k;
         const TALISMAN_ROWS = { smite: "Smite (talisman)", shatter: "Shatter (talisman)", consistency: "Consistency (talisman)", echo: "Echo (talisman)", overkill: "Overkill (talisman)", fortify: "Fortify (talisman)" };
         const meterKeyIcon = k => { const h = /^dot:/.test(k) ? k.slice(4) : k; return /^\/abilities\//.test(h) ? abilityIcon(h) : /^\/items\//.test(h) ? icon(h) : ""; };
         const sessTotal = s => Object.values((s && s.players) || {}).reduce((a, p) => a + (p.dealt || 0), 0);
