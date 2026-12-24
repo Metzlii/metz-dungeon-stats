@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.54
+// @version      0.2.55
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.54";
+    const VERSION = "0.2.55";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-24.7";
+    const BUILD = "2026-12-24.8";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5547,7 +5547,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
   <div class="mds-bar"><label>Key and consumable times: amber under <input type="number" id="mds-key-amber" min="0" step="1" style="width:5em"> hours</label><label>red under <input type="number" id="mds-key-red" min="0" step="1" style="width:5em"> hours</label><span class="mds-note">Colours of the key and consumable times and warnings in the battle window.</span></div>
  </div>
  <div class="mds-set"><span class="mds-set-title">Talisman lab</span>
-  <div class="mds-bar"><label><input type="checkbox" id="mds-lab-on"> Record with the combat lab</label><label><input type="checkbox" id="mds-lab-show"> Show the combat lab panel</label><label><input type="checkbox" id="mds-lab-long"> Long lab recording</label><span class="mds-note">Off by default. Records every hit from the battle messages in a small panel at the bottom right, under a label you type: damage, misses and crit rate per ability and per enemy, with your stated crit rate beside it. Export saves it all. The raw messages behind Export frames are written to this browser's record as they arrive: about two hours of a dungeon after the page loads, or about a day with Long lab recording ticked (up to some 350 MB of browser storage). Past that the page adds no more until it is reloaded, and each login keeps the newest. Export the frames before unticking it: the next login trims them back to two hours.</span></div>
+  <div class="mds-bar"><label><input type="checkbox" id="mds-lab-on"> Record with the combat lab</label><label><input type="checkbox" id="mds-lab-show"> Show the combat lab panel</label><label><input type="checkbox" id="mds-lab-long"> Long lab recording</label><button id="mds-lab-delframes" class="danger" title="Delete every raw message the lab has kept, so the next Export frames holds only what is recorded from now on. The lab's rows and the rest of the record stay">Delete lab frames</button><span class="mds-note">Off by default. Records every hit from the battle messages in a small panel at the bottom right, under a label you type: damage, misses and crit rate per ability and per enemy, with your stated crit rate beside it. Export saves it all. The raw messages behind Export frames are written to this browser's record as they arrive: about two hours of a dungeon after the page loads, or about a day with Long lab recording ticked (up to some 350 MB of browser storage). Past that the page adds no more until it is reloaded, and each login keeps the newest. Export the frames before unticking it: the next login trims them back to two hours.</span></div>
  </div>
  <div class="mds-set"><span class="mds-set-title">Column and card order</span>
   <div class="mds-bar"><button id="mds-order-reset">Reset column order</button><button id="mds-cards-reset">Reset card order</button><span class="mds-note">Drag a tab onto another to move it.</span><span class="mds-note">Drag a column header onto another, or a card onto another, to move it. Every table and the card grids remember their own order.</span><span class="mds-note">Click a column header to sort by it; click again to reverse, a third time for the table's own order.</span></div>
@@ -5682,8 +5682,19 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             { const box = root.querySelector("#mds-metercols"); for (const c of METER_COLS) { const lab = document.createElement("label"), inp = document.createElement("input"); inp.type = "checkbox"; inp.id = "mds-mcol-" + c.k; inp.checked = !meterCols.hidden.includes(c.k); inp.addEventListener("change", () => { meterCols.hidden = meterCols.hidden.filter(k => k !== c.k); if (!inp.checked) meterCols.hidden.push(c.k); meterColsChanged(); }); lab.appendChild(inp); lab.appendChild(document.createTextNode(" " + c.label)); box.appendChild(lab); } }
             for (const which of ["amber", "red"]) { const inp = root.querySelector("#mds-key-" + which); inp.value = String(keyHours(which)); inp.addEventListener("change", () => { const v = Number(inp.value); try { if (inp.value !== "" && v >= 0) localStorage.setItem(KEYH_KEY + which, String(v)); else localStorage.removeItem(KEYH_KEY + which); } catch (_e) { /* fine */ } inp.value = String(keyHours(which)); bkHtml = ""; bmHtml = ""; battleKeys(); renderBattleMeter(); }); }
             for (const [id, key, get] of [["#mds-tg-on", TG_KEY, tgOn], ["#mds-tg-sort", TG_SORT_KEY, tgSort]]) { const cb = root.querySelector(id); cb.checked = get(); cb.addEventListener("change", () => { try { localStorage.setItem(key, cb.checked ? "on" : "off"); } catch (_e) { /* fine */ } trialGrid(); }); }
-            { const lb = root.querySelector("#mds-lab-on"); lb.checked = labOn(); lb.addEventListener("change", () => labSet(lb.checked)); }
-            { const ls = root.querySelector("#mds-lab-show"); ls.checked = !labHidden(); ls.addEventListener("change", () => labShow(ls.checked)); }
+            // 0.2.55 (operator, 2026-12-24: "show combat lab" does nothing; the panel only shows once "record with lab"
+            // is enabled): the panel belongs to the recording, so its box is greyed while recording is off.
+            { const lb = root.querySelector("#mds-lab-on"), ls = root.querySelector("#mds-lab-show"), dim = () => { ls.disabled = !lb.checked; ls.parentElement.style.opacity = lb.checked ? "" : ".45"; ls.parentElement.title = lb.checked ? "" : "Tick Record with the combat lab first: the panel shows what it records"; };
+                lb.checked = labOn(); ls.checked = !labHidden(); dim();
+                lb.addEventListener("change", () => { labSet(lb.checked); dim(); }); ls.addEventListener("change", () => labShow(ls.checked)); }
+            // Delete lab frames lives here, not in the lab's panel (operator, same day: "Why are we making them open the
+            // lab to do this?"): it works with the lab off.
+            root.querySelector("#mds-lab-delframes").addEventListener("click", e => {
+                const b = e.currentTarget; if (b.disabled) return;
+                if (!W.confirm("Delete every raw message the lab has kept? The lab's rows and the rest of the record stay.")) return;
+                const label = b.textContent; b.disabled = true; b.textContent = "Deleting";
+                labDeleteFrames().catch(error => { warn("delete frames", error); return 0; }).then(n => { b.textContent = `Deleted ${Number(n || 0).toLocaleString("en-US")}`; setTimeout(() => { b.disabled = false; b.textContent = label; }, 2500); });
+            });
             { const ll = root.querySelector("#mds-lab-long"); ll.checked = labLong(); ll.addEventListener("change", () => { try { localStorage.setItem("mds-lab-long", ll.checked ? "on" : "off"); } catch (_e) { /* fine */ } }); }
             { const bm = root.querySelector("#mds-bm-on"); bm.checked = bmOn(); bm.addEventListener("change", () => { try { localStorage.setItem(BM_KEY, bm.checked ? "on" : "off"); } catch (_e) { /* fine */ } renderBattleMeter(); }); }
             setInterval(() => { try { if (!document.hidden) perfTime("battle screen, every second", () => { perfTime("  └ battle screen: divider", battleSplit); perfTime("  └ battle screen: keys", battleKeys); perfTime("  └ battle screen: consumable tips", consTips); perfTime("  └ battle screen: trial cards", trialGrid); perfTime("  └ battle screen: meter (when changed)", meterTick); if (tipFor) tipPlace(); if (open && tab === "party") perfTime("  └ battle screen: Consumables tab", renderParty); }); } catch (error) { warn("damage meter view", error); } }, 1000);
@@ -8027,7 +8038,7 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
 #mds-lab tr[data-k],#mds-lab .mdl-sec{cursor:pointer}#mds-lab tr.mdl-p td{background:#17212b}#mds-lab tr.mdl-m td{background:#131b23}#mds-lab tr[data-k]:hover td{background:#1d2a35}
 #mds-lab .mdl-sec{margin-top:8px;color:#9fb3c4;font-weight:600;user-select:none}
 #mds-lab .mdl-cols{display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0;color:#c9d4de}#mds-lab .mdl-cols label{white-space:nowrap;cursor:pointer}#mds-lab .mdl-cols input{width:auto;margin:0 3px 0 0}</style>
-<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export" title="The lab's rows, summary and cards as JSON">Export</button><button id="mdl-frames" title="The raw messages the game sent while a label was recording, as one gzipped file: about two hours of a dungeon, or about a day with Settings \u2192 Long lab recording">Export frames</button><button id="mdl-delframes" title="Delete every raw message the lab has kept, so the next Export frames holds only what is recorded from now on. The lab's rows and the rest of the record stay">Delete frames</button><button id="mdl-cols" title="Choose the columns of the hit table">Columns</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
+<div class="mdl-head"><b>Combat lab</b><input id="mdl-label" placeholder="label, e.g. smite on, boss" maxlength="80"><button id="mdl-start">Start</button><button id="mdl-stop">Stop</button><button id="mdl-export" title="The lab's rows, summary and cards as JSON">Export</button><button id="mdl-frames" title="The raw messages the game sent while a label was recording, as one gzipped file: about two hours of a dungeon, or about a day with Settings \u2192 Long lab recording">Export frames</button><button id="mdl-cols" title="Choose the columns of the hit table">Columns</button><button id="mdl-clear" title="Forget the lab's rows (the raw frames stay)">Clear</button><button id="mdl-fold" title="Fold to the title bar">\u2013</button><button id="mdl-hide" title="Hide the panel; the lab keeps recording. Settings \u2192 Show the combat lab panel brings it back">\u2715</button></div>
 <div class="mdl-main"><div id="mdl-body"></div></div>`;
         document.body.appendChild(root); labUi.root = root; labUi.body = root.querySelector("#mdl-body");
         const input = root.querySelector("#mdl-label");
@@ -8041,12 +8052,6 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
             const b = e.currentTarget; if (b.disabled) return;
             const label = b.textContent; b.disabled = true;
             labExportFrames((done, packing) => { b.textContent = `${packing ? "Packing" : "Reading"} ${done.toLocaleString("en-US")}`; }).catch(error => warn("export frames", error)).then(() => { b.disabled = false; b.textContent = label; });
-        });
-        root.querySelector("#mdl-delframes").addEventListener("click", e => {
-            const b = e.currentTarget; if (b.disabled) return;
-            if (!W.confirm("Delete every raw message the lab has kept? The lab's rows and the rest of the record stay.")) return;
-            const label = b.textContent; b.disabled = true; b.textContent = "Deleting";
-            labDeleteFrames().catch(error => { warn("delete frames", error); return 0; }).then(n => { b.textContent = `Deleted ${Number(n || 0).toLocaleString("en-US")}`; setTimeout(() => { b.disabled = false; b.textContent = label; }, 2500); });
         });
         root.querySelector("#mdl-cols").addEventListener("click", () => { labUi.showCols = !labUi.showCols; labDraw(true); });
         labUi.body.addEventListener("change", e => { const box = e.target.closest("input[data-col]"); if (!box) return;
