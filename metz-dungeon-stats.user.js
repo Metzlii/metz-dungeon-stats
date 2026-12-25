@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.56
+// @version      0.2.57
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.56";
+    const VERSION = "0.2.57";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-24.9";
+    const BUILD = "2026-12-25.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1347,14 +1347,28 @@
             // The between-waves rule below was measured on dungeon waves only; a planet's fights keep out of it.
             const prevB = battle && same && !planet ? battle : null;
             let closed = null;
+            const players = (m.players || []).map((u, i) => unit(u, i, true)), monsters = (m.monsters || []).map((u, i) => unit(u, i, false));
+            // 0.2.57 (operator's party recording of 2026-12-25: 9 waves unchecked, 968,735 HP "unexplained"). The game can
+            // send the start of the wave that is already being fought a second time: same run, same wave number, the
+            // same monsters at the HP they have now (all 9 came within a second of the last message, 6 of them with
+            // monsters already dead). That is the same wave going on, not a new one: it used to close the wave with its
+            // monsters standing and count one wave more. The wave keeps its start, its tallies and what each unit has
+            // on it; the players' buffs and figures are read again from the message, as at any wave start.
+            const again = !planet && same && !!battle && (Number(m.wave) || 0) === battle.wave && monsters.length === battle.m.length && monsters.every((u, i) => battle.m[i] && battle.m[i].name === u.name && battle.m[i].hp === u.hp);
+            if (again) {
+                const carry = (fresh, old) => { for (const [i, u] of fresh.entries()) { const o = old[i]; if (o && o.name === u.name) for (const k of Object.keys(o)) if (!(k in u)) u[k] = o[k]; } };
+                carry(monsters, battle.m); carry(players, battle.p);
+                for (const [i, u] of monsters.entries()) { const o = battle.m[i]; u.debuffs = o.debuffs; }
+                battle.p = players; battle.m = monsters; battle.lastAt = at; cur.lastAt = at;
+            } else {
             if (cur && !same) closed = close(undefined, cur.result === "clear");
             // A planet fight that ended with nobody standing was lost: the HP its monsters kept is no gap in the check.
             else closeWave(!planet || !battle || battle.p.some(u => u.hp > 0), at);
             if (!cur) open(m, at);
             if (cur.stretch) cur.fight = m.battleId;
-            const players = (m.players || []).map((u, i) => unit(u, i, true)), monsters = (m.monsters || []).map((u, i) => unit(u, i, false));
             battle = { p: players, m: monsters, startAt: at, lastAt: at, spawnHp: monsters.reduce((s, u) => s + u.hp, 0), lost: 0, healed: 0, unassigned: 0, wave: Number(m.wave) || 0, mon: [...new Set(monsters.map(u => u.name))].join(", ") };
             cur.waves++; cur.lastWave = Number(m.wave) || cur.lastWave; cur.lastAt = at;
+            }
             for (const u of players) {
                 const p = cur.players[u.name] || (cur.players[u.name] = blankPlayer(u.name, u.id)); if (u.hp <= 0) u.dead = true; else revive(u.name, at);
                 const raw = (m.players || [])[u.i] || {}, c = costs[u.name] || (costs[u.name] = {});
@@ -1403,7 +1417,7 @@
                 // 0.2.35: the new wave itself adds one to every living player's counter (recorded messages, 123 waves: the
                 // mages' jump was 1 every time while each of their 1.5-1.75 casts at nothing had come with a message; the
                 // others' was 1 or 2, never 0), so that one is not an action. What is left is what no message showed.
-                const prev = prevB && prevB.p.find(x => x.name === u.name);
+                const prev = !again && prevB && prevB.p.find(x => x.name === u.name);
                 if (prev) {
                     const d = u.atk - prev.atk;
                     if (d >= 0 && d < 100) {
@@ -1584,6 +1598,12 @@
                     if (cands.length === 1) { who = cands[0]; key = ma.length ? (who.dhp < 0 || !who.s.parries ? "thorns" : "parry") : `dot:${e.s.dotBy[who.s.name] || "?"}`;
                         if (key === "thorns" && who.dhp < 0 && who.s.parries && !who.s.thorny && ma.length && (ma[0].s.counters || !who.s.reflects)) { key = "parry"; parryThorn.add(who); } }
                 }
+                // 0.2.57 (operator's party recording of 2026-12-25: 3 waves unchecked, 8,526 HP not credited). A monster
+                // can pay HP for its own ability: the Red Panda's Insanity takes 30% of the HP it has (the game's
+                // spend_hp effect). The message lists the monster alone, acting, with no player in it. Nobody dealt
+                // that, so it is neither party damage nor a point left uncredited; a player's own HP cost is handled
+                // the same way where damage taken is sorted.
+                if (!who && !actor && !listed.length && e.datk > 0 && !e.newly) { const info = abilityOf(e.used); if (info && info.spendHp) { battle.lost -= dmg; cur.monsterHpLost -= dmg; continue; } }
                 if (!who) { cur.unassigned += dmg; battle.unassigned += dmg; continue; }
                 let okAdd = 0;
                 const p = P(who), row = abilityRow(p, key); p.dealt += dmg; row.dmg += dmg; row.hits++; p.hits++;
@@ -1815,7 +1835,7 @@
     function meterAbilityInfo(detail) {
         const fx = (detail && detail.abilityEffects) || [];
         const ls = fx.flatMap(e => e.buffs || []).find(b => b && b.typeHrid === "/buff_types/life_steal");
-        const out = { heal: fx.some(e => /\/(heal|revive)$/.test(String(e.effectType || ""))), drain: fx.some(e => Number(e.hpDrainRatio) > 0), dot: fx.some(e => Number(e.damageOverTimeRatio) > 0) };
+        const out = { heal: fx.some(e => /\/(heal|revive)$/.test(String(e.effectType || ""))), drain: fx.some(e => Number(e.hpDrainRatio) > 0), dot: fx.some(e => Number(e.damageOverTimeRatio) > 0), spendHp: fx.some(e => Number(e.spendHpRatio) > 0) };
         if (ls) out.lifeSteal = { flat: Number(ls.flatBoost) || 0, perLevel: Number(ls.flatBoostLevelBonus) || 0, ms: (Number(ls.duration) || 0) / 1e6 };
         out.cost = Number(detail && detail.manaCost) || 0;
         out.cd = (Number(detail && detail.cooldownDuration) || 0) / 1e6;

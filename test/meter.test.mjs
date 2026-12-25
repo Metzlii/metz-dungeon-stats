@@ -20,9 +20,9 @@ const ABILITIES = {
     "/abilities/natures_veil": { abilityEffects: [{ effectType: "/ability_effect_types/damage", blindChance: 0.5 }] },
 };
 const info = Object.fromEntries(Object.entries(ABILITIES).map(([h, d]) => [h, meterAbilityInfo(d)]));
-assert.deepEqual(info["/abilities/maim"], { heal: false, drain: false, dot: true, cost: 0, cd: 0, buffs: [] });
-assert.deepEqual(info["/abilities/life_drain"], { heal: false, drain: true, dot: false, cost: 0, cd: 0, buffs: [] });
-assert.deepEqual(info["/abilities/heal"], { heal: true, drain: false, dot: false, cost: 0, cd: 0, buffs: [] });
+assert.deepEqual(info["/abilities/maim"], { heal: false, drain: false, dot: true, spendHp: false, cost: 0, cd: 0, buffs: [] });
+assert.deepEqual(info["/abilities/life_drain"], { heal: false, drain: true, dot: false, spendHp: false, cost: 0, cd: 0, buffs: [] });
+assert.deepEqual(info["/abilities/heal"], { heal: true, drain: false, dot: false, spendHp: false, cost: 0, cd: 0, buffs: [] });
 
 const player = (name, id, hp, prep, extra = {}) => ({ isPlayer: true, character: { id, name }, name, currentHitpoints: hp, maxHitpoints: hp, attackAttemptCounter: 0, damageSplatCounter: 0, preparingAbilityHrid: prep || "", isPreparingAutoAttack: !prep, combatDetails: { combatStats: extra } });
 const monster = (name, hp) => ({ isPlayer: false, hrid: `/monsters/${name.toLowerCase()}`, name, currentHitpoints: hp, maxHitpoints: hp, attackAttemptCounter: 0, damageSplatCounter: 0, preparingAbilityHrid: "", isPreparingAutoAttack: true });
@@ -676,4 +676,39 @@ if (capture) {
     x = fresh(); x.newBattle(wave(9, 2, [monster("Crab", 500)]), 9000); assert.equal(x.stitch(kept), false, "a dungeon run is no piece of a stretch");
     x = fresh(); assert.equal(x.stitch(kept), true); assert.equal(x.newBattle(solo(9), 9000), null, "with no fight seen yet the kept piece is taken up and carried on");
     console.log("planet stretches: ok");
+}
+// 0.2.57 (operator's party recording, 2026-12-25). A monster paying HP for its own ability (Insanity) is nobody's damage;
+// the start of the wave being fought, sent again, is the same wave going on.
+{
+    const ins = meterAbilityInfo({ abilityEffects: [{ effectType: "/ability_effect_types/spend_hp", spendHpRatio: 0.3 }] });
+    assert.equal(ins.spendHp, true);
+    const mk = () => createMeter({ ability: h => (h === "/abilities/insanity" ? ins : info[h] || null) });
+    const panda = hp => ({ ...monster("Panda", 1000), currentHitpoints: hp, preparingAbilityHrid: "/abilities/insanity", isPreparingAutoAttack: false });
+    const a = mk(); a.newBattle(wave(20, 1, [panda(1000)]), 0);
+    a.update(upd(20, {}, { 0: { cHP: 700, atkCounter: 1, isAutoAtk: true } }), 1000);                                    // Insanity: 30% of its HP, no player in the message
+    a.update(upd(20, { 0: { atkCounter: 1, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 0, dmgCounter: 1 } }), 2000);
+    a.newBattle(wave(20, 2, [monster("Crab", 500)]), 3000);
+    const sa = a.close();
+    assert.equal(sa.unassigned, 0, "the HP a monster paid is not left uncredited"); assert.equal(sa.monsterHpLost, 700, "and is not damage done");
+    assert.deepEqual([sa.check.waves, sa.check.balanced, sa.check.gap], [1, 1, 0]); assert.equal(sa.players.Mage.dealt, 700);
+    // The same message from a monster whose ability costs no HP stays uncredited.
+    const b = mk(); b.newBattle(wave(21, 1, [monster("Crab", 1000)]), 0);
+    b.update(upd(21, {}, { 0: { cHP: 700, atkCounter: 1, isAutoAtk: true } }), 1000);
+    assert.equal(b.close().unassigned, 300);
+    // The wave start sent again mid-fight: one wave, its monsters' HP no gap, damage before and after both kept.
+    const c = mk(); c.newBattle(wave(22, 1, [monster("Crab", 1000)]), 0);
+    c.update(upd(22, { 0: { atkCounter: 1, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 600, dmgCounter: 1 } }), 1000);
+    const resent = wave(22, 1, [{ ...monster("Crab", 1000), currentHitpoints: 600, damageSplatCounter: 1 }]); resent.players[0].attackAttemptCounter = 1;
+    assert.equal(c.newBattle(resent, 1500), null);
+    c.update(upd(22, { 0: { atkCounter: 2, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 0, dmgCounter: 2 } }), 2000);
+    c.newBattle(wave(22, 2, [monster("Crab", 500)]), 3000);
+    const sc = c.close();
+    assert.equal(sc.waves, 2, "the repeat is not a wave of its own"); assert.deepEqual([sc.check.waves, sc.check.balanced, sc.check.gap], [1, 1, 0]);
+    assert.equal(sc.players.Mage.dealt, 1000); assert.equal(sc.unassigned, 0);
+    // A wave that really starts over (monsters back at full HP) is still a new wave.
+    const d = mk(); d.newBattle(wave(23, 1, [monster("Crab", 1000)]), 0);
+    d.update(upd(23, { 0: { atkCounter: 1, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 600, dmgCounter: 1 } }), 1000);
+    d.newBattle(wave(23, 1, [monster("Crab", 1000)]), 2000);
+    assert.equal(d.close().waves, 2);
+    console.log("monster HP cost and a repeated wave start: ok");
 }
