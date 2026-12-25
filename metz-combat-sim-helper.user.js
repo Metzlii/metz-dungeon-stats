@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.6
+// @version      0.8.7
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,9 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.7 (2026-12-25), the patch's achievements: a copy left out the seven achievements the patch added to Elite and
+// Champion, so the simulator showed Elite 16 of 19 and Champion 16 of 20 for a player who has them all and applied
+// neither tier's buff. A copy now sends every achievement outside Beginner and Adept.
 // 0.8.6 (2026-12-23), ready for the patch: an export carries the belt and the talismans from the live game as soon as
 // the game has them (it was the test server only), and the first time a live login shows a talisman the simulator's
 // page is told the patch is live, so it follows the new rules without waiting for its own check.
@@ -414,14 +417,16 @@
     const isWorn = (item) => typeof item.itemLocationHrid === "string"
         && item.itemLocationHrid.startsWith("/item_locations/") && !/\/inventory$/.test(item.itemLocationHrid);
 
-    // The achievements of the four tiers whose buffs the simulator applies: Novice +2% wisdom, Veteran +2% rare find,
-    // Elite +2% damage, and since 0.6.4 Champion +0.2% enhancing success (the site's enhancement costs read it for a
-    // player's own cape chain). A tier's buff needs EVERY achievement in it, so all 57 are kept; Beginner and Adept
-    // carry nothing the simulator uses and are not sent. From init_client_data.json, 2026-09-19 and 2026-09-23.
-    const COMBAT_ACHIEVEMENTS = new Set("bestiary_points_100,bestiary_points_20,bestiary_points_200,brew_gourmet_tea,brew_ultra_magic_coffee,build_room_level_3,build_room_level_6,cheesesmith_azure_tool,clear_chimerical_den,clear_sinister_circus,coinify_coins_1m,collect_branch_of_insight,collect_butter_of_proficiency,collect_thread_of_expertise,collection_points_100,collection_points_1000,collection_points_500,cook_spaceberry_cake,craft_dungeon_equipment,defeat_chronofrost_sorcerer,defeat_crystal_colossus,defeat_dusk_revenant,defeat_jerry_t5,defeat_marine_huntress,defeat_red_panda,defeat_shoebill,enhance_level_80_to_10,enhance_to_10,enhance_to_3,equip_expert_task_badge,labyrinth_floor_4,labyrinth_floor_6,learn_ability,learn_special_ability,tailor_medium_pouch,tailor_umbral_tunic,task_tokens_10,total_level_1000,total_level_1500,total_level_250,woodcut_arcane_tree,bestiary_points_400,build_room_level_8,clear_enchanted_fortress,clear_pirate_cove,clear_t1_dungeon_10_times,collection_points_2000,craft_celestial_tool_or_outfit,craft_master_charm,defeat_demonic_overlord_t1,defeat_stalactite_golem_t5,enhance_level_90_to_10,labyrinth_floor_8,refine_dungeon_equipment,tailor_gluttonous_or_guzzling_pouch,total_level_1800,transmute_philosophers_stone".split(",").map(s => `/achievements/${s}`));
+    // The simulator applies the buffs of four achievement tiers: Novice +2% wisdom, Veteran +2% rare find, Elite +2%
+    // damage, and since 0.6.4 Champion +0.2% enhancing success (the site's enhancement costs read it for a player's
+    // own cape chain). A tier's buff needs EVERY achievement in it. Beginner and Adept carry nothing the simulator
+    // uses and are not sent; everything else is, so an achievement the game adds to a tier that counts goes out
+    // without a new list here (the patch of 2026-12-23 added seven, and a list of names to keep dropped them all).
+    // The 20 names are from init_client_data.json v1.20261223.0.
+    const UNUSED_ACHIEVEMENTS = new Set("bestiary_points_40,build_room_level_1,buy_trainee_charm,collection_points_200,complete_tutorial,cook_apple_gummy,cook_peach_yogurt,craft_jewelry,craft_wooden_bow,decompose_bamboo_gloves,defeat_gobo_chieftain,defeat_jerry,defeat_luna_empress,defeat_the_watcher,enhance_to_6,equip_ginkgo_weapon,gather_milk,labyrinth_floor_2,total_level_100,total_level_500".split(",").map(s => `/achievements/${s}`));
     const combatAchievements = (map) => {
         if (!map) return map;
-        const kept = Object.fromEntries(Object.entries(map).filter(([hrid]) => COMBAT_ACHIEVEMENTS.has(hrid)));
+        const kept = Object.fromEntries(Object.entries(map).filter(([hrid]) => !UNUSED_ACHIEVEMENTS.has(hrid)));
         return Object.keys(kept).length ? kept : null;
     };
 
