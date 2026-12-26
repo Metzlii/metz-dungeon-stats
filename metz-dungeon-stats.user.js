@@ -7545,7 +7545,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const runs = (getDerived().runs || []).filter(r => (r.result === "clear" || r.result === "fail") && r.durationMs > 0);
             // 0.2.62 (operator, 2026-12-26: "printing on the wrong runs"): the time goes on the line that STARTED the run,
             // once that run has finished; 0.2.60 put it on the line that ended it.
-            const labelOf = at => { const r = runs.find(x => Math.abs(at - x.startAt) <= 3000); return r ? { text: r.result === "fail" ? `${t("failed")} ${fmtDur(r.durationMs)}` : fmtDur(r.durationMs), fail: r.result === "fail" } : null; };
+            const labelOf = at => { let r = null; for (const x of runs) { const g = Math.abs(at - x.startAt); if (g <= 3000 && (!r || g < Math.abs(at - r.startAt))) r = x; } return r ? { text: r.result === "fail" ? `${t("failed")} ${fmtDur(r.durationMs)}` : fmtDur(r.durationMs), fail: r.result === "fail" } : null; };
             // each chat pane on its own: the same line can be drawn in more than one
             const groups = new Map(); for (const el of nodes) { const c = countsOf(el); if (!c) continue; const p = el.parentElement; if (!groups.has(p)) groups.set(p, []); groups.get(p).push({ el, c }); }
             for (const list of groups.values()) {
