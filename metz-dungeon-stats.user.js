@@ -679,8 +679,8 @@
     }
     // </liveprice>
     // 0.2.58. A price seen in the marketplace after the feed was made is used in the feed's place, until a newer feed
-    // arrives. Kept per site in the browser (the Chinese server's market is its own), for six hours.
-    const LIVE_KEY = "mds-liveprices-v1", LIVE_KEEP_MS = 6 * 3600e3, LIVE_FRESH_MS = 20 * 60e3;
+    // arrives. Kept per site in the browser (the Chinese server's market is its own), for an hour: the feed is remade hourly, so an older sighting is older than the feed.
+    const LIVE_KEY = "mds-liveprices-v1", LIVE_KEEP_MS = 3600e3, LIVE_FRESH_MS = 20 * 60e3;
     const live = { seen: {}, rev: 0, asked: new Set(), skipped: new Set() };
     try { live.seen = mergeSeen(JSON.parse(localStorage.getItem(LIVE_KEY) || "null"), null, Date.now() - LIVE_KEEP_MS); } catch (_e) { live.seen = {}; }
     let liveSave = null;

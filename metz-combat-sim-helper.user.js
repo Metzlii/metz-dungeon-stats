@@ -4735,11 +4735,11 @@
     // 0.8.8. The simulator's Get live prices sends a short list of the items a run's profit rides on; here a small box
     // offers Next price, and ONE click opens ONE item in the game's marketplace (the game's own navigation, the same
     // as clicking the item yourself). Nothing is bought, sold or listed, and nothing loops. Every order book the game
-    // sends, from the box or from the player's own browsing, is kept for six hours and handed to the simulator's page,
+    // sends, from the box or from the player's own browsing, is kept for an hour (the price feed is remade hourly, so an older sighting is older than the feed) and handed to the simulator's page,
     // which uses a price while it is newer than the price feed.
     const LIVE_PRICES_KEY = "mwi-party-export.livePrices", PRICE_LIST_KEY = "mwi-party-export.priceList";
     const livePrices = (() => {
-        const KEEP_MS = 6 * 3600e3, FRESH_MS = 20 * 60e3;
+        const KEEP_MS = 3600e3, FRESH_MS = 20 * 60e3;
         // Only the live game the simulator prices from: the test server and the Chinese server have markets of their own.
         const OTHER_MARKET = !/^(www\.)?milkywayidle\.com$/.test(location.hostname);
         let seen = {}, list = null, box = null, saveTimer = null, closedAt = 0;
