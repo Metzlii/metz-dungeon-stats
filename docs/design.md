@@ -331,3 +331,5 @@ Each party key-count line starts a run, so it also ends the one before. The line
 - **0.2.62 (operator 2026-12-26, "printing on the wrong runs"):** a party chat run time sits on the key-count line that started the run, shown once the run is over. 0.2.60 had it on the line that ended the run.
 
 0.2.65: the chat run times are redrawn when the game redraws its chat lines without them (the count of times on the page is part of the change check). Before, they stayed off until the next key-count line or finished run.
+
+0.2.66: the chat run times have no change check at all. The check counted chat lines, and every full chat tab holds 100, so a pass made on another tab left the Party tab looking unchanged. Every second each key-count line is reconciled; a line is touched only when its time is missing or different.
