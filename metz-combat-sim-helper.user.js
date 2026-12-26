@@ -4778,39 +4778,52 @@
             if (!node) { flash("The game's marketplace could not be reached from here; open the item in the marketplace yourself and its price is still taken."); return; }
             try { node.handleGoToMarketplace(q.next.itemHrid, 0); } catch (error) { console.warn(LOG, "marketplace navigation failed", error); flash("The game would not open that item; open it in the marketplace yourself."); }
         }
-        const btnCss = "padding:4px 10px;border:1px solid rgba(255,255,255,.3);border-radius:4px;background:rgba(77,95,200,.95);color:#fff;font:600 12px/1.4 system-ui,sans-serif;cursor:pointer";
+        // 0.8.9 (operator, 2026-12-25): one row of buttons. While the game's marketplace is open it sits on the
+        // marketplace's own tab bar, at the right end under the window's X, so the player clicks straight down the list;
+        // otherwise it waits at the top of the page. It is laid over the bar from the bar's position and never put
+        // inside the game's own markup.
+        const btnCss = "padding:4px 10px;border:1px solid rgba(255,255,255,.3);border-radius:4px;background:rgba(77,95,200,.95);color:#fff;font:600 12px/1.4 system-ui,sans-serif;cursor:pointer;white-space:nowrap";
+        const plainCss = btnCss.replace("rgba(77,95,200,.95)", "rgba(40,46,80,.96)");
+        const marketBar = () => { const p = document.querySelector('[class*="MarketplacePanel_marketplacePanel"]'), b = p && p.querySelector('[class*="TabsComponent_tabsContainer"]'), r = b && b.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; };
+        let placeTimer = null;
+        function place() {
+            if (!box) return;
+            const r = marketBar();
+            if (r) { box.style.top = `${Math.max(0, Math.round(r.top + (r.height - box.offsetHeight) / 2))}px`; box.style.right = `${Math.max(0, Math.round(window.innerWidth - r.right))}px`; box.style.left = "auto"; box.style.transform = "none"; }
+            else { box.style.top = "6px"; box.style.right = "auto"; box.style.left = "50%"; box.style.transform = "translateX(-50%)"; }
+        }
         function render() {
             const show = !OTHER_MARKET && list && Number(list.at) > closedAt && document.body && !document.documentElement.hasAttribute("data-mds-liveprice");
-            if (!show) { if (box) { box.remove(); box = null; } return; }
+            if (!show) { if (box) { box.remove(); box = null; } if (placeTimer) { clearInterval(placeTimer); placeTimer = null; } return; }
             const q = priceQueue(list.items, seen, Date.now(), skipped, FRESH_MS);
             const want = `${list.at}|${q.done}|${q.next ? q.next.itemHrid : ""}|${q.skipped}`;
             if (box && box.dataset.for === want && box.isConnected) return;
             if (box) box.remove();
             box = document.createElement("div"); box.dataset.for = want;
-            box.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:99990;max-width:300px;padding:8px 10px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:rgba(22,26,48,.96);color:#e8eaf6;font:12px/1.45 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:6px";
-            const head = document.createElement("div"); head.style.cssText = "display:flex;justify-content:space-between;gap:10px;align-items:baseline";
-            const title = document.createElement("b"); title.textContent = `Live prices${list.label ? ` · ${list.label}` : ""}`;
-            const close = document.createElement("button"); close.type = "button"; close.textContent = "Close"; close.title = "Put this away. The prices already seen are kept; Get live prices on the simulator brings the list back.";
-            close.style.cssText = "padding:0 6px;border:1px solid rgba(255,255,255,.25);border-radius:4px;background:transparent;color:inherit;font:inherit;cursor:pointer";
-            close.addEventListener("click", () => { closedAt = Number(list.at) || Date.now(); render(); });
-            head.append(title, close); box.appendChild(head);
-            const line = document.createElement("div");
+            box.style.cssText = "position:fixed;z-index:99990;display:flex;gap:6px;align-items:center";
+            const about = `Live prices${list.label ? ` for ${list.label}` : ""}: ${q.done} of ${q.total} seen${q.skipped ? `, ${q.skipped} skipped` : ""}.`;
             if (q.next) {
-                line.textContent = `${q.done} of ${q.total} prices seen. Each click opens one item in the marketplace; nothing is bought or sold.`;
-                const row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;align-items:center;flex-wrap:wrap";
                 const next = document.createElement("button"); next.type = "button"; next.style.cssText = btnCss;
                 next.textContent = `Next price (${q.done + q.skipped + 1} of ${q.total}): ${q.next.name || q.next.itemHrid.split("/").pop().replace(/_/g, " ")}`;
-                next.title = "Opens this one item in the game's marketplace. The price is taken when the game shows its order book, and the button moves on to the next item.";
+                next.title = `${about} Opens this one item in the game's marketplace. The price is taken when the game shows its order book, and the button moves on to the next item. Nothing is bought or sold.`;
                 next.addEventListener("click", openNext);
                 const skip = document.createElement("button"); skip.type = "button"; skip.textContent = "Skip"; skip.title = "Leave this item at the price feed's price and move on";
-                skip.style.cssText = btnCss.replace("rgba(77,95,200,.95)", "rgba(255,255,255,.12)");
+                skip.style.cssText = plainCss;
                 skip.addEventListener("click", () => { skipped.add(q.next.itemHrid); render(); });
-                row.append(next, skip); box.append(line, row);
+                box.append(next, skip);
             } else {
-                line.textContent = q.skipped ? `${q.done} of ${q.total} prices seen, ${q.skipped} skipped. Back on the simulator, revalue or run again to use them.` : `All ${q.total} prices seen. Back on the simulator, revalue or run again to use them.`;
-                box.appendChild(line);
+                const done = document.createElement("span"); done.style.cssText = plainCss.replace("cursor:pointer", "cursor:default");
+                done.textContent = q.skipped ? `${q.done} of ${q.total} prices seen, ${q.skipped} skipped. Revalue on the simulator.` : `All ${q.total} prices seen. Revalue on the simulator.`;
+                done.title = "Back on the simulator, revalue or run again to use them.";
+                box.appendChild(done);
             }
+            const close = document.createElement("button"); close.type = "button"; close.textContent = "×"; close.title = "Put this away. The prices already seen are kept; Get live prices on the simulator brings the list back.";
+            close.style.cssText = plainCss;
+            close.addEventListener("click", () => { closedAt = Number(list.at) || Date.now(); render(); });
+            box.appendChild(close);
             document.body.appendChild(box);
+            place();
+            if (!placeTimer) placeTimer = setInterval(place, 250);
         }
         const readList = () => gmGet(PRICE_LIST_KEY).then((p) => { if (validList(p) && (!list || p.at !== list.at)) { list = p; skipped.clear(); } render(); }, () => {});
         function startGame() {

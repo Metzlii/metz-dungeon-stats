@@ -5699,21 +5699,27 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-prices").addEventListener("click", () => fetchPrices(true).then(() => render()));
             // 0.2.58: one click opens one item in the game's marketplace; the price is taken when the game shows its order
             // book. A plain click moves on down the list; Shift-click passes an item over. Nothing is bought or sold.
-            // 0.2.59 (operator, 2026-12-25): the marketplace covers the panel, so the first click also puts a floating copy of
-            // the button over the game, which stays through the list: click, read, click, with nothing to reopen.
+            // 0.2.59 (operator, 2026-12-25): the marketplace covers the panel, so the first click also puts a copy of the button on
+            // the marketplace's tab bar, which stays through the list: click, read, click, with nothing to reopen.
             const nextPrice = ev => { const q = liveQueue(); if (!q.next) { drawLiveBox(); return; }
                 if (ev.shiftKey) { live.skipped.add(q.next.itemHrid); render(); drawLiveBox(); return; }
                 live.floating = true; drawLiveBox(); goToMarket(q.next.itemHrid); };
-            let liveBox = null;
+            let liveBox = null, liveBoxTimer = null;
+            // The box is laid over the marketplace's own tab bar, at its right end under the window's X (operator,
+            // 2026-12-25). It is placed from the bar's position and never put inside the game's own markup.
+            const marketBar = () => { const p = document.querySelector('[class*="MarketplacePanel_marketplacePanel"]'), b = p && p.querySelector('[class*="TabsComponent_tabsContainer"]'), r = b && b.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; };
+            const placeLiveBox = () => { if (!liveBox) return; const r = marketBar();
+                if (!r) { liveBox.style.visibility = "hidden"; return; }
+                liveBox.style.visibility = "visible"; liveBox.style.top = `${Math.max(0, Math.round(r.top + (r.height - liveBox.offsetHeight) / 2))}px`; liveBox.style.right = `${Math.max(0, Math.round(W.innerWidth - r.right))}px`; };
             function drawLiveBox() {
                 const q = live.floating && !ON_TEST_SERVER ? liveQueue() : null;
-                if (!q || !q.next) { live.floating = false; if (liveBox) { liveBox.remove(); liveBox = null; } return; }
+                if (!q || !q.next) { live.floating = false; if (liveBox) { liveBox.remove(); liveBox = null; } if (liveBoxTimer) { clearInterval(liveBoxTimer); liveBoxTimer = null; } return; }
                 if (!liveBox || !liveBox.isConnected) {
                     liveBox = document.createElement("div"); liveBox.setAttribute("translate", "no");
-                    liveBox.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:99991;display:flex;gap:6px;align-items:center;padding:6px 8px;border:1px solid rgba(230,239,243,.25);border-radius:8px;background:rgba(18,24,30,.96);box-shadow:0 4px 14px rgba(0,0,0,.45);font:500 13px/1.3 Inter,system-ui,sans-serif";
+                    liveBox.style.cssText = "position:fixed;top:0;right:0;visibility:hidden;z-index:99991;display:flex;gap:6px;align-items:center;font:500 13px/1.3 Inter,system-ui,sans-serif";
                     const go = document.createElement("button"), x = document.createElement("button");
                     go.type = x.type = "button"; go.className = "mds-live-go";
-                    go.style.cssText = "padding:5px 11px;border:1px solid rgba(230,239,243,.3);border-radius:6px;background:#2f6f8f;color:#fff;font:inherit;cursor:pointer";
+                    go.style.cssText = "padding:4px 11px;border:1px solid rgba(230,239,243,.3);border-radius:6px;background:#2f6f8f;color:#fff;font:inherit;cursor:pointer;white-space:nowrap";
                     x.style.cssText = "padding:3px 8px;border:1px solid rgba(230,239,243,.25);border-radius:6px;background:transparent;color:#e6eff3;font:inherit;cursor:pointer";
                     x.textContent = "×"; x.title = t("Close");
                     go.addEventListener("click", nextPrice);
@@ -5723,6 +5729,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const go = liveBox.querySelector(".mds-live-go");
                 go.textContent = t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: itemName(q.next.itemHrid) });
                 go.title = t("Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.");
+                placeLiveBox();
+                if (!liveBoxTimer) liveBoxTimer = setInterval(placeLiveBox, 250);
             }
             live.onChange = drawLiveBox;
             root.querySelector("button.mds-next-price").addEventListener("click", nextPrice);
