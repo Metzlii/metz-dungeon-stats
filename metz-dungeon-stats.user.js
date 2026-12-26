@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.61
+// @version      0.2.62
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.61";
+    const VERSION = "0.2.62";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-26.2";
+    const BUILD = "2026-12-26.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -7526,8 +7526,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (cons.nextElementSibling !== baEl) cons.after(baEl);
         }
         // Run times in party chat (operator, 2026-12-26: "our own party chat run time numbers that activates when that
-        // setting in toolasha is off"). Each key-count line is a run start, so the line that ends a run gets that run's
-        // time: the record's own figure for the run that ended at that line (a fail is marked). Display only: a span
+        // setting in toolasha is off"). Each key-count line is a run start, and gets that run's time once the run is
+        // over: the record's own figure for the run that started at that line (a fail is marked). Display only: a span
         // added to the line. A line Toolasha has marked (data-processed, or its timer span) is left to Toolasha.
         // The page's lines are matched to the messages by order from the newest and by their counts, so no timestamp
         // format is parsed.
@@ -7543,8 +7543,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 re.lastIndex = 0; while ((x = re.exec(text))) { const v = Number(x[2].replace(/\D/g, "")); if (!Number.isFinite(v)) continue; out[x[1].trim()] = v; any = true; } return any ? out : null; };
             const same = (a, b) => { const ka = Object.keys(a), kb = Object.keys(b); return ka.length === kb.length && ka.every(k => b[k] === a[k]); };
             const runs = (getDerived().runs || []).filter(r => (r.result === "clear" || r.result === "fail") && r.durationMs > 0);
-            const labelOf = at => { const endOf = x => (x.endAt != null ? x.endAt : x.startAt + x.durationMs); // a fail ends at its message; the next key-count line follows within seconds
-                const r = runs.find(x => { const gap = at - endOf(x); return x.result === "fail" ? gap >= -1000 && gap <= 15000 : Math.abs(gap) <= 3000; }); return r ? { text: r.result === "fail" ? `${t("failed")} ${fmtDur(r.durationMs)}` : fmtDur(r.durationMs), fail: r.result === "fail" } : null; };
+            // 0.2.62 (operator, 2026-12-26: "printing on the wrong runs"): the time goes on the line that STARTED the run,
+            // once that run has finished; 0.2.60 put it on the line that ended it.
+            const labelOf = at => { const r = runs.find(x => Math.abs(at - x.startAt) <= 3000); return r ? { text: r.result === "fail" ? `${t("failed")} ${fmtDur(r.durationMs)}` : fmtDur(r.durationMs), fail: r.result === "fail" } : null; };
             // each chat pane on its own: the same line can be drawn in more than one
             const groups = new Map(); for (const el of nodes) { const c = countsOf(el); if (!c) continue; const p = el.parentElement; if (!groups.has(p)) groups.set(p, []); groups.get(p).push({ el, c }); }
             for (const list of groups.values()) {
