@@ -315,3 +315,11 @@ The meter columns can be dragged into any order, sorted by a click on the header
 
 Meter columns take the width of their content and the damage bar takes the rest; a light line separates columns, and the right edge of a header sets that column width by hand (double-click for automatic).
 - Parry counts as damage prevented (2026-11-24): each parry seen is worth the average of that monster's same attack on the party so far (damage landed over hits and misses). The target is not in the messages, so there is no per-player split; a parry whose counter missed the monster cannot be seen.
+
+### Average run time in the battle window (0.2.60, operator 2026-12-26)
+
+In a dungeon, an "Average run" block sits between Consumables and Abilities in the bottom frame: the average run time of this dungeon and tier with fails counted in (the same figure the keys go by), and under it how many runs it is over. The hover gives the runs, the clears with their own average, and the fails. Nothing shows until the record has a run for the dungeon.
+
+### Run times in party chat (0.2.60, operator 2026-12-26)
+
+Each party key-count line starts a run, so it also ends the one before. The line gets that run's time from the record, `[36:42]`, or `[failed 12:10]` when the run before it failed. A cancelled run gets nothing. It is a span added to the line on the page: nothing is sent and the chat itself is not changed. A line Toolasha's dungeon tracker has marked (its `data-processed` mark or its timer span) is left to Toolasha, so the times show only while that Toolasha setting is off. The page's lines are matched to the messages the script was sent (login history and live) by order from the newest and by their counts, so the chat's timestamp format is never parsed.

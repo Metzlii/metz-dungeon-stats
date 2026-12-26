@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.59
+// @version      0.2.60
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.59";
+    const VERSION = "0.2.60";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-25.3";
+    const BUILD = "2026-12-26.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -2939,6 +2939,8 @@
         const at = parseServerTime(c.t) || serverNow();
         const m = String(c.m || "");
         if (/partyKeyCount/.test(m) && (!state.partyKeys || at >= state.partyKeys.at)) state.partyKeys = { at, counts: parseKeyCounts(c.systemMetadata) };
+        // 0.2.60: every key-count line this page was sent (the login history and live), for the run times in party chat.
+        if (/partyKeyCount/.test(m)) { const lines = state.keyLines || (state.keyLines = []); if (!lines.some(l => l.at === at)) { lines.push({ at, counts: parseKeyCounts(c.systemMetadata) }); lines.sort((a, b) => a.at - b.at); if (lines.length > 400) lines.splice(0, lines.length - 400); } }
         const keys = [`tm:${at}|${m}`]; if (c.id != null) keys.push(`id:${c.id}`);
         if (keys.some(k => state.chatSeen.has(k))) return;
         for (const k of keys) state.chatSeen.add(k);
@@ -5255,6 +5257,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 #mds-tip{position:fixed;z-index:100000;pointer-events:none;max-width:420px;padding:6px 9px;background:#101b24;color:#e6eff3;border-radius:6px;box-shadow:0 0 0 1px #3f424d,0 6px 18px rgba(0,0,0,.45);font:400 12px/1.5 "Inter",system-ui,sans-serif;white-space:pre;text-align:left;font-variant-numeric:tabular-nums}
 #mds-tip[hidden]{display:none}
 .mds-keywarn{font-size:12px;font-weight:400;white-space:nowrap;cursor:default}
+#mds-bavg{flex:0 0 auto;width:max-content;font-size:var(--font-size-base);line-height:1.3;font-weight:500;text-align:center;font-variant-numeric:tabular-nums;cursor:default}
+#mds-bavg .mds-ba-time{padding-top:var(--spacing-xs);font-size:var(--font-size-lg,16px);line-height:var(--item-size-small);font-weight:500}
+#mds-bavg .mds-ba-sub{font-size:10px;line-height:1.3;font-weight:400;color:#8fa3b0}
+.mds-chat-rt{font-variant-numeric:tabular-nums;color:#7fd6a0}
+.mds-chat-rt.mds-chat-fail{color:#e88a7a}
 #mds-bkeys .mds-keywarn{margin-left:8px}
 #mds-bkeys .mds-bk-only .mds-keywarn{margin-left:0}
 #mds-bkeys .mds-bk-grid{padding-top:var(--spacing-xs);display:flex;gap:var(--spacing-xs);justify-content:center}
@@ -5818,7 +5825,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             });
             { const ll = root.querySelector("#mds-lab-long"); ll.checked = labLong(); ll.addEventListener("change", () => { try { localStorage.setItem("mds-lab-long", ll.checked ? "on" : "off"); } catch (_e) { /* fine */ } }); }
             { const bm = root.querySelector("#mds-bm-on"); bm.checked = bmOn(); bm.addEventListener("change", () => { try { localStorage.setItem(BM_KEY, bm.checked ? "on" : "off"); } catch (_e) { /* fine */ } renderBattleMeter(); }); }
-            setInterval(() => { try { if (!document.hidden) perfTime("battle screen, every second", () => { perfTime("  └ battle screen: divider", battleSplit); perfTime("  └ battle screen: keys", battleKeys); perfTime("  └ battle screen: consumable tips", consTips); perfTime("  └ battle screen: trial cards", trialGrid); perfTime("  └ battle screen: meter (when changed)", meterTick); if (tipFor) tipPlace(); if (open && tab === "party") perfTime("  └ battle screen: Consumables tab", renderParty); }); } catch (error) { warn("damage meter view", error); } }, 1000);
+            setInterval(() => { try { if (!document.hidden) perfTime("battle screen, every second", () => { perfTime("  └ battle screen: divider", battleSplit); perfTime("  └ battle screen: keys", battleKeys); perfTime("  └ party chat: run times", chatRunTimes); perfTime("  └ battle screen: consumable tips", consTips); perfTime("  └ battle screen: trial cards", trialGrid); perfTime("  └ battle screen: meter (when changed)", meterTick); if (tipFor) tipPlace(); if (open && tab === "party") perfTime("  └ battle screen: Consumables tab", renderParty); }); } catch (error) { warn("damage meter view", error); } }, 1000);
             setInterval(() => { if (open && tab === "xp") touch(); }, 5000);
             els["mds-plan-owned"].addEventListener("change", e => { plan.owned = !!e.target.checked; savePlan(); renderPlan(); });
             root.querySelector("#mds-plan-craft").addEventListener("click", () => { const p = plan.key && planRecipe(plan.key); if (p) goToAction(p.action); });
@@ -7476,8 +7483,65 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const rs = restock.join("") || `<tr><td colspan="9" class="t">No battle seen on this page yet.</td></tr>`;
             if (els["mds-restock"] && rs !== restockHtml) { els["mds-restock"].innerHTML = rs; restockHtml = rs; }
         }
+        // The average run time, between Consumables and Abilities (operator, 2026-12-26: "the average including the time
+        // wasted on failed attempts"; the meter "is pretty busy already"). The same figure the keys go by: this dungeon
+        // and tier's clears and fails, each a run.
+        let baEl = null, baHtml = "";
+        function battleAvg(zone, cons) {
+            const { used, avgMs } = zone && cons ? zoneRuns(zone) : { used: [], avgMs: null };
+            if (!zone || !cons || avgMs == null) { if (baEl && baEl.isConnected) baEl.remove(); return; }
+            const clears = used.filter(r => r.result === "clear"), fails = used.length - clears.length;
+            const clearMs = clears.length ? clears.reduce((a, r) => a + r.durationMs, 0) / clears.length : null;
+            const tip = [`${t("Runs")}: ${used.length.toLocaleString()}`, `${t("Clears")}: ${clears.length.toLocaleString()}${clearMs != null ? ` (${fmtDur(clearMs)})` : ""}`];
+            if (fails) tip.push(`${fails.toLocaleString()} ${t("failed")}`, t("{a} counting fails", { a: fmtDur(avgMs) }));
+            const html = `<div class="mds-bk-label">${esc(t("Average run"))}</div><div class="mds-ba-time">${fmtDur(avgMs)}</div><div class="mds-ba-sub">${used.length.toLocaleString()} ${esc(t("Runs")).toLowerCase()}</div>`;
+            if (!baEl) { baEl = document.createElement("div"); baEl.id = "mds-bavg"; baEl.setAttribute("translate", "no"); }
+            if (baHtml !== html || !baEl.firstChild) { baEl.innerHTML = html; baHtml = html; }
+            baEl.setAttribute("data-mds-tip", tip.join(String.fromCharCode(10)));
+            if (cons.nextElementSibling !== baEl) cons.after(baEl);
+        }
+        // Run times in party chat (operator, 2026-12-26: "our own party chat run time numbers that activates when that
+        // setting in toolasha is off"). Each key-count line is a run start, so the line that ends a run gets that run's
+        // time: the record's own figure for the run that ended at that line (a fail is marked). Display only: a span
+        // added to the line. A line Toolasha has marked (data-processed, or its timer span) is left to Toolasha.
+        // The page's lines are matched to the messages by order from the newest and by their counts, so no timestamp
+        // format is parsed.
+        let chatRtSig = "";
+        function chatRunTimes() {
+            const lines = state.keyLines || []; if (!lines.length) return;
+            const nodes = [...document.querySelectorAll('[class^="ChatMessage_chatMessage"]')].filter(el => !el.closest("#mds-root"));
+            const sig = `${nodes.length}|${lines.length}|${lines[lines.length - 1].at}|${(getDerived().runs || []).length}`;
+            if (sig === chatRtSig && !nodes.some(el => el.dataset.processed === "1" && el.querySelector(".mds-chat-rt"))) return;
+            chatRtSig = sig;
+            const re = /\[([^[\]]+?)\s*-\s*([\d,.\s]+)\]/g;
+            const countsOf = el => { const out = {}; let x, any = false; const text = [...el.childNodes].filter(c => !(c.classList && (c.classList.contains("mds-chat-rt") || c.classList.contains("dungeon-timer-annotation") || c.classList.contains("dungeon-timer-average")))).map(c => c.textContent).join("");
+                re.lastIndex = 0; while ((x = re.exec(text))) { const v = Number(x[2].replace(/\D/g, "")); if (!Number.isFinite(v)) continue; out[x[1].trim()] = v; any = true; } return any ? out : null; };
+            const same = (a, b) => { const ka = Object.keys(a), kb = Object.keys(b); return ka.length === kb.length && ka.every(k => b[k] === a[k]); };
+            const runs = (getDerived().runs || []).filter(r => (r.result === "clear" || r.result === "fail") && r.durationMs > 0);
+            const labelOf = at => { const endOf = x => (x.endAt != null ? x.endAt : x.startAt + x.durationMs); // a fail ends at its message; the next key-count line follows within seconds
+                const r = runs.find(x => { const gap = at - endOf(x); return x.result === "fail" ? gap >= -1000 && gap <= 15000 : Math.abs(gap) <= 3000; }); return r ? { text: r.result === "fail" ? `${t("failed")} ${fmtDur(r.durationMs)}` : fmtDur(r.durationMs), fail: r.result === "fail" } : null; };
+            // each chat pane on its own: the same line can be drawn in more than one
+            const groups = new Map(); for (const el of nodes) { const c = countsOf(el); if (!c) continue; const p = el.parentElement; if (!groups.has(p)) groups.set(p, []); groups.get(p).push({ el, c }); }
+            for (const list of groups.values()) {
+                let j = lines.length - 1;
+                for (let i = list.length - 1; i >= 0 && j >= 0; i--) {
+                    const { el, c } = list[i]; let k = j, hit = -1;
+                    for (let step = 0; step < 4 && k >= 0; step++, k--) if (same(lines[k].counts, c)) { hit = k; break; }
+                    const mine = el.querySelector(".mds-chat-rt");
+                    if (hit < 0) { if (mine) mine.remove(); continue; }
+                    j = hit - 1;
+                    const theirs = el.dataset.processed === "1" || el.querySelector(".dungeon-timer-annotation, .dungeon-timer-average");
+                    const lab = theirs ? null : labelOf(lines[hit].at);
+                    if (!lab) { if (mine) mine.remove(); continue; }
+                    const text = ` [${lab.text}]`;
+                    if (mine) { if (mine.textContent !== text) mine.textContent = text; mine.classList.toggle("mds-chat-fail", lab.fail); continue; }
+                    const span = document.createElement("span"); span.className = "mds-chat-rt" + (lab.fail ? " mds-chat-fail" : ""); span.setAttribute("translate", "no"); span.textContent = text; el.appendChild(span);
+                }
+            }
+        }
         function battleKeys() {
             const zone = currentDungeonZone(), dz = zone && ref.dungeons[zone];
+            battleAvg(dz ? zone : null, dz ? battleFind('[class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]') : null);
             if (!dz) {
                 // No keys outside a dungeon; with the meter hidden or off the consumables line still needs a place.
                 const frame = battleFind('[class*="BattlePanel_infoContainer__"] > [class*="BattlePanel_combatConsumables__"]');
