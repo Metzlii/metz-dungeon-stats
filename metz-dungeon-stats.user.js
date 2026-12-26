@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.63
+// @version      0.2.64
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.63";
+    const VERSION = "0.2.64";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-26.4";
+    const BUILD = "2026-12-26.5";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5231,7 +5231,7 @@
 @media (prefers-reduced-motion: reduce){:is(#mds-root,#mds-bm) .mds-meter td.mds-mbar .fill{transition:none}}
 #mds-bm .mds-meter td.mds-mname::before{content:none}
 /* Clicking a player opens their details: said on every row (operator, 2026-11-23). */
-#mds-bm .mds-meter td.mds-mname::after{content:"details ›";display:inline-block;margin-left:8px;padding:0 7px;border:1px solid rgba(69,200,216,.4);border-radius:9px;font-size:10px;font-weight:500;line-height:1.5;color:#a9e9f1;opacity:.75;vertical-align:1px}
+#mds-bm .mds-meter td.mds-mname::after{content:"details ›";float:right;margin-left:8px;margin-top:1px;padding:0 7px;border:1px solid rgba(69,200,216,.4);border-radius:9px;font-size:10px;font-weight:500;line-height:1.5;color:#a9e9f1;opacity:.75;vertical-align:1px}
 #mds-bm .mds-meter tr.mds-mrow:hover td.mds-mname::after{opacity:1;background:rgba(69,200,216,.18);border-color:#45c8d8}
 :is(#mds-root,#mds-bm) .mds-meter th .mds-hint{text-transform:none;letter-spacing:0;font-weight:400;color:rgba(230,239,243,.5)}
 /* A player's details from the battle meter open in a popup, so the meter keeps its size (operator, 2026-11-23). */
