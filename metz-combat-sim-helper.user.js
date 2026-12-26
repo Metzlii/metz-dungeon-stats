@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.8
+// @version      0.8.9
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -910,7 +910,12 @@
             }
         }
         if (!equipment.length && !abilities.length) return null;
-        return { id: "group-combat", name: "View Loadout", equipment, abilities, food, drinks, triggerMap, groupCombat: true, viewedAt: new Date().toISOString() };
+        // 0.8.9 (operator, 2026-12-25): the talismans of the loadout, which the game sends beside the worn items
+        // (slottedTalismans) and shows in its own View Loadout window. They were left out, so a party member came
+        // through with a belt and nothing on it.
+        const talismans = (Array.isArray(l.slottedTalismans) ? l.slottedTalismans : []).filter(t => t && Array.isArray(t.modifiers))
+            .map(t => ({ slotIndex: Number(t.slotIndex) || 0, modifiers: t.modifiers.map(m => ({ hrid: String((m && (m.hrid || m.modifierHrid)) || ""), grade: Number(m && m.grade) || 0 })) }));
+        return { id: "group-combat", name: "View Loadout", equipment, abilities, food, drinks, triggerMap, ...(talismans.length ? { talismans } : {}), groupCombat: true, viewedAt: new Date().toISOString() };
     }
     // Two loadouts with the same gear (item and level), abilities, food and drinks are the same loadout: that is
     // how the viewed one is matched to one of your own saved loadouts, whose entry then carries the mark.
