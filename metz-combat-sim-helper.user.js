@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.9
+// @version      0.8.10
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -290,6 +290,14 @@
     // The combat skills' total experience, keyed as the simulator names the skills.
     const SKILL_XP = { "/skills/attack": "attack", "/skills/magic": "magic", "/skills/melee": "melee", "/skills/ranged": "ranged",
         "/skills/defense": "defense", "/skills/stamina": "stamina", "/skills/intelligence": "intelligence" };
+    // 0.8.10 (operator, 2026-12-26): the total level, which some gear asks for (Orion's Belt needs 1,500). The game
+    // lists it as a skill of its own; where a profile leaves that row out, every skill's level is summed instead.
+    const totalLevelOf = (rows) => {
+        const list = (Array.isArray(rows) ? rows : []).filter(r => r && r.skillHrid);
+        const row = list.find(r => r.skillHrid === "/skills/total_level");
+        if (row && Number(row.level) > 0) return Math.floor(Number(row.level));
+        return list.length >= 15 ? list.reduce((sum, r) => sum + (Math.floor(Number(r.level)) || 0), 0) : null;
+    };
     const skillExperienceOf = (rows) => {
         const out = {};
         for (const row of rows || []) if (row && SKILL_XP[row.skillHrid] && Number.isFinite(Number(row.experience))) out[SKILL_XP[row.skillHrid]] = Number(row.experience);
@@ -647,7 +655,7 @@
         // same message's map was read back in -- a login message without the map (a reconnect) lost them for the
         // session. They are carried over from what this tab already holds, or rebuilt from the game's live map.
         const previous = owned;
-        owned = { name, capturedAt: new Date().toISOString(), items, abilities, speed, levels, achievements: findAchievements(msg),
+        owned = { name, capturedAt: new Date().toISOString(), items, abilities, speed, levels, totalLevel: totalLevelOf(msg.characterSkills), achievements: findAchievements(msg),
             ...(Object.keys(experience).length ? { experience, experienceAt: new Date().toISOString() } : {}) };
         if (loadouts) owned.loadouts = slimLoadouts(loadouts, owned);
         else if (previous && previous.name === name && Array.isArray(previous.loadouts) && previous.loadouts.length) owned.loadouts = previous.loadouts;
@@ -806,6 +814,8 @@
         }
         skilling.speedGear = bestSpeedGear(worn);
         built.skilling = skilling;
+        const totalLevel = totalLevelOf(c.characterSkills);
+        if (totalLevel) built.totalLevel = totalLevel;
         // Each combat skill's total experience, as the profile showed it. Your own entry is overwritten with the
         // game's live totals in team().
         const experience = skillExperienceOf(c.characterSkills);
@@ -1823,6 +1833,7 @@
                 for (const [field, level] of Object.entries(owned.levels || {})) if (s[field] == null) s[field] = level;
                 s.speedGear = bestSpeedGear([...(s.speedGear || []), ...Object.values(owned.speed || {})]);
                 out.skilling = s;
+                if (owned.totalLevel) out.totalLevel = owned.totalLevel;
                 if (!out.achievements && owned.achievements) out.achievements = owned.achievements;
                 if (owned.experience && Object.keys(owned.experience).length) out.skillExperience = { ...owned.experience };
             }
