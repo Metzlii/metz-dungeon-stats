@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.66
+// @version      0.2.67
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.66";
+    const VERSION = "0.2.67";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-26.7";
+    const BUILD = "2026-12-26.8";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3493,7 +3493,11 @@
                 }
                 if (lines.length < work) return { addLine: true, phase: "build" };
                 const six = lines.findIndex((l, i) => i !== k && !l.locked && l.grade >= TALISMAN_INFO.maxGrade);
-                if (six < 0) return lock === k ? { orb: cheapest(lines, ["reforging", "mutation"]), phase: "six", accept: c => c.some((l, i) => i !== k && !l.locked && l.grade >= TALISMAN_INFO.maxGrade) } : { lock: k, phase: "lockKey" }; // roll for a G6
+                if (six < 0) return lock === k ? { orb: cheapest(lines, ["reforging", "mutation"]), phase: "six",
+                    // A roll with no G6 is still kept when the talisman is worth more (operator, 2026-12-26: Keep Current was advised
+                    // over a new roll worth more, with neither holding a G6): the next roll costs the same from either, and the
+                    // better lines are what is left if the coins run out.
+                    accept: c => c.some((l, i) => i !== k && !l.locked && l.grade >= TALISMAN_INFO.maxGrade) || better(c, lines) } : { lock: k, phase: "lockKey" }; // roll for a G6
                 // Moving the lock onto a junk line costs a Binding Orb and makes each Exchange likelier (one in n-1 unlocked lines
                 // rather than one in n, as a derangement); with Binding Orbs dear, unlock and Exchange all of them instead
                 // (operator, 2026-11-25: "with live prices it will be worth not locking a mod and just using more exchanges").

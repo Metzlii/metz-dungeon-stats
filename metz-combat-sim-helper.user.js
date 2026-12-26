@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.12
+// @version      0.8.13
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -3858,7 +3858,11 @@
                 }
                 if (lines.length < work) return { addLine: true, phase: "build" };
                 const six = lines.findIndex((l, i) => i !== k && !l.locked && l.grade >= TALISMAN_INFO.maxGrade);
-                if (six < 0) return lock === k ? { orb: cheapest(lines, ["reforging", "mutation"]), phase: "six", accept: c => c.some((l, i) => i !== k && !l.locked && l.grade >= TALISMAN_INFO.maxGrade) } : { lock: k, phase: "lockKey" }; // roll for a G6
+                if (six < 0) return lock === k ? { orb: cheapest(lines, ["reforging", "mutation"]), phase: "six",
+                    // A roll with no G6 is still kept when the talisman is worth more (operator, 2026-12-26: Keep Current was advised
+                    // over a new roll worth more, with neither holding a G6): the next roll costs the same from either, and the
+                    // better lines are what is left if the coins run out.
+                    accept: c => c.some((l, i) => i !== k && !l.locked && l.grade >= TALISMAN_INFO.maxGrade) || better(c, lines) } : { lock: k, phase: "lockKey" }; // roll for a G6
                 // Moving the lock onto a junk line costs a Binding Orb and makes each Exchange likelier (one in n-1 unlocked lines
                 // rather than one in n, as a derangement); with Binding Orbs dear, unlock and Exchange all of them instead
                 // (operator, 2026-11-25: "with live prices it will be worth not locking a mod and just using more exchanges").
