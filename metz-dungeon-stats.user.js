@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.64
+// @version      0.2.65
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.64";
+    const VERSION = "0.2.65";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-26.5";
+    const BUILD = "2026-12-26.6";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -7550,7 +7550,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function chatRunTimes() {
             const lines = state.keyLines || []; if (!lines.length) return;
             const nodes = [...document.querySelectorAll('[class^="ChatMessage_chatMessage"]')].filter(el => !el.closest("#mds-root"));
-            const sig = `${nodes.length}|${lines.length}|${lines[lines.length - 1].at}|${(getDerived().runs || []).length}`;
+            // 0.2.65: the times already drawn are part of the check. The game redraws its chat lines (a channel switched and
+            // back, a reload of the list) without ours, and with nothing else changed the times stayed off until the next run.
+            const drawn = () => document.querySelectorAll(".mds-chat-rt").length;
+            const sigOf = () => `${nodes.length}|${lines.length}|${lines[lines.length - 1].at}|${(getDerived().runs || []).length}|${drawn()}`, sig = sigOf();
             if (sig === chatRtSig && !nodes.some(el => el.dataset.processed === "1" && el.querySelector(".mds-chat-rt"))) return;
             chatRtSig = sig;
             const re = /\[([^[\]]+?)\s*-\s*([\d,.\s]+)\]/g;
@@ -7579,6 +7582,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                     const span = document.createElement("span"); span.className = "mds-chat-rt" + (lab.fail ? " mds-chat-fail" : ""); span.setAttribute("translate", "no"); span.textContent = text; el.appendChild(span);
                 }
             }
+            chatRtSig = sigOf();
         }
         function battleKeys() {
             const zone = currentDungeonZone(), dz = zone && ref.dungeons[zone];

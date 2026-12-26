@@ -329,3 +329,5 @@ Each party key-count line starts a run, so it also ends the one before. The line
 "Currently all you get is a line telling you they exist." A View weights button sits beside Clear weights wherever that shows (the Talismans tab line and the talisman window's panel). It opens a panel, top right, with every modifier's worth at each grade on the weights the simulator sent, best at the top grade first, names coloured by rank as elsewhere, in the unit of the Worth in: switch (the switch is in the panel too). Close, or the button again, shuts it. It draws what is stored; nothing is sent.
 
 - **0.2.62 (operator 2026-12-26, "printing on the wrong runs"):** a party chat run time sits on the key-count line that started the run, shown once the run is over. 0.2.60 had it on the line that ended the run.
+
+0.2.65: the chat run times are redrawn when the game redraws its chat lines without them (the count of times on the page is part of the change check). Before, they stayed off until the next key-count line or finished run.
