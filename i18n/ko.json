@@ -665,5 +665,7 @@
  "{n} seen in the marketplace since": "이후 마켓에서 확인 {n}개",
  "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "가격 피드가 만들어진 뒤 게임 마켓에서 본 가격은 더 새로운 피드가 올 때까지 피드 가격 대신 사용됩니다.",
  "Next price ({i} of {n}): {item}": "다음 가격 ({i}/{n}): {item}",
- "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "이 아이템 하나를 게임 마켓에서 열고, 게임이 보여 주는 가격을 피드 가격 대신 사용합니다. 클릭 한 번에 아이템 하나, 코인이 많은 순서입니다. 아무것도 사거나 팔지 않습니다. Shift+클릭으로 아이템을 건너뜁니다."
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "이 아이템 하나를 게임 마켓에서 열고, 게임이 보여 주는 가격을 피드 가격 대신 사용합니다. 클릭 한 번에 아이템 하나, 코인이 많은 순서입니다. 아무것도 사거나 팔지 않습니다. Shift+클릭으로 아이템을 건너뜁니다.",
+ "View weights": "가중치 보기",
+ "Every modifier's worth at each grade on these weights": "이 가중치에서 각 수식어의 등급별 가치"
 }

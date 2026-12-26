@@ -665,5 +665,7 @@
  "{n} seen in the marketplace since": "此后在市场中看到 {n} 个",
  "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "在价格数据生成之后你在游戏市场中看到的价格，会代替价格数据中的价格，直到更新的价格数据到来。",
  "Next price ({i} of {n}): {item}": "下一个价格（{i}/{n}）：{item}",
- "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "在游戏市场中打开这一个物品，并用游戏显示的价格代替价格数据中的价格。每次点击一个物品，金币最多的优先；不会买卖任何东西。Shift+点击可跳过一个物品。"
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "在游戏市场中打开这一个物品，并用游戏显示的价格代替价格数据中的价格。每次点击一个物品，金币最多的优先；不会买卖任何东西。Shift+点击可跳过一个物品。",
+ "View weights": "查看权重",
+ "Every modifier's worth at each grade on these weights": "按这些权重，每个词条在各等级的价值"
 }

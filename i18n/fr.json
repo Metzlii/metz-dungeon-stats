@@ -665,5 +665,7 @@
  "{n} seen in the marketplace since": "{n} vus au marché depuis",
  "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "Un prix que vous avez vu au marché du jeu après la création du flux de prix est utilisé à la place de celui du flux, jusqu'à l'arrivée d'un flux plus récent.",
  "Next price ({i} of {n}): {item}": "Prix suivant ({i} sur {n}) : {item}",
- "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Ouvre cet unique objet dans le marché du jeu, et son prix tel que le jeu l'affiche est utilisé à la place de celui du flux. Chaque clic ouvre un objet, les plus grosses sommes d'abord ; rien n'est acheté ni vendu. Maj+clic passe un objet."
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Ouvre cet unique objet dans le marché du jeu, et son prix tel que le jeu l'affiche est utilisé à la place de celui du flux. Chaque clic ouvre un objet, les plus grosses sommes d'abord ; rien n'est acheté ni vendu. Maj+clic passe un objet.",
+ "View weights": "Voir les poids",
+ "Every modifier's worth at each grade on these weights": "La valeur de chaque modificateur à chaque grade avec ces poids"
 }
