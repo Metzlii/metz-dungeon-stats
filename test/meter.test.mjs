@@ -705,10 +705,23 @@ if (capture) {
     const sc = c.close();
     assert.equal(sc.waves, 2, "the repeat is not a wave of its own"); assert.deepEqual([sc.check.waves, sc.check.balanced, sc.check.gap], [1, 1, 0]);
     assert.equal(sc.players.Mage.dealt, 1000); assert.equal(sc.unassigned, 0);
-    // A wave that really starts over (monsters back at full HP) is still a new wave.
+    // A wave that really starts over (monsters back at full HP) is the run starting over under the same id (0.2.69: a
+    // wipe, then wave 1 again): the run that was going closes with its last wave lost, not finished, so the HP its
+    // monsters kept is no gap in the check, and a new session begins.
     const d = mk(); d.newBattle(wave(23, 1, [monster("Crab", 1000)]), 0);
     d.update(upd(23, { 0: { atkCounter: 1, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 600, dmgCounter: 1 } }), 1000);
-    d.newBattle(wave(23, 1, [monster("Crab", 1000)]), 2000);
-    assert.equal(d.close().waves, 2);
+    const lost = d.newBattle(wave(23, 1, [monster("Crab", 1000)]), 2000);
+    assert.equal(lost.waves, 1); assert.deepEqual([lost.check.waves, lost.check.gap], [0, 0]); assert.equal(lost.players.Mage.dealt, 400);
+    assert.equal(d.close().waves, 1);
+    // The same from a later wave: waves 1 and 2 won, a wipe on wave 3, then wave 1 again with the id unchanged.
+    const e = mk(); e.newBattle(wave(24, 1, [monster("Crab", 100)]), 0);
+    e.update(upd(24, { 0: { atkCounter: 1, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 0, dmgCounter: 1 } }), 500);
+    e.newBattle(wave(24, 2, [monster("Crab", 100)]), 1000);
+    e.update(upd(24, { 0: { atkCounter: 2, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 0, dmgCounter: 2 } }), 1500);
+    e.newBattle(wave(24, 3, [monster("Boss", 200000)]), 2000);
+    e.update(upd(24, { 0: { atkCounter: 3, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 199000, dmgCounter: 3 } }), 2500);
+    const wiped = e.newBattle(wave(24, 1, [monster("Crab", 100)]), 9000);
+    assert.deepEqual([wiped.waves, wiped.check.waves, wiped.check.balanced, wiped.check.gap], [3, 2, 2, 0], "the boss's 199,000 HP is not unexplained");
+    assert.equal(e.session.firstWave, 1); assert.equal(e.session.waves, 1);
     console.log("monster HP cost and a repeated wave start: ok");
 }
