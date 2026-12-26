@@ -323,3 +323,7 @@ In a dungeon, an "Average run" block sits between Consumables and Abilities in t
 ### Run times in party chat (0.2.60, operator 2026-12-26)
 
 Each party key-count line starts a run, so it also ends the one before. The line gets that run's time from the record, `[36:42]`, or `[failed 12:10]` when the run before it failed. A cancelled run gets nothing. It is a span added to the line on the page: nothing is sent and the chat itself is not changed. A line Toolasha's dungeon tracker has marked (its `data-processed` mark or its timer span) is left to Toolasha, so the times show only while that Toolasha setting is off. The page's lines are matched to the messages the script was sent (login history and live) by order from the newest and by their counts, so the chat's timestamp format is never parsed.
+
+## View weights (0.2.61, Helper 0.8.11; operator 2026-12-26)
+
+"Currently all you get is a line telling you they exist." A View weights button sits beside Clear weights wherever that shows (the Talismans tab line and the talisman window's panel). It opens a panel, top right, with every modifier's worth at each grade on the weights the simulator sent, best at the top grade first, names coloured by rank as elsewhere, in the unit of the Worth in: switch (the switch is in the panel too). Close, or the button again, shuts it. It draws what is stored; nothing is sent.

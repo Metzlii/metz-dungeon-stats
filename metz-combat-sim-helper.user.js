@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.10
+// @version      0.8.11
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -4119,7 +4119,25 @@
         // cls: the game's own button classes in the talisman window (they look like Appearance), ours elsewhere.
         const clearButtons = (withPlan, cls = "mtal-btn") => (typeof host.clear !== "function" || !pkg ? "" : " "
             + (withPlan && pkg.plan ? `<button type="button" class="${cls}" data-mtal-clear="plan" title="${esc(t("Stop showing this crafting plan in the game; the weights stay"))}">${esc(t("Clear plan"))}</button>` : "")
+            + `<button type="button" class="${cls}" data-mtal-weights="1" title="${esc(t("Every modifier's worth at each grade on these weights"))}">${esc(t("View weights"))}</button>`
             + `<button type="button" class="${cls}" data-mtal-clear="all" title="${esc(t("Stop showing the simulator's talisman advice in the game until the next Send to game"))}">${esc(t("Clear weights"))}</button>`);
+        // The weights themselves (operator, 2026-12-26: "currently all you get is a line telling you they exist"): View
+        // weights opens every modifier's worth at each grade, best first, in the unit of the Worth in: switch. What the
+        // simulator sent, drawn; nothing is asked of the game.
+        let showWeights = false;
+        function drawWeights() {
+            let box = document.getElementById("mtal-weights");
+            if (!showWeights || !pkg) { if (box) box.remove(); return; }
+            const w = (viewKey() === "plan" ? pkg.weights : pkg.weightsBy[viewKey()]) || {}, max = Number(pkg.info && pkg.info.maxGrade) || 6, mm = model(null, w);
+            const rows = (pkg.modifiers || []).map(m => ({ h: m.hrid, g: Array.from({ length: max }, (_v, i) => Number((w[m.hrid] || [])[i]) || 0) })).sort((a, b) => b.g[max - 1] - a.g[max - 1] || Math.max(...b.g) - Math.max(...a.g));
+            const html = `<div class="mtal-w-head"><b>${esc(t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</b><span class="mtal-muted">${esc(t(viewUnit()))}</span><button type="button" class="mtal-btn" data-mtal-weights="1">${esc(t("Close"))}</button></div>`
+                + viewSwitch()
+                + `<table><thead><tr><th>${esc(t("Modifier"))}</th>${rows.length ? rows[0].g.map((_v, i) => `<th class="mtal-g${i + 1}">G${i + 1}</th>`).join("") : ""}</tr></thead><tbody>`
+                + rows.map(x => { const r = mm ? rankOf(mm, x.h).r : 0, q = !Math.max(...x.g) ? "mtal-q-none" : r && r <= 4 ? "mtal-q-top" : r && r <= 10 ? "mtal-q-good" : "";
+                    return `<tr><td class="${q}">${esc(t(nameOf(x.h)))}</td>${x.g.map(v => `<td>${v ? fmt(v) : "\u2013"}</td>`).join("")}</tr>`; }).join("") + "</tbody></table>";
+            if (!box) { box = document.createElement("div"); box.id = "mtal-weights"; document.body.appendChild(box); }
+            if (lastHtml.get(box) !== html) { box.innerHTML = html; lastHtml.set(box, html); }
+        }
         // The questions for clicks against the plan, per window; one listener, before the game's own (capture on document).
         const guards = new WeakMap();
         let guarding = false;
@@ -4170,6 +4188,8 @@
                     if (tl) { try { host.toSite(tl); sentAt.set(modal, Date.now()); setTimeout(draw, 4100); draw(); } catch (error) { if (host.log) host.log("talisman to simulator", error); } }
                     return;
                 }
+                const wb = e.target && e.target.closest && e.target.closest("button[data-mtal-weights]");
+                if (wb) { e.preventDefault(); e.stopPropagation(); showWeights = !showWeights; drawWeights(); return; }
                 const b = e.target && e.target.closest && e.target.closest("button[data-mtal-clear]");
                 if (!b) return;
                 e.preventDefault(); e.stopPropagation();
@@ -4581,7 +4601,11 @@
             + ".mtal-panel{margin:6px 0 8px;padding:6px 9px;border:1px solid rgba(120,200,160,.45);border-radius:6px;background:rgba(40,90,70,.18);font-size:12.5px;line-height:1.45}"
             + ".mtal-panel b{font-weight:600;margin-right:4px}.mtal-muted{opacity:.7;font-size:11.5px}.mtal-verdict{font-weight:600;color:#8fe3b5}"
             + ".mtal-line{margin-left:8px;font-size:11px;opacity:.75;font-variant-numeric:tabular-nums}.mtal-pick{outline:2px solid #8fe3b5;outline-offset:1px}[class*='Item_item__'].mtal-pick{outline-offset:-2px;box-shadow:inset 0 0 0 2px #8fe3b5}"
-            + ".mtal-tip{margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,.18);font-size:11.5px}.mtal-tab{margin-top:6px;font-size:12.5px;opacity:.9}";
+            + ".mtal-tip{margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,.18);font-size:11.5px}.mtal-tab{margin-top:6px;font-size:12.5px;opacity:.9}"
+            + "#mtal-weights{position:fixed;right:16px;top:70px;z-index:1500;max-height:calc(100vh - 100px);max-width:calc(100vw - 32px);overflow:auto;box-sizing:border-box;background:#1d2b2a;color:#e6eff3;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:10px 12px;font:12px Inter,system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.55)}"
+            + "#mtal-weights .mtal-w-head{display:flex;align-items:baseline;gap:10px}#mtal-weights .mtal-w-head .mtal-btn{margin-left:auto}#mtal-weights table{border-collapse:collapse;margin-top:8px;font-variant-numeric:tabular-nums}"
+            + "#mtal-weights th,#mtal-weights td{padding:2px 8px;text-align:right;white-space:nowrap}#mtal-weights th:first-child,#mtal-weights td:first-child{text-align:left;padding-left:0}#mtal-weights thead th{border-bottom:1px solid rgba(255,255,255,.2);font-weight:600}"
+            + "#mtal-weights .mtal-q-top{color:#5fd3e6!important}#mtal-weights .mtal-q-good{color:#7ddba3!important}#mtal-weights .mtal-q-none{color:#8a93a6!important}#mtal-weights tbody tr:hover{background:rgba(255,255,255,.06)";
         // The game redraws its windows and takes out what was added to them; drawn again the moment that happens, before
         // the screen is painted, so nothing blinks (operator, 2026-11-26: the Talismans tab line was cycling). The
         // interval below stays as the fallback; a draw that changes nothing writes nothing, so this settles at once.
@@ -4598,6 +4622,7 @@
             // Stepping aside for the other script leaves the page alone: the boxes on it are the other script's (operator,
             // 2026-11-26: the Helper took Stats' tooltip lines out every half second, the "jumping").
             if (host.yield()) return;
+            drawWeights();
             const on = !!pkg;
             if (!document.getElementById("mtal-css")) { const st = document.createElement("style"); st.id = "mtal-css"; st.textContent = CSS; (document.head || document.documentElement).appendChild(st); }
             if (!on) { for (const el of document.querySelectorAll(".mtal-panel,.mtal-line,.mtal-tip,.mtal-tab,.mtal-icon")) el.remove(); for (const el of document.querySelectorAll(".mtal-pick")) el.classList.remove("mtal-pick"); for (const c of [...Q_CLASSES, ...G_CLASSES]) for (const el of document.querySelectorAll("." + c)) el.classList.remove(c); for (const el of document.querySelectorAll(".mtal-head")) el.remove(); for (const el of document.querySelectorAll(".mtal-untick")) el.classList.remove("mtal-untick"); for (const [m, d] of docks) { d.remove(); docks.delete(m); } if (typeof host.toSite === "function") { try { for (const modal of document.querySelectorAll('[class*="TalismanModal_talismanModal"]')) drawModal(modal); } catch (error) { if (host.log) host.log("talisman advisor", error); } } return; }
