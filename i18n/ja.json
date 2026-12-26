@@ -667,5 +667,6 @@
  "Next price ({i} of {n}): {item}": "次の価格（{i}/{n}）：{item}",
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "このアイテム 1 つをゲームのマーケットで開き、ゲームが表示する価格をフィードの価格の代わりに使います。1 クリックで 1 アイテム、コインの多い順です。売買は一切行いません。Shift+クリックでそのアイテムを飛ばします。",
  "View weights": "重みを見る",
- "Every modifier's worth at each grade on these weights": "この重みでの各モディファイアのグレードごとの価値"
+ "Every modifier's worth at each grade on these weights": "この重みでの各モディファイアのグレードごとの価値",
+ "avg {a}": "平均 {a}"
 }

@@ -667,5 +667,6 @@
  "Next price ({i} of {n}): {item}": "Следующая цена ({i} из {n}): {item}",
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Открывает один этот предмет на рынке игры, и его цена, как её показывает игра, используется вместо цены из ленты. Один клик — один предмет, сначала самые дорогие; ничего не покупается и не продаётся. Shift+клик пропускает предмет.",
  "View weights": "Показать веса",
- "Every modifier's worth at each grade on these weights": "Ценность каждого модификатора на каждом грейде по этим весам"
+ "Every modifier's worth at each grade on these weights": "Ценность каждого модификатора на каждом грейде по этим весам",
+ "avg {a}": "ср. {a}"
 }

@@ -667,5 +667,6 @@
  "Next price ({i} of {n}): {item}": "下一個價格（{i}/{n}）：{item}",
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "在遊戲市場中開啟這一個物品，並用遊戲顯示的價格取代價格資料中的價格。每次點擊一個物品，金幣最多的優先；不會買賣任何東西。Shift+點擊可跳過一個物品。",
  "View weights": "查看權重",
- "Every modifier's worth at each grade on these weights": "按這些權重，每個詞條在各等級的價值"
+ "Every modifier's worth at each grade on these weights": "按這些權重，每個詞條在各等級的價值",
+ "avg {a}": "平均 {a}"
 }

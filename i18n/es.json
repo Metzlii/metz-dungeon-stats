@@ -667,5 +667,6 @@
  "Next price ({i} of {n}): {item}": "Siguiente precio ({i} de {n}): {item}",
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Abre este único objeto en el mercado del juego, y su precio tal como lo muestra el juego se usa en lugar del del feed. Cada clic es un objeto, primero los de más monedas; no se compra ni se vende nada. Mayús+clic salta un objeto.",
  "View weights": "Ver pesos",
- "Every modifier's worth at each grade on these weights": "El valor de cada modificador en cada grado con estos pesos"
+ "Every modifier's worth at each grade on these weights": "El valor de cada modificador en cada grado con estos pesos",
+ "avg {a}": "prom. {a}"
 }
