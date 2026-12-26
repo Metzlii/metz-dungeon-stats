@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.11
+// @version      0.8.12
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -3953,7 +3953,22 @@
             const gradesThenFocus = { orb: lines => (model.potential(lines) >= target * model.best - 1e-12 ? "focus" : "reforging"),
                 accept: orb => (orb === "reforging" ? (c, cur) => model.potential(c) > model.potential(cur) + 1e-12 : (c, cur) => model.value(c) > model.value(cur) + 1e-12),
                 phaseOf: orb => (orb === "reforging" ? "gradesReforge" : "focusTypes") };
+            // Holding out for G6 lines on the Reforging Orbs, then Focus for the types (operator, 2026-12-26: "rules that hold
+            // out for 2 or 3 G6 on the reforging spam could potentially be the cheapest path to 90%+ outcomes"). Only one line
+            // can be locked at a time (operator, the same day), so the first G6 is locked and the others reforged until the
+            // talisman holds `count` G6 lines, a roll kept when it has more of them; then the lock comes off (a Focus Orb
+            // passes over a locked line) and Focus Orbs roll the types, which keep the grades.
+            const holdNext = count => lines => {
+                const top = TALISMAN_INFO.maxGrade, g6 = ls => ls.filter(l => l.grade >= top).length, locked = lines.findIndex(l => l.locked);
+                if (g6(lines) >= count) return locked >= 0 ? { unlock: true, phase: "unlock" } : { orb: "focus", phase: "focusTypes", accept: (c, cur) => model.value(c) > model.value(cur) + 1e-12 };
+                if (locked >= 0 && lines[locked].grade < top) return { unlock: true, phase: "unlock" };
+                const first = lines.findIndex(l => l.grade >= top);
+                if (first >= 0 && locked < 0) return { lock: first, phase: "plainLock" };
+                return { orb: "reforging", phase: "gradesReforge", accept: (c, cur) => g6(c) > g6(cur) || (g6(c) === g6(cur) && model.potential(c) > model.potential(cur) + 1e-12) };
+            };
             return [
+                ...[2, 3].map(count => ({ key: `g6x${count}-focus`, name: `Lock the first G6 line, Reforging Orb until ${count} lines are G6, then unlock and Focus Orb for the types`,
+                    route: true, next: holdNext(count), uses: ["reforging", "binding", "focus"] })),
                 { key: "reforging", name: "Reforging Orb until it is good enough", orb: () => "reforging", uses: ["reforging"] },
                 { key: "reforging-lock60", name: "Reforging Orb; lock the first line worth 60% of the best line, then keep reforging the rest", orb: () => "reforging", uses: ["reforging", "binding"], ...lockAt(0.6) },
                 { key: "reforging-lock85", name: "Reforging Orb; lock the first line worth 85% of the best line, then keep reforging the rest", orb: () => "reforging", uses: ["reforging", "binding"], ...lockAt(0.85) },
