@@ -661,5 +661,9 @@
  "Task Badge": "Insignia de tarea",
  "What the task badge added on this player's task monsters (+{pct} damage). Your own task monsters come from the game's task list; another player's are read from critical hits, which have no roll: one landing that much above the plain figure marks the monster. Click for each monster": "Lo que la insignia de tarea añadió contra los monstruos de tarea de este jugador (+{pct} de daño). Tus propios monstruos de tarea salen de la lista de tareas del juego; los de otro jugador se leen de los golpes críticos, que no tienen tirada: uno que cae esa cantidad por encima de la cifra normal marca al monstruo. Haz clic para ver cada monstruo",
  "{n} fight": "{n} combate",
- "{n} fights": "{n} combates"
+ "{n} fights": "{n} combates",
+ "{n} seen in the marketplace since": "{n} vistos en el mercado desde entonces",
+ "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "Un precio que viste en el mercado del juego después de que se generara el feed de precios se usa en lugar del del feed, hasta que llegue un feed más nuevo.",
+ "Next price ({i} of {n}): {item}": "Siguiente precio ({i} de {n}): {item}",
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Abre este único objeto en el mercado del juego, y su precio tal como lo muestra el juego se usa en lugar del del feed. Cada clic es un objeto, primero los de más monedas; no se compra ni se vende nada. Mayús+clic salta un objeto."
 }

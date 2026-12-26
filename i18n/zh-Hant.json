@@ -661,5 +661,9 @@
  "Task Badge": "任務徽章",
  "What the task badge added on this player's task monsters (+{pct} damage). Your own task monsters come from the game's task list; another player's are read from critical hits, which have no roll: one landing that much above the plain figure marks the monster. Click for each monster": "任務徽章對該玩家的任務怪物增加的傷害（+{pct}）。你自己的任務怪物來自遊戲的任務列表；其他玩家的則透過沒有隨機浮動的暴擊判定：只要有一次暴擊比正常數值高出這個比例，該怪物即判定為任務怪物。點擊查看按怪物的明細",
  "{n} fight": "{n} 場戰鬥",
- "{n} fights": "{n} 場戰鬥"
+ "{n} fights": "{n} 場戰鬥",
+ "{n} seen in the marketplace since": "此後在市場中看到 {n} 個",
+ "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "在價格資料產生之後你在遊戲市場中看到的價格，會取代價格資料中的價格，直到更新的價格資料到來。",
+ "Next price ({i} of {n}): {item}": "下一個價格（{i}/{n}）：{item}",
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "在遊戲市場中開啟這一個物品，並用遊戲顯示的價格取代價格資料中的價格。每次點擊一個物品，金幣最多的優先；不會買賣任何東西。Shift+點擊可跳過一個物品。"
 }

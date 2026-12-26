@@ -661,5 +661,9 @@
  "{t} faster a run",
  "{t} slower a run",
  "· click for details",
- "− Spent {a}"
+ "− Spent {a}",
+ "{n} seen in the marketplace since",
+ "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.",
+ "Next price ({i} of {n}): {item}",
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over."
 ]

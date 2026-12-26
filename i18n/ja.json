@@ -661,5 +661,9 @@
  "Task Badge": "タスクバッジ",
  "What the task badge added on this player's task monsters (+{pct} damage). Your own task monsters come from the game's task list; another player's are read from critical hits, which have no roll: one landing that much above the plain figure marks the monster. Click for each monster": "タスクバッジがこのプレイヤーのタスク対象モンスターに上乗せしたダメージ（+{pct}）。自分のタスク対象はゲームのタスク一覧から取得します。他のプレイヤーの分は乱数のないクリティカルから判定し、通常の値よりその分だけ高いクリティカルが1回出たモンスターをタスク対象とします。クリックでモンスター別に表示",
  "{n} fight": "{n} 戦",
- "{n} fights": "{n} 戦"
+ "{n} fights": "{n} 戦",
+ "{n} seen in the marketplace since": "その後マーケットで確認 {n} 件",
+ "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "価格フィードの作成後にゲームのマーケットで見た価格は、より新しいフィードが届くまでフィードの価格の代わりに使われます。",
+ "Next price ({i} of {n}): {item}": "次の価格（{i}/{n}）：{item}",
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "このアイテム 1 つをゲームのマーケットで開き、ゲームが表示する価格をフィードの価格の代わりに使います。1 クリックで 1 アイテム、コインの多い順です。売買は一切行いません。Shift+クリックでそのアイテムを飛ばします。"
 }

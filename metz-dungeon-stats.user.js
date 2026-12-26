@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.57
+// @version      0.2.58
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.57";
+    const VERSION = "0.2.58";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-25.1";
+    const BUILD = "2026-12-25.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -641,8 +641,70 @@
             .finally(() => { prices.fetching = null; });
         return prices.fetching;
     }
-    const askOf = hrid => (prices.map && prices.map[hrid] && prices.map[hrid].a) || null;
-    const bidOf = hrid => (prices.map && prices.map[hrid] && prices.map[hrid].b) || null;
+    // <liveprice>
+    // LIVE PRICES (Star's idea; the rule Toolasha uses): when the player opens an item in the marketplace the game
+    // sends that item's order book. Its best ask and bid are kept with the time seen. Nothing is asked of the game for
+    // it. The same block is in Metz Combat Sim Helper and Metz Dungeon Stats; test/liveprice.test.mjs cuts it out.
+    // The best ask and best bid of each enhancement level in one order-book message: { item, levels: { "0": [ask, bid, at] } },
+    // a side with nothing listed as null. Level 0 is always there (an empty book is a fact too).
+    function bookTops(books, at) {
+        const item = books && books.itemHrid, list = books && books.orderBooks;
+        if (typeof item !== "string" || !Array.isArray(list)) return null;
+        const best = (orders, pick) => (Array.isArray(orders) ? orders : []).reduce((m, o) => { const p = Number(o && o.price); return p > 0 && (m == null || pick(p, m)) ? p : m; }, null);
+        const levels = {};
+        list.forEach((b, level) => {
+            const ask = best(b && b.asks, (p, m) => p < m), bid = best(b && b.bids, (p, m) => p > m);
+            if (level === 0 || ask != null || bid != null) levels[level] = [ask, bid, at];
+        });
+        return { item, levels };
+    }
+    // Two sets of seen prices as one: per item and level the later sighting, anything seen before `olderThan` dropped.
+    function mergeSeen(a, b, olderThan) {
+        const out = {};
+        for (const set of [a, b]) for (const item of Object.keys(set && typeof set === "object" ? set : {})) {
+            const levels = set[item]; if (!levels || typeof levels !== "object") continue;
+            for (const level of Object.keys(levels)) { const e = levels[level];
+                if (!Array.isArray(e) || !(Number(e[2]) >= (olderThan || 0))) continue;
+                if (!out[item] || !out[item][level] || out[item][level][2] < e[2]) (out[item] = out[item] || {})[level] = e; }
+        }
+        return out;
+    }
+    // Where the Next price button stands on a list of items: an item whose price was seen within `freshMs` is done,
+    // one the player skipped is passed over. { total, done, next: the first item still to open or null }.
+    function priceQueue(items, seen, now, skipped, freshMs) {
+        const list = (Array.isArray(items) ? items : []).filter(i => i && typeof i.itemHrid === "string");
+        const fresh = i => { const e = seen && seen[i.itemHrid] && seen[i.itemHrid]["0"]; return !!e && now - e[2] < freshMs; };
+        const left = list.filter(i => !fresh(i));
+        return { total: list.length, done: list.length - left.length, next: left.find(i => !(skipped && skipped.has(i.itemHrid))) || null, skipped: left.filter(i => skipped && skipped.has(i.itemHrid)).length };
+    }
+    // </liveprice>
+    // 0.2.58. A price seen in the marketplace after the feed was made is used in the feed's place, until a newer feed
+    // arrives. Kept per site in the browser (the Chinese server's market is its own), for six hours.
+    const LIVE_KEY = "mds-liveprices-v1", LIVE_KEEP_MS = 6 * 3600e3, LIVE_FRESH_MS = 20 * 60e3;
+    const live = { seen: {}, rev: 0, asked: new Set(), skipped: new Set() };
+    try { live.seen = mergeSeen(JSON.parse(localStorage.getItem(LIVE_KEY) || "null"), null, Date.now() - LIVE_KEEP_MS); } catch (_e) { live.seen = {}; }
+    let liveSave = null;
+    function onOrderBooks(m) {
+        if (ON_TEST_SERVER) return; // the test server's market is not the one the feed describes
+        const tops = bookTops(m && m.marketItemOrderBooks, Date.now()); if (!tops) return;
+        live.seen = mergeSeen(live.seen, { [tops.item]: tops.levels }, Date.now() - LIVE_KEEP_MS); live.rev++;
+        if (!liveSave) liveSave = setTimeout(() => { liveSave = null; try { localStorage.setItem(LIVE_KEY, JSON.stringify(live.seen)); } catch (_e) { /* kept until the tab closes */ } }, 500);
+    }
+    // The seen price of an item, when it is newer than the feed held: [ask, bid, at], else null.
+    const liveOf = hrid => { const e = live.seen[hrid] && live.seen[hrid]["0"]; return e && e[2] > (prices.serverTs || 0) ? e : null; };
+    const liveCount = () => { let n = 0; for (const h of Object.keys(live.seen)) if (liveOf(h)) n++; return n; };
+    // What every price-dependent cache keys on: the feed held and the prices seen since.
+    const priceRev = () => `${prices.at}:${live.rev}`;
+    const askOf = hrid => { if (prices.map) live.asked.add(hrid); const e = liveOf(hrid); return e ? e[0] : (prices.map && prices.map[hrid] && prices.map[hrid].a) || null; };
+    const bidOf = hrid => { if (prices.map) live.asked.add(hrid); const e = liveOf(hrid); return e ? e[1] : (prices.map && prices.map[hrid] && prices.map[hrid].b) || null; };
+    // The Next price button's list: every item a price was looked up for since the page loaded (what the panel has
+    // shown and valued), the most coins first: what is in the bag times the feed's price.
+    function liveQueue() {
+        const feed = h => (prices.map && prices.map[h] && (prices.map[h].b || prices.map[h].a)) || 0;
+        const items = [...live.asked].filter(h => prices.map && prices.map[h] && ref.items[h] && ref.items[h].tradable)
+            .map(h => ({ itemHrid: h, worth: Math.max(1, held(h)) * feed(h) })).sort((a, b) => b.worth - a.worth || (a.itemHrid < b.itemHrid ? -1 : 1)).slice(0, 40);
+        return priceQueue(items, live.seen, Date.now(), live.skipped, LIVE_FRESH_MS);
+    }
 
     // ---------------------------------------------------------------------------------------------------------------
     // State
@@ -4382,6 +4444,7 @@
                 case "loot_log_updated": onLootLog(m); break;
                 case "consumable_buffs_updated": case "action_type_consumable_slots_updated": noteBuffs(m); break;
                 case "market_listings_updated": onListings(m); break;
+                case "market_item_order_books_updated": onOrderBooks(m); break;
                 case "chat_message_received": onChat(m, false); break;
                 case "battle_consumable_ability_updated": { // retained as a frame; the consume event comes from the inventory row
                     const c = m.consumable, it = c && ref.items[c.itemHrid];
@@ -5438,7 +5501,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             heldKeys: () => [...state.inventory.values()].filter(r => r.itemLocationHrid === INV && ref.realKeys.has(r.itemHrid)).map(r => r.itemHrid),
         });
         function getMoney() {
-            if (!money || moneyRev !== state.timelineRev || moneyPrices !== prices.at || Date.now() - moneyAt > 5000) { money = perfTime("money (deriveMoney)", () => deriveMoney(state.timeline, moneyCtx())); moneyAt = Date.now(); moneyRev = state.timelineRev; moneyPrices = prices.at; }
+            if (!money || moneyRev !== state.timelineRev || moneyPrices !== priceRev() || Date.now() - moneyAt > 5000) { money = perfTime("money (deriveMoney)", () => deriveMoney(state.timeline, moneyCtx())); moneyAt = Date.now(); moneyRev = state.timelineRev; moneyPrices = priceRev(); }
             return money;
         }
         const deriveCfg = () => ({ selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null,
@@ -5456,7 +5519,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root = document.createElement("section"); root.id = "mds-root"; root.hidden = true;
             // Built once. Refreshes touch only text and table rows, so an open dropdown, the scroll position and an
             // expanded section are never torn down.
-            root.innerHTML = `<div class="mds-head"><strong>Metz Dungeon Stats</strong><span class="mds-sub" title="build ${BUILD}">v${VERSION}</span><button class="mds-refresh-prices mds-head-btn" title="Fetch the marketplace prices again now">Refresh prices</button><span class="mds-sub mds-prices-note"></span><button class="mds-x" title="Close">×</button></div>
+            root.innerHTML = `<div class="mds-head"><strong>Metz Dungeon Stats</strong><span class="mds-sub" title="build ${BUILD}">v${VERSION}</span><button class="mds-refresh-prices mds-head-btn" title="Fetch the marketplace prices again now">Refresh prices</button><span class="mds-sub mds-prices-note"></span><button class="mds-next-price mds-head-btn" hidden></button><button class="mds-x" title="Close">×</button></div>
 <div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div>
 <div class="mds-body">
 <p class="mds-status" id="mds-status"></p>
@@ -5633,6 +5696,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-diag-clear").addEventListener("click", () => { perfClear(); root.querySelector("#mds-diag-msg").textContent = `cleared at ${new Date().toLocaleTimeString()}`; render(); });
             root.querySelector("#mds-diag-save").addEventListener("click", () => { const d = new Date(); download(`metz-diagnostics-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`, JSON.stringify(diagExport(), null, 1)); });
             root.querySelector("#mds-prices").addEventListener("click", () => fetchPrices(true).then(() => render()));
+            // 0.2.58: one click opens one item in the game's marketplace; the price is taken when the game shows its order
+            // book. A plain click moves on down the list; Shift-click passes an item over. Nothing is bought or sold.
+            root.querySelector("button.mds-next-price").addEventListener("click", ev => { const q = liveQueue(); if (!q.next) return;
+                if (ev.shiftKey) { live.skipped.add(q.next.itemHrid); render(); return; }
+                goToMarket(q.next.itemHrid); });
             for (const b of root.querySelectorAll("button.mds-refresh-prices")) b.addEventListener("click", () => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = true; fetchPrices(true).then(() => render(), () => render()).then(() => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = false; }); });
             root.querySelector("#mds-reset").addEventListener("click", resetRecord);
             root.querySelector("#mds-dmg-export").addEventListener("click", exportDamageSession);
@@ -5944,7 +6012,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // 2026-11-28: this table was rebuilt (200 rows, then re-sorted by the column observer) on every redraw, about
             // 12 ms a second while the Data tab was open. Events are only ever added at the front, so the newest one, the
             // count and the filter say whether anything changed.
-            const key = [filter, state.events.length, state.events[0] && state.events[0].id, state.counts.events, state.timelineRev, prices.at, uiLang()].join("|");
+            const key = [filter, state.events.length, state.events[0] && state.events[0].id, state.counts.events, state.timelineRev, priceRev(), uiLang()].join("|");
             if (!force && els["mds-tbody"].__mdsKey === key) return;
             els["mds-tbody"].__mdsKey = key;
             const rows = state.events.filter(e => filter === "all" ? e.kind !== "consume" : e.kind === filter).slice(0, 200);
@@ -7652,7 +7720,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const d = getDerived(); const now = serverNow();
             // 2026-11-28 (operator's diagnostics): the 300-row table was rebuilt every second, about 6,700 page changes and
             // a 200 ms freeze each time with the tab open. Rebuilt now only when what it shows changed.
-            const runsKey = [state.lootLogRev, uiLang(), prices.at, colVisible("runs", 9, "Seen by")].join("|");
+            const runsKey = [state.lootLogRev, uiLang(), priceRev(), colVisible("runs", 9, "Seen by")].join("|");
             const tickSince = () => { for (const sp of els["mds-runs"].querySelectorAll("span[data-mds-since]")) { const v = `${fmtDur(serverNow() - Number(sp.dataset.mdsSince))} so far`; if (sp.textContent !== v) sp.textContent = v; } };
             if (!force && els["mds-runs"].__mdsD === d && els["mds-runs"].__mdsKey === runsKey) { tickSince(); renderSessions(d); return; }
             els["mds-runs"].__mdsD = d; els["mds-runs"].__mdsKey = runsKey;
@@ -7772,7 +7840,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-banner").hidden = bannerDismissed || state.lootLogReadThisSession || !state.ready;
             { const u = root.querySelector("#mds-update"), show = !!UPDATE.latest && UPDATE.dismissed !== UPDATE.latest; u.hidden = !show; if (show) { root.querySelector("#mds-update-text").textContent = t("Version {v} is out. You have {cur}.", { v: UPDATE.latest, cur: VERSION }); root.querySelector("#mds-update-go").href = UPDATE_SCRIPT; } }
             setTimeout(() => perfTime("panel translate and fold counts", () => { foldSummaries(); localize(root); }), 0);
-            for (const n of root.querySelectorAll(".mds-prices-note")) n.textContent = prices.fetching ? t("fetching…") : prices.at ? t("prices as of {date}", { date: fmtTime(prices.at) }) : prices.error ? t("prices: {error}", { error: prices.error }) : t("prices not fetched yet");
+            { const nLive = liveCount(), q = ON_TEST_SERVER ? { next: null } : liveQueue();
+                for (const n of root.querySelectorAll(".mds-prices-note")) { n.textContent = (prices.fetching ? t("fetching…") : prices.at ? t("prices as of {date}", { date: fmtTime(prices.at) }) : prices.error ? t("prices: {error}", { error: prices.error }) : t("prices not fetched yet")) + (nLive ? " · " + t("{n} seen in the marketplace since", { n: nLive }) : "");
+                    n.title = nLive ? t("A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.") : ""; }
+                const b = root.querySelector("button.mds-next-price");
+                b.hidden = !q.next;
+                if (q.next) { b.setAttribute("translate", "no"); b.textContent = t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: itemName(q.next.itemHrid) });
+                    b.title = t("Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over."); } }
             if (tab === "overview") renderOverview();
             else if (tab === "runs") renderRuns(false);
             else if (tab === "damage") renderDamage();

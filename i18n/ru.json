@@ -661,5 +661,9 @@
  "Task Badge": "Значок заданий",
  "What the task badge added on this player's task monsters (+{pct} damage). Your own task monsters come from the game's task list; another player's are read from critical hits, which have no roll: one landing that much above the plain figure marks the monster. Click for each monster": "Сколько значок заданий добавил по монстрам из заданий этого игрока (+{pct} урона). Ваши собственные монстры берутся из списка заданий игры; у другого игрока они определяются по критическим ударам, у которых нет разброса: один такой удар на столько же выше обычного значения отмечает монстра. Нажмите, чтобы увидеть по монстрам",
  "{n} fight": "боёв: {n}",
- "{n} fights": "боёв: {n}"
+ "{n} fights": "боёв: {n}",
+ "{n} seen in the marketplace since": "С тех пор увидено на рынке: {n}",
+ "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "Цена, которую вы увидели на рынке игры после создания ленты цен, используется вместо цены из ленты, пока не придёт более новая лента.",
+ "Next price ({i} of {n}): {item}": "Следующая цена ({i} из {n}): {item}",
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Открывает один этот предмет на рынке игры, и его цена, как её показывает игра, используется вместо цены из ленты. Один клик — один предмет, сначала самые дорогие; ничего не покупается и не продаётся. Shift+клик пропускает предмет."
 }

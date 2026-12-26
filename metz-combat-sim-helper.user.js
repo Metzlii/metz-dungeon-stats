@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.7
+// @version      0.8.8
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -1580,7 +1580,7 @@
         try { gmSet(PATCH_LIVE_KEY, { at: new Date().toISOString() }); } catch (_e) { /* the page's own check still runs */ }
     }
 
-    const WANTED = ['"profile_shared"', '"loadout_shared"', '"party_updated"', '"init_character_data"', '"items_updated"', '"abilities_updated"', '"loadouts_updated"', '"action_completed"', '"new_battle"', '"talismans_updated"'];
+    const WANTED = ['"profile_shared"', '"loadout_shared"', '"party_updated"', '"init_character_data"', '"items_updated"', '"abilities_updated"', '"loadouts_updated"', '"action_completed"', '"new_battle"', '"talismans_updated"', '"market_item_order_books_updated"'];
     function onRaw(data) {
         if (typeof data !== "string") return;
         // The battle's own stream, several messages a second: only noted, never parsed.
@@ -1611,6 +1611,7 @@
         else if (message.type === "items_updated" || message.type === "abilities_updated") updateOwned(message);
         else if (message.type === "loadouts_updated") captureLoadouts(message);
         else if (message.type === "action_completed") updateExperience(message);
+        else if (message.type === "market_item_order_books_updated") livePrices.heard(message.marketItemOrderBooks);
         else if (message.type === "talismans_updated") { notePatch(message.endCharacterTalismans, null); talismanHelper.advisor.update(message.endCharacterTalismans, message.deletedTalismanIds); }
     }
 
@@ -4694,6 +4695,155 @@
     // ---- boot ------------------------------------------------------------------------------------------
     load();
     loadOwned();
+    // <liveprice>
+    // LIVE PRICES (Star's idea; the rule Toolasha uses): when the player opens an item in the marketplace the game
+    // sends that item's order book. Its best ask and bid are kept with the time seen. Nothing is asked of the game for
+    // it. The same block is in Metz Combat Sim Helper and Metz Dungeon Stats; test/liveprice.test.mjs cuts it out.
+    // The best ask and best bid of each enhancement level in one order-book message: { item, levels: { "0": [ask, bid, at] } },
+    // a side with nothing listed as null. Level 0 is always there (an empty book is a fact too).
+    function bookTops(books, at) {
+        const item = books && books.itemHrid, list = books && books.orderBooks;
+        if (typeof item !== "string" || !Array.isArray(list)) return null;
+        const best = (orders, pick) => (Array.isArray(orders) ? orders : []).reduce((m, o) => { const p = Number(o && o.price); return p > 0 && (m == null || pick(p, m)) ? p : m; }, null);
+        const levels = {};
+        list.forEach((b, level) => {
+            const ask = best(b && b.asks, (p, m) => p < m), bid = best(b && b.bids, (p, m) => p > m);
+            if (level === 0 || ask != null || bid != null) levels[level] = [ask, bid, at];
+        });
+        return { item, levels };
+    }
+    // Two sets of seen prices as one: per item and level the later sighting, anything seen before `olderThan` dropped.
+    function mergeSeen(a, b, olderThan) {
+        const out = {};
+        for (const set of [a, b]) for (const item of Object.keys(set && typeof set === "object" ? set : {})) {
+            const levels = set[item]; if (!levels || typeof levels !== "object") continue;
+            for (const level of Object.keys(levels)) { const e = levels[level];
+                if (!Array.isArray(e) || !(Number(e[2]) >= (olderThan || 0))) continue;
+                if (!out[item] || !out[item][level] || out[item][level][2] < e[2]) (out[item] = out[item] || {})[level] = e; }
+        }
+        return out;
+    }
+    // Where the Next price button stands on a list of items: an item whose price was seen within `freshMs` is done,
+    // one the player skipped is passed over. { total, done, next: the first item still to open or null }.
+    function priceQueue(items, seen, now, skipped, freshMs) {
+        const list = (Array.isArray(items) ? items : []).filter(i => i && typeof i.itemHrid === "string");
+        const fresh = i => { const e = seen && seen[i.itemHrid] && seen[i.itemHrid]["0"]; return !!e && now - e[2] < freshMs; };
+        const left = list.filter(i => !fresh(i));
+        return { total: list.length, done: list.length - left.length, next: left.find(i => !(skipped && skipped.has(i.itemHrid))) || null, skipped: left.filter(i => skipped && skipped.has(i.itemHrid)).length };
+    }
+    // </liveprice>
+    // 0.8.8. The simulator's Get live prices sends a short list of the items a run's profit rides on; here a small box
+    // offers Next price, and ONE click opens ONE item in the game's marketplace (the game's own navigation, the same
+    // as clicking the item yourself). Nothing is bought, sold or listed, and nothing loops. Every order book the game
+    // sends, from the box or from the player's own browsing, is kept for six hours and handed to the simulator's page,
+    // which uses a price while it is newer than the price feed.
+    const LIVE_PRICES_KEY = "mwi-party-export.livePrices", PRICE_LIST_KEY = "mwi-party-export.priceList";
+    const livePrices = (() => {
+        const KEEP_MS = 6 * 3600e3, FRESH_MS = 20 * 60e3;
+        // Only the live game the simulator prices from: the test server and the Chinese server have markets of their own.
+        const OTHER_MARKET = !/^(www\.)?milkywayidle\.com$/.test(location.hostname);
+        let seen = {}, list = null, box = null, saveTimer = null, closedAt = 0;
+        const skipped = new Set();
+        const validList = (p) => !!p && p.schema === "metz-price-list/1" && Array.isArray(p.items) && p.items.length > 0 && p.items.length <= 200 && p.items.every(i => i && typeof i.itemHrid === "string" && /^\/items\/[a-z0-9_]+$/.test(i.itemHrid));
+        const save = () => { saveTimer = null;
+            // Several game tabs may each have seen prices: what is stored is read and joined first.
+            gmGet(LIVE_PRICES_KEY).then((stored) => { seen = mergeSeen(stored && stored.prices, seen, Date.now() - KEEP_MS); gmSet(LIVE_PRICES_KEY, { schema: "metz-live-prices/1", from: "mwi-party-export", at: Date.now(), prices: seen }); }, () => {}); };
+        function heard(books) {
+            if (OTHER_MARKET) return;
+            const tops = bookTops(books, Date.now()); if (!tops) return;
+            seen = mergeSeen(seen, { [tops.item]: tops.levels }, Date.now() - KEEP_MS);
+            if (!saveTimer) saveTimer = setTimeout(save, 500);
+            render();
+        }
+        function marketHandler() {
+            let rootEl = null;
+            try { rootEl = pageWindow.document.getElementById("root"); } catch (_e) { rootEl = document.getElementById("root"); }
+            if (!rootEl) return null;
+            let first = null;
+            try { const c = rootEl._reactRootContainer; first = (c && (c.current || (c._internalRoot && c._internalRoot.current))) || null;
+                if (!first) { const k = Object.keys(rootEl).find((x) => x.startsWith("__reactContainer$")); if (k) first = rootEl[k]; } } catch (_e) { return null; }
+            const pending = first ? [first] : [], walked = new Set();
+            while (pending.length && walked.size < 6000) {
+                const fb = pending.pop(); if (!fb || walked.has(fb)) continue; walked.add(fb);
+                const node = fb.stateNode;
+                try { if (node && typeof node.handleGoToMarketplace === "function") return node; } catch (_e) { /* a node that will not be read */ }
+                if (fb.child) pending.push(fb.child); if (fb.sibling) pending.push(fb.sibling);
+            }
+            return null;
+        }
+        // One click, one item: the game opens its marketplace on the item and asks its own server for that order book.
+        function openNext() {
+            const q = priceQueue(list && list.items, seen, Date.now(), skipped, FRESH_MS); if (!q.next) return;
+            const node = marketHandler();
+            if (!node) { flash("The game's marketplace could not be reached from here; open the item in the marketplace yourself and its price is still taken."); return; }
+            try { node.handleGoToMarketplace(q.next.itemHrid, 0); } catch (error) { console.warn(LOG, "marketplace navigation failed", error); flash("The game would not open that item; open it in the marketplace yourself."); }
+        }
+        const btnCss = "padding:4px 10px;border:1px solid rgba(255,255,255,.3);border-radius:4px;background:rgba(77,95,200,.95);color:#fff;font:600 12px/1.4 system-ui,sans-serif;cursor:pointer";
+        function render() {
+            const show = !OTHER_MARKET && list && Number(list.at) > closedAt && document.body && !document.documentElement.hasAttribute("data-mds-liveprice");
+            if (!show) { if (box) { box.remove(); box = null; } return; }
+            const q = priceQueue(list.items, seen, Date.now(), skipped, FRESH_MS);
+            const want = `${list.at}|${q.done}|${q.next ? q.next.itemHrid : ""}|${q.skipped}`;
+            if (box && box.dataset.for === want && box.isConnected) return;
+            if (box) box.remove();
+            box = document.createElement("div"); box.dataset.for = want;
+            box.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:99990;max-width:300px;padding:8px 10px;border:1px solid rgba(255,255,255,.25);border-radius:6px;background:rgba(22,26,48,.96);color:#e8eaf6;font:12px/1.45 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:6px";
+            const head = document.createElement("div"); head.style.cssText = "display:flex;justify-content:space-between;gap:10px;align-items:baseline";
+            const title = document.createElement("b"); title.textContent = `Live prices${list.label ? ` · ${list.label}` : ""}`;
+            const close = document.createElement("button"); close.type = "button"; close.textContent = "Close"; close.title = "Put this away. The prices already seen are kept; Get live prices on the simulator brings the list back.";
+            close.style.cssText = "padding:0 6px;border:1px solid rgba(255,255,255,.25);border-radius:4px;background:transparent;color:inherit;font:inherit;cursor:pointer";
+            close.addEventListener("click", () => { closedAt = Number(list.at) || Date.now(); render(); });
+            head.append(title, close); box.appendChild(head);
+            const line = document.createElement("div");
+            if (q.next) {
+                line.textContent = `${q.done} of ${q.total} prices seen. Each click opens one item in the marketplace; nothing is bought or sold.`;
+                const row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;align-items:center;flex-wrap:wrap";
+                const next = document.createElement("button"); next.type = "button"; next.style.cssText = btnCss;
+                next.textContent = `Next price (${q.done + q.skipped + 1} of ${q.total}): ${q.next.name || q.next.itemHrid.split("/").pop().replace(/_/g, " ")}`;
+                next.title = "Opens this one item in the game's marketplace. The price is taken when the game shows its order book, and the button moves on to the next item.";
+                next.addEventListener("click", openNext);
+                const skip = document.createElement("button"); skip.type = "button"; skip.textContent = "Skip"; skip.title = "Leave this item at the price feed's price and move on";
+                skip.style.cssText = btnCss.replace("rgba(77,95,200,.95)", "rgba(255,255,255,.12)");
+                skip.addEventListener("click", () => { skipped.add(q.next.itemHrid); render(); });
+                row.append(next, skip); box.append(line, row);
+            } else {
+                line.textContent = q.skipped ? `${q.done} of ${q.total} prices seen, ${q.skipped} skipped. Back on the simulator, revalue or run again to use them.` : `All ${q.total} prices seen. Back on the simulator, revalue or run again to use them.`;
+                box.appendChild(line);
+            }
+            document.body.appendChild(box);
+        }
+        const readList = () => gmGet(PRICE_LIST_KEY).then((p) => { if (validList(p) && (!list || p.at !== list.at)) { list = p; skipped.clear(); } render(); }, () => {});
+        function startGame() {
+            if (OTHER_MARKET) return;
+            gmGet(LIVE_PRICES_KEY).then((stored) => { seen = mergeSeen(stored && stored.prices, seen, Date.now() - KEEP_MS); render(); }, () => {});
+            readList();
+            try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(PRICE_LIST_KEY, () => { readList(); }); } catch (_e) { /* not offered */ }
+            // The slow read is the fallback for a script manager without the listener; it also ages prices out of "seen".
+            setInterval(() => { if (!document.hidden) readList(); }, 10000);
+        }
+        function startSite() {
+            // The game's prices to the simulator's page, in #game-prices-to-site and the game-prices-to-site event (an
+            // event's detail may not cross the userscript sandbox): at once, and whenever a game tab sees more.
+            const push = (() => { let told = 0; return () => gmGet(LIVE_PRICES_KEY).then((p) => {
+                if (!p || p.schema !== "metz-live-prices/1" || !(p.at > told) || !document.body) return; told = p.at;
+                let node = document.getElementById("game-prices-to-site");
+                if (!node) { node = document.createElement("script"); node.type = "application/json"; node.id = "game-prices-to-site"; document.body.appendChild(node); }
+                node.textContent = JSON.stringify(p); document.dispatchEvent(new CustomEvent("game-prices-to-site"));
+            }, () => {}); })();
+            if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", push); else push();
+            try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(LIVE_PRICES_KEY, () => { push(); }); } catch (_e) { /* not offered */ }
+            setInterval(() => { if (!document.hidden) push(); }, 3000);
+            // The other way: the page's Get live prices writes its list into #zone-price-list-to-game and fires the event.
+            document.addEventListener("zone-price-list-to-game", () => {
+                const node = document.getElementById("zone-price-list-to-game");
+                let p = null; try { p = JSON.parse((node && node.textContent) || "null"); } catch (_e) { p = null; }
+                if (!validList(p)) { if (node) node.dataset.stored = "error"; return; }
+                Promise.resolve(gmSet(PRICE_LIST_KEY, { schema: p.schema, at: Number(p.at) || Date.now(), label: String(p.label || "").slice(0, 60), items: p.items.map(i => ({ itemHrid: i.itemHrid, name: String(i.name || "").slice(0, 60) })) }))
+                    .then(() => { if (node) node.dataset.stored = "ok"; }, () => { if (node) node.dataset.stored = "error"; });
+            });
+        }
+        return { heard, startGame, startSite, seen: () => seen, list: () => list };
+    })();
     // On the simulator's page (0.8.6): hand it the news that the patch is live, once, through the key its own check
     // sets. A value already there (the page saw it first, or the switch is held back by hand) is left alone.
     function tellSitePatch() {
@@ -4705,7 +4855,7 @@
         tell();
         try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(PATCH_LIVE_KEY, () => { tell(); }); } catch (_e) { /* not offered */ }
     }
-    if (onSimulatorPage()) { tellSitePatch(); talismanHelper.startSite(); siteMode(); return; }
+    if (onSimulatorPage()) { tellSitePatch(); talismanHelper.startSite(); livePrices.startSite(); siteMode(); return; }
     hookConstructor();
     hookPrototype();
     hookMessageData();
@@ -4721,6 +4871,7 @@
     try { registerMenu(); } catch (error) { console.warn(LOG, "menu command not registered", error); }
     readSimLoadouts().then(renderSim);
     talismanHelper.startGame();
+    livePrices.startGame();
     setInterval(() => { readSimLoadouts().then(renderSim); }, 10000);
     // The game redraws the battle window between waves and when the tab is reopened; a slow tick puts the XP lines back.
     setInterval(() => { try { renderXpRates(); } catch (_e) { /* never break the page */ } }, 2000);

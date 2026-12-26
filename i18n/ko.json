@@ -661,5 +661,9 @@
  "Task Badge": "임무 배지",
  "What the task badge added on this player's task monsters (+{pct} damage). Your own task monsters come from the game's task list; another player's are read from critical hits, which have no roll: one landing that much above the plain figure marks the monster. Click for each monster": "임무 배지가 이 플레이어의 임무 몬스터에게 추가한 피해 (+{pct}). 내 임무 몬스터는 게임의 임무 목록에서 가져옵니다. 다른 플레이어의 임무 몬스터는 난수가 없는 치명타로 판정하며, 기본 수치보다 그만큼 높은 치명타가 한 번 나오면 임무 대상으로 봅니다. 클릭하면 몬스터별로 표시",
  "{n} fight": "전투 {n}회",
- "{n} fights": "전투 {n}회"
+ "{n} fights": "전투 {n}회",
+ "{n} seen in the marketplace since": "이후 마켓에서 확인 {n}개",
+ "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "가격 피드가 만들어진 뒤 게임 마켓에서 본 가격은 더 새로운 피드가 올 때까지 피드 가격 대신 사용됩니다.",
+ "Next price ({i} of {n}): {item}": "다음 가격 ({i}/{n}): {item}",
+ "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "이 아이템 하나를 게임 마켓에서 열고, 게임이 보여 주는 가격을 피드 가격 대신 사용합니다. 클릭 한 번에 아이템 하나, 코인이 많은 순서입니다. 아무것도 사거나 팔지 않습니다. Shift+클릭으로 아이템을 건너뜁니다."
 }
