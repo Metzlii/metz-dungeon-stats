@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@09e4242d011b677203dbdda2caeea806f2d8a855/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@c7b991a3e88f50a8d654c94028fa02ab398adf0e/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -5302,6 +5302,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 #mds-bavg .mds-ba-sub{font-size:10px;line-height:1.3;font-weight:400;color:#8fa3b0}
 .mds-chat-rt{font-variant-numeric:tabular-nums;color:#7fd6a0}
 .mds-chat-rt.mds-chat-fail{color:#e88a7a}
+.mds-chat-rt .mds-chat-avg{color:#c9b48a}
 #mds-bkeys .mds-keywarn{margin-left:8px}
 #mds-bkeys .mds-bk-only .mds-keywarn{margin-left:0}
 #mds-bkeys .mds-bk-grid{padding-top:var(--spacing-xs);display:flex;gap:var(--spacing-xs);justify-content:center}
@@ -7546,6 +7547,24 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // added to the line. A line Toolasha has marked (data-processed, or its timer span) is left to Toolasha.
         // The page's lines are matched to the messages by order from the newest and by their counts, so no timestamp
         // format is parsed.
+        // The running average beside each time (operator, 2026-12-26: "a running average time on those lines since the last
+        // time combat stopped ... to include the time wasted on failed runs like every other average run time"): the
+        // mean of the clears and fails, each a run, from the first run after combat last stopped up to this one. Combat
+        // stopped where the record has a run that did not finish (cancelled), a change of dungeon or tier, or more than
+        // a minute between one run's end and the next one's start.
+        let chatAvgMemo = null;
+        function chatRunAverages() {
+            const d = getDerived(); if (chatAvgMemo && chatAvgMemo.d === d) return chatAvgMemo.map;
+            const map = new Map(), all = (d.runs || []).filter(r => r.startAt > 0).slice().sort((a, b) => a.startAt - b.startAt);
+            let prev = null, sum = 0, n = 0;
+            for (const r of all) {
+                const done = x => (x.result === "clear" || x.result === "fail") && x.durationMs > 0;
+                if (prev && (!done(prev) || prev.zone !== r.zone || prev.tier !== r.tier || r.startAt - (prev.endAt != null ? prev.endAt : prev.startAt + prev.durationMs) > 60000)) { sum = 0; n = 0; }
+                if (done(r)) { sum += r.durationMs; n++; map.set(r, sum / n); }
+                prev = r;
+            }
+            chatAvgMemo = { d, map }; return map;
+        }
         function chatRunTimes() {
             const lines = state.keyLines || []; if (!lines.length) return;
             const nodes = [...document.querySelectorAll('[class^="ChatMessage_chatMessage"]')].filter(el => !el.closest("#mds-root"));
@@ -7559,7 +7578,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const runs = (getDerived().runs || []).filter(r => (r.result === "clear" || r.result === "fail") && r.durationMs > 0);
             // 0.2.62 (operator, 2026-12-26: "printing on the wrong runs"): the time goes on the line that STARTED the run,
             // once that run has finished; 0.2.60 put it on the line that ended it.
-            const labelOf = at => { let r = null; for (const x of runs) { const g = Math.abs(at - x.startAt); if (g <= 3000 && (!r || g < Math.abs(at - r.startAt))) r = x; } return r ? { text: r.result === "fail" ? `${t("failed")} ${fmtDur(r.durationMs)}` : fmtDur(r.durationMs), fail: r.result === "fail" } : null; };
+            const avgOf = chatRunAverages();
+            const labelOf = at => { let r = null; for (const x of runs) { const g = Math.abs(at - x.startAt); if (g <= 3000 && (!r || g < Math.abs(at - r.startAt))) r = x; } return r ? { text: r.result === "fail" ? `${t("failed")} ${fmtDur(r.durationMs)}` : fmtDur(r.durationMs), fail: r.result === "fail", avg: avgOf.get(r) } : null; };
             // each chat pane on its own: the same line can be drawn in more than one
             const groups = new Map(); for (const el of nodes) { const c = countsOf(el); if (!c) continue; const p = el.parentElement; if (!groups.has(p)) groups.set(p, []); groups.get(p).push({ el, c }); }
             for (const list of groups.values()) {
@@ -7573,9 +7593,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                     const theirs = el.dataset.processed === "1" || el.querySelector(".dungeon-timer-annotation, .dungeon-timer-average");
                     const lab = theirs ? null : labelOf(lines[hit].at);
                     if (!lab) { if (mine) mine.remove(); continue; }
-                    const text = ` [${lab.text}]`;
-                    if (mine) { if (mine.textContent !== text) mine.textContent = text; mine.classList.toggle("mds-chat-fail", lab.fail); continue; }
-                    const span = document.createElement("span"); span.className = "mds-chat-rt" + (lab.fail ? " mds-chat-fail" : ""); span.setAttribute("translate", "no"); span.textContent = text; el.appendChild(span);
+                    const text = ` [${lab.text}]`, avg = lab.avg != null ? ` [${t("avg {a}", { a: fmtDur(lab.avg) })}]` : "", key = `${text}|${avg}`;
+                    const span = mine || document.createElement("span");
+                    if (span.dataset.k !== key) { span.textContent = text; if (avg) { const a = document.createElement("span"); a.className = "mds-chat-avg"; a.textContent = avg; span.appendChild(a); } span.dataset.k = key; }
+                    span.className = "mds-chat-rt" + (lab.fail ? " mds-chat-fail" : "");
+                    if (!mine) { span.setAttribute("translate", "no"); el.appendChild(span); }
                 }
             }
         }
