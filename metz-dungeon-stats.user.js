@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.58
+// @version      0.2.59
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.58";
+    const VERSION = "0.2.59";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-25.2";
+    const BUILD = "2026-12-25.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -688,6 +688,7 @@
         if (ON_TEST_SERVER) return; // the test server's market is not the one the feed describes
         const tops = bookTops(m && m.marketItemOrderBooks, Date.now()); if (!tops) return;
         live.seen = mergeSeen(live.seen, { [tops.item]: tops.levels }, Date.now() - LIVE_KEEP_MS); live.rev++;
+        if (live.onChange) { try { live.onChange(); } catch (_e) { /* the box is best-effort */ } }
         if (!liveSave) liveSave = setTimeout(() => { liveSave = null; try { localStorage.setItem(LIVE_KEY, JSON.stringify(live.seen)); } catch (_e) { /* kept until the tab closes */ } }, 500);
     }
     // The seen price of an item, when it is newer than the feed held: [ask, bid, at], else null.
@@ -5698,9 +5699,33 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-prices").addEventListener("click", () => fetchPrices(true).then(() => render()));
             // 0.2.58: one click opens one item in the game's marketplace; the price is taken when the game shows its order
             // book. A plain click moves on down the list; Shift-click passes an item over. Nothing is bought or sold.
-            root.querySelector("button.mds-next-price").addEventListener("click", ev => { const q = liveQueue(); if (!q.next) return;
-                if (ev.shiftKey) { live.skipped.add(q.next.itemHrid); render(); return; }
-                goToMarket(q.next.itemHrid); });
+            // 0.2.59 (operator, 2026-12-25): the marketplace covers the panel, so the first click also puts a floating copy of
+            // the button over the game, which stays through the list: click, read, click, with nothing to reopen.
+            const nextPrice = ev => { const q = liveQueue(); if (!q.next) { drawLiveBox(); return; }
+                if (ev.shiftKey) { live.skipped.add(q.next.itemHrid); render(); drawLiveBox(); return; }
+                live.floating = true; drawLiveBox(); goToMarket(q.next.itemHrid); };
+            let liveBox = null;
+            function drawLiveBox() {
+                const q = live.floating && !ON_TEST_SERVER ? liveQueue() : null;
+                if (!q || !q.next) { live.floating = false; if (liveBox) { liveBox.remove(); liveBox = null; } return; }
+                if (!liveBox || !liveBox.isConnected) {
+                    liveBox = document.createElement("div"); liveBox.setAttribute("translate", "no");
+                    liveBox.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:99991;display:flex;gap:6px;align-items:center;padding:6px 8px;border:1px solid rgba(230,239,243,.25);border-radius:8px;background:rgba(18,24,30,.96);box-shadow:0 4px 14px rgba(0,0,0,.45);font:500 13px/1.3 Inter,system-ui,sans-serif";
+                    const go = document.createElement("button"), x = document.createElement("button");
+                    go.type = x.type = "button"; go.className = "mds-live-go";
+                    go.style.cssText = "padding:5px 11px;border:1px solid rgba(230,239,243,.3);border-radius:6px;background:#2f6f8f;color:#fff;font:inherit;cursor:pointer";
+                    x.style.cssText = "padding:3px 8px;border:1px solid rgba(230,239,243,.25);border-radius:6px;background:transparent;color:#e6eff3;font:inherit;cursor:pointer";
+                    x.textContent = "×"; x.title = t("Close");
+                    go.addEventListener("click", nextPrice);
+                    x.addEventListener("click", () => { live.floating = false; drawLiveBox(); });
+                    liveBox.append(go, x); document.body.appendChild(liveBox);
+                }
+                const go = liveBox.querySelector(".mds-live-go");
+                go.textContent = t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: itemName(q.next.itemHrid) });
+                go.title = t("Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.");
+            }
+            live.onChange = drawLiveBox;
+            root.querySelector("button.mds-next-price").addEventListener("click", nextPrice);
             for (const b of root.querySelectorAll("button.mds-refresh-prices")) b.addEventListener("click", () => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = true; fetchPrices(true).then(() => render(), () => render()).then(() => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = false; }); });
             root.querySelector("#mds-reset").addEventListener("click", resetRecord);
             root.querySelector("#mds-dmg-export").addEventListener("click", exportDamageSession);
