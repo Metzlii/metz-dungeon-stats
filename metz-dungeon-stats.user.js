@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.67
+// @version      0.2.68
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@c7b991a3e88f50a8d654c94028fa02ab398adf0e/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@e43eec01d5360cc430324177c2a44d938fbca474/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.67";
+    const VERSION = "0.2.68";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-26.8";
+    const BUILD = "2026-12-26.9";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -726,6 +726,7 @@
         lastChatAt: 0,
         chatSeen: new Set(), // "id:<chat id>" and "tm:<t>|<m>" of recorded party system messages (replay dedupe)
         timeline: [], timelineRev: 0, // every non-consume event, oldest first: what derive() reads
+        consumeByZone: new Map(), // short zone name (a run id's first part) -> itemHrid -> {qty, cost, unknownQty}, as consumeTotals
         consumeTotals: new Map(), // itemHrid -> {qty, cost, unknownQty} over every consume event (they stay out of the timeline)
         artisan: {}, // actionType -> {rate, tea, at}: the game's artisan buff (tea × pouch), from consumableActionTypeBuffsMap
         lootLog: new Map(), // characterActionId -> session from the game's Loot & XP Log (loot_log_updated) and Toolasha's copy
@@ -2095,7 +2096,11 @@
     // Events
     // ---------------------------------------------------------------------------------------------------------------
     const listeners = new Set();
-    function addConsume(ev) { const t = state.consumeTotals.get(ev.item) || { qty: 0, cost: 0, unknownQty: 0 }; t.qty += num(ev.qty); if (ev.unitCost != null) t.cost += ev.unitCost * num(ev.qty); else t.unknownQty += num(ev.qty); state.consumeTotals.set(ev.item, t); }
+    function addConsume(ev) { const t = state.consumeTotals.get(ev.item) || { qty: 0, cost: 0, unknownQty: 0 }; t.qty += num(ev.qty); if (ev.unitCost != null) t.cost += ev.unitCost * num(ev.qty); else t.unknownQty += num(ev.qty); state.consumeTotals.set(ev.item, t);
+        const z = ev.runId ? String(ev.runId).split(":")[0] : null; if (!z) return;
+        let m = state.consumeByZone.get(z); if (!m) state.consumeByZone.set(z, m = new Map());
+        const u = m.get(ev.item) || { qty: 0, cost: 0, unknownQty: 0 }; u.qty += num(ev.qty); if (ev.unitCost != null) u.cost += ev.unitCost * num(ev.qty); else u.unknownQty += num(ev.qty); m.set(ev.item, u);
+    }
     function emit(kind, fields, src, at, clockKind) {
         const ev = { id: newId(), kind, at: at || serverNow(), clock: clockKind || (at ? "server" : (clock.known ? "local+offset" : "local")), src: src || null, v: 1, ...fields };
         if (state.record) state.record.queue("events", ev);
@@ -2459,7 +2464,9 @@
         run.endAt = at || serverNow(); run.result = result; Object.assign(run, fields || {});
         run.durationMs = run.endAt - run.startAt;
         // A run the script joined at its very end (restarted mid-run, no battle seen) has no XP to report, not zero.
-        run.xpBySkill = run.partial && !run.battles ? null : xpDelta(run.xpStart || {}, state.lifetimeXp);
+        // Combat skills only (operator, 2026-12-26: combat XP and crafting XP are never combined): the difference of two
+        // lifetime totals also holds whatever was crafted while the run stood open.
+        run.xpBySkill = run.partial && !run.battles ? null : Object.fromEntries(Object.entries(xpDelta(run.xpStart || {}, state.lifetimeXp)).filter(([k]) => !ref.skills[k] || ref.skills[k].combat));
         run.noBattleSeen = !run.battles;
         run.deaths = run.deathsTotal != null && run.deathsAtStart != null ? Math.max(0, run.deathsTotal - run.deathsAtStart) : null;
         delete run.xpStart;
@@ -3203,14 +3210,16 @@
         return out;
     }
     async function importRecordFile(file) {
-        const { data, error } = parseRecordFile(await file.text());
-        if (error) { W.alert(`Could not import ${file.name}: ${error}.`); return null; }
+        const text = await file.text();
+        const { data, error } = parseRecordFile(text);
+        // Not a record export: Toolasha's market history on its own (its listing array or its CSV) goes in the same way.
+        if (error) { if (parseMarketHistoryFile(text).length) { const changed = await importMarketHistoryFile(file, text); return { history: true, changed }; } W.alert(`Could not import ${file.name}: ${error}.`); return null; }
         const r = await importRecordData(data, file.name);
         if (r && r.error) { W.alert(`Not imported: ${r.error}.`); return null; }
         return r;
     }
-    async function importMarketHistoryFile(file) {
-        const text = await file.text(); const rows = parseMarketHistoryFile(text);
+    async function importMarketHistoryFile(file, known) {
+        const text = known != null ? known : await file.text(); const rows = parseMarketHistoryFile(text);
         if (!rows.length) { W.alert("No listings recognised in that file. Expected Toolasha's listing array (JSON) or its Market History CSV."); return 0; }
         const changed = addMarketHistory(rows, `file:${file.name}`);
         emit("note", { text: `Market history file ${file.name}: ${rows.length} listings, ${changed} new or updated; history now ${state.marketHistory.size}` }, "import");
@@ -3307,7 +3316,7 @@
             const retaxed = state.timeline.filter(fixImportedTax);
             if (retaxed.length) { for (const e of retaxed) state.record.queue("events", e); for (const e of state.events) fixImportedTax(e); info(`imported sales re-taxed by the game's rule: ${retaxed.length}`); }
             });
-            state.consumeTotals = new Map(); for (const c of await state.record.getAll("events", "kind", IDBKeyRange.only("consume"))) addConsume(c);
+            state.consumeTotals = new Map(); state.consumeByZone = new Map(); for (const c of await state.record.getAll("events", "kind", IDBKeyRange.only("consume"))) addConsume(c);
             {
                 const r = await state.record.foldOld("damage", DAMAGE_KEEP, e => num(e.endAt || e.at), meterFold, at => { state.meta.damageFoldedBefore = Math.max(num(state.meta.damageFoldedBefore), at); return { key: "damagePartial", value: state.meta.damagePartial }; });
                 if (r.folded) { state.record.queue("meta", { key: "damageFoldedBefore", value: state.meta.damageFoldedBefore }); info(`damage sessions: ${r.folded} older than the newest ${DAMAGE_KEEP} moved into the totals per place`); }
@@ -4684,8 +4693,16 @@
             const d = {}; for (const [k, v] of Object.entries(r.xpEnd)) { const dv = n(v) - n(p.xpEnd[k]); if (dv > 0 && k !== "/skills/total_level") d[k] = dv; }
             if (Object.keys(d).length) { r.xpBySkill = d; r.xpPartial = false; r.xpSrc = "lifetime totals at the two run ends"; r.note = r.note ? r.note.replace(/: waves, deaths and XP not seen/, ": deaths not seen; XP from the lifetime totals at the two run ends") : null; }
         }
-        const kept = runs.filter(r => r.startAt >= windowStart || (r.endAt == null ? r.result === "open" : r.endAt > windowStart));
-        for (const r of kept) if (r.startAt < windowStart) r.spansRecordStart = true;
+        // A run's XP is combat XP only, whatever the stored event holds (records from before 0.2.68 carry crafting XP in it).
+        const combatXp = x => { if (!x || !C.isCombatSkill) return x; const o = {}; for (const [k, v] of Object.entries(x)) if (C.isCombatSkill(k)) o[k] = v; return o; };
+        for (const r of runs) if (r.xpBySkill) { const o = combatXp(r.xpBySkill); r.xpBySkill = Object.keys(o).length ? o : null; }
+        const keptAll = runs.filter(r => r.startAt >= windowStart || (r.endAt == null ? r.result === "open" : r.endAt > windowStart));
+        for (const r of keptAll) if (r.startAt < windowStart) r.spansRecordStart = true;
+        // One dungeon at one tier (C.scope = { zone, tier }; the Overview follows the dungeon in progress since 0.2.68).
+        // A run the chat ledger rebuilt carries no tier: C.tierAt asks the game's Loot & XP Log for the session over it,
+        // and a run whose tier is still unknown is counted in tierUnknown and left out, never guessed.
+        let tierUnknown = 0;
+        const kept = !C.scope ? keptAll : keptAll.filter(r => { if (r.zone !== C.scope.zone) return false; const tr = r.tier != null ? r.tier : (C.tierAt ? C.tierAt(r.startAt, r.zone) : null); if (tr == null) { tierUnknown++; return false; } return n(tr) === C.scope.tier; });
         const clip = (a, b) => [Math.max(a, windowStart), Math.min(b, windowEnd)];
         const merge = ivs => { const s = ivs.filter(iv => iv[1] > iv[0]).sort((x, y) => x[0] - y[0]); const out = []; for (const iv of s) { const last = out[out.length - 1]; if (last && iv[0] <= last[1]) last[1] = Math.max(last[1], iv[1]); else out.push([iv[0], iv[1]]); } return out; };
         const sum = ivs => ivs.reduce((s, iv) => s + (iv[1] - iv[0]), 0);
@@ -4699,7 +4716,7 @@
         // dungeons, a key craft session is crafting, any other session is time between runs. What stays unaccounted is
         // a stretch with no run end in the chat ledger AND no log session over it.
         const logIv = { dungeon: [], craft: [], other: [] };
-        for (const e of (C.logSessions || [])) { const iv = clip(n(e.start), n(e.end) || n(e.start)); if (!(iv[1] > iv[0])) continue; (C.isDungeon && C.isDungeon(e.action) ? logIv.dungeon : C.isKeyCraft && C.isKeyCraft(e.action) ? logIv.craft : logIv.other).push(iv); }
+        for (const e of (C.logSessions || [])) { if (C.scope && C.isDungeon && C.isDungeon(e.action) && !(e.action === C.scope.zone && e.tier != null && n(e.tier) === C.scope.tier)) continue; const iv = clip(n(e.start), n(e.end) || n(e.start)); if (!(iv[1] > iv[0])) continue; (C.isDungeon && C.isDungeon(e.action) ? logIv.dungeon : C.isKeyCraft && C.isKeyCraft(e.action) ? logIv.craft : logIv.other).push(iv); }
         const watchedMerged = merge(dungeonIv), dungeonMerged = merge([...dungeonIv, ...logIv.dungeon]);
         const unknownOnly = intersect(merge(unknownIv), complement(merge([...dungeonMerged, ...logIv.craft, ...logIv.other]), windowStart, windowEnd));
         const between = complement(merge([...dungeonMerged, ...unknownOnly]), windowStart, windowEnd);
@@ -4715,7 +4732,7 @@
             for (const e of opens) { if (e.at < windowStart) continue; for (const g of (e.gains || [])) { if (!(g.counted || (C.isCounted && C.isCounted(g.item)))) continue; const c = S.counted[g.item] || (S.counted[g.item] = { qty: 0, byChest: {} }); c.qty += n(g.qty); const b = c.byChest[e.chest] || (c.byChest[e.chest] = { qty: 0, opened: 0 }); b.qty += n(g.qty); } }
             for (const c of Object.values(S.counted)) for (const [chest, b] of Object.entries(c.byChest)) b.opened = openedBy[chest] || 0;
         }
-        S.otherMs = Math.max(0, S.betweenMs - S.craftingMs - S.offlineBetweenMs);
+        S.otherMs = Math.max(0, S.betweenMs - S.craftingMs - S.offlineBetweenMs); S.tierUnknown = tierUnknown;
         for (const r of kept) {
             if (r.result === "clear") { S.clears++; if (r.durationMs != null) { S.clearMs.push(r.durationMs); S.runMs.push(r.durationMs); } }
             else if (r.result === "fail") { S.fails++; if (r.durationMs != null) S.runMs.push(r.durationMs); }
@@ -4726,7 +4743,7 @@
         const mean = a => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
         S.avgClearMs = mean(S.clearMs); S.avgRunMs = mean(S.runMs); S.fastestMs = S.clearMs.length ? Math.min(...S.clearMs) : null; S.slowestMs = S.clearMs.length ? Math.max(...S.clearMs) : null;
         S.failRate = S.clears + S.fails ? S.fails / (S.clears + S.fails) : null;
-        const blocks = offline.map(o => { const b = { from: o.from, to: o.to, ms: o.to - o.from, chests: {}, chestTotal: 0, keys: {}, xp: o.xp, runsInLedger: kept.filter(r => r.startAt >= o.from && r.startAt <= o.to).length }; for (const it of o.items) { if (C.isChest(it.item)) { b.chests[it.item] = (b.chests[it.item] || 0) + n(it.delta); b.chestTotal += n(it.delta); } else if (C.isKey(it.item)) b.keys[it.item] = (b.keys[it.item] || 0) + n(it.delta); } return b; }).filter(b => b.ms >= C.offlineMinMs && b.from >= windowStart); // a block that ended at the record's first login is before the record: its chests were in the baseline stock
+        const blocks = offline.map(o => { const b = { from: o.from, to: o.to, ms: o.to - o.from, chests: {}, chestTotal: 0, keys: {}, xp: combatXp(o.xp), runsInLedger: kept.filter(r => r.startAt >= o.from && r.startAt <= o.to).length }; for (const it of o.items) { if (C.isChest(it.item)) { b.chests[it.item] = (b.chests[it.item] || 0) + n(it.delta); b.chestTotal += n(it.delta); } else if (C.isKey(it.item)) b.keys[it.item] = (b.keys[it.item] || 0) + n(it.delta); } return b; }).filter(b => b.ms >= C.offlineMinMs && b.from >= windowStart); // a block that ended at the record's first login is before the record: its chests were in the baseline stock
         return { runs: kept, summary: S, offline: blocks, markers: markers.length };
     }
     // The game's own count over the record (design 4.7: "The game's count is the reference; the record adds what the
@@ -4747,7 +4764,8 @@
     function logTotals(sessions, d, C) {
         const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
         const ws = d.summary.windowStart;
-        const T = { read: false, sessions: 0, uncovered: 0, lastEnd: 0, log: { clears: 0, chests: {}, crafted: {} }, own: { clears: 0, chests: {}, crafted: {} }, total: { clears: 0, chests: {}, crafted: {} } };
+        const T = { read: false, sessions: 0, uncovered: 0, lastEnd: 0, xpMs: 0, log: { clears: 0, chests: {}, crafted: {}, xp: {} }, own: { clears: 0, chests: {}, crafted: {}, xp: {} }, total: { clears: 0, chests: {}, crafted: {}, xp: {} } };
+        const addXp = (map, xp, sign) => { for (const [k, v] of Object.entries(xp || {})) if (k !== "/skills/total_level" && n(v)) map[k] = (map[k] || 0) + sign * n(v); };
         const add = (map, drops, sign, pick) => { for (const [k, q] of Object.entries(drops || {})) { const h = String(k).split("::")[0]; if (pick(h)) map[h] = (map[h] || 0) + sign * n(q); } };
         const dungeonCover = [], craftCover = [];
         for (const e of sessions || []) {
@@ -4757,9 +4775,13 @@
             if (from < ws) { if (!(e.first && n(e.first.at) >= ws)) { T.uncovered++; continue; } from = n(e.first.at); base = e.first; }
             T.read = true; T.lastEnd = Math.max(T.lastEnd, n(e.end));
             if (dungeon) {
+                // C.only (one dungeon at one tier): every dungeon session still covers its time, so what this record saw
+                // of another dungeon or tier is never added as "not in the log yet"; only the chosen sessions count.
+                dungeonCover.push([from, n(e.end)]);
+                if (C.only && !C.only(e)) continue;
                 T.sessions++; T.log.clears += n(e.count) - (base ? n(base.count) : 0);
                 add(T.log.chests, e.drops, 1, C.isChest); if (base) add(T.log.chests, base.drops, -1, C.isChest);
-                dungeonCover.push([from, n(e.end)]);
+                addXp(T.log.xp, e.xp, 1); if (base) addXp(T.log.xp, base.xp, -1); T.xpMs += Math.max(0, n(e.end) - from);
             } else {
                 add(T.log.crafted, e.drops, 1, C.isKey); if (base) add(T.log.crafted, base.drops, -1, C.isKey);
                 craftCover.push([from, n(e.end)]);
@@ -4769,10 +4791,20 @@
         for (const r of d.runs || []) if (r.result === "clear" && r.endAt != null && r.endAt >= ws && !inside(r.endAt, dungeonCover)) {
             T.own.clears++; for (const c of r.chests || []) T.own.chests[c.item] = (T.own.chests[c.item] || 0) + n(c.qty);
         }
-        for (const b of d.offline || []) if (b.to >= ws && !inside(b.to, dungeonCover)) for (const [h, q] of Object.entries(b.chests || {})) if (n(q) > 0) T.own.chests[h] = (T.own.chests[h] || 0) + n(q);
+        // XP the log does not have yet: runs wholly outside every session it holds, combat skills only. A run's XP is read
+        // from the lifetime totals at two run ends, so it also holds whatever was crafted in between (keys between runs put
+        // 4M of crafting XP on a 15M card), and a run that began inside a session is already in that session's XP in part.
+        // xpMs is the time those XP figures span, so a rate divides like by like.
+        for (const r of d.runs || []) {
+            if (r.endAt == null || !(r.endAt >= ws) || !r.xpBySkill || dungeonCover.some(([a, b]) => r.startAt <= b && r.endAt >= a)) continue;
+            const x = {}; for (const [k, v] of Object.entries(r.xpBySkill)) if (!C.isCombatSkill || C.isCombatSkill(k)) x[k] = v;
+            if (!Object.values(x).some(v => n(v) > 0)) continue;
+            addXp(T.own.xp, x, 1); T.xpMs += Math.max(0, n(r.endAt) - n(r.startAt));
+        }
+        for (const b of d.offline || []) if (b.to >= ws && !inside(b.to, dungeonCover) && (!C.only || b.runsInLedger > 0)) for (const [h, q] of Object.entries(b.chests || {})) if (n(q) > 0 && (!C.only || C.isChest(h))) T.own.chests[h] = (T.own.chests[h] || 0) + n(q);
         for (const c of C.crafts || []) if (n(c.at) >= ws && !inside(n(c.at), craftCover)) for (const o of c.outputs || []) if (C.isKey(o.item)) T.own.crafted[o.item] = (T.own.crafted[o.item] || 0) + n(o.qty);
         T.total.clears = T.log.clears + T.own.clears;
-        for (const part of ["chests", "crafted"]) for (const src of [T.log, T.own]) for (const [h, q] of Object.entries(src[part])) T.total[part][h] = (T.total[part][h] || 0) + q;
+        for (const part of ["chests", "crafted", "xp"]) for (const src of [T.log, T.own]) for (const [h, q] of Object.entries(src[part])) T.total[part][h] = (T.total[part][h] || 0) + q;
         return T;
     }
     // </derive>
@@ -4983,7 +5015,7 @@
             const review = sellable && remaining > 0 && (bidNow == null || (drift != null && drift > (X.reviewPct != null ? X.reviewPct : 0.5)));
             const netBid = bidNow != null ? bidNow * (1 - taxOn(item)) : null;
             rows.push({
-                item, gained: gainedQty, fromChests: gi.qty, redeemed: gi.redeemed || 0, opened, sold: s.qty, soldNet: s.net, soldTax: s.tax || 0, belowBid: s.qty > 0 && gi.priced ? s.qty * (gi.value / gi.priced) - s.gross : null, held: heldRecord, bag: held, holdover, listed: onMarket, kept, missing,
+                item, gained: gainedQty, fromChests: gi.qty, byChest: gi.chests, redeemed: gi.redeemed || 0, opened, sold: s.qty, soldNet: s.net, soldTax: s.tax || 0, belowBid: s.qty > 0 && gi.priced ? s.qty * (gi.value / gi.priced) - s.gross : null, held: heldRecord, bag: held, holdover, listed: onMarket, kept, missing,
                 bidNow, bidAtOpen, heldValue: bidNow != null ? (held + onMarket - holdover) * bidNow : null, holdoverValue: bidNow != null ? holdover * bidNow : null, valueAtOpen: gi.value, unpricedAtOpen: gi.qty - gi.priced,
                 acceptedQty: accepted.qty, acceptedValue: accepted.value, remaining, netBid, drift, review,
                 missingValue: accepted.value + (!review && netBid != null ? remaining * netBid : 0),
@@ -5032,6 +5064,33 @@
         const keptRows = Object.entries(keptBy).filter(([, q]) => q > 0).map(([item, qty]) => ({ item, qty, held: X.held(item), bidNow: X.bidOf(item) }));
         const net = sold.loot.net + loot.coins - used.total;
         return { tax, spent, loot, sold, sellBy, used, net, heldLoot, holdoverLoot, missingLoot, reviewRows, belowBid, rows, tokens, chests: chestBy, keys, materials, consumables, kept: keptRows, counts: { buys: buys.length, sells: sells.length, crafts: crafts.length, opens: opens.length, redeems: redeems.length, dropped: events.filter(dup).length } };
+    }
+    // One dungeon's share of the money (the Overview follows the dungeon in progress since 0.2.68). A key and a chest
+    // belong to one dungeon by item, so keys used and loot at open are exact for the dungeon; neither records a tier,
+    // so this is the dungeon at every tier. A container that came out of chests (Large Treasure Chest) is shared by
+    // how many of them each chest type gave. Loot sold cannot be tied to a dungeon and stays with the whole record.
+    //   M: deriveMoney()'s result. D: { entryKey, chests: [chest items], chestKeys: [key items], consumed: Map(item ->
+    //   {cost}) of what this dungeon's runs used, offlineCost: consumables used offline in it, unsplit: consumables
+    //   used offline that no single dungeon's runs account for }.
+    function dungeonMoney(M, D) {
+        const n = v => (typeof v === "number" && isFinite(v)) ? v : 0;
+        const chests = new Set(D.chests || []);
+        const keyCost = k => (k && M.used.keys[k] ? n(M.used.keys[k].cost) : 0);
+        const entryKeys = keyCost(D.entryKey), chestKeys = [...new Set(D.chestKeys || [])].reduce((s, k) => s + keyCost(k), 0);
+        let consumables = n(D.offlineCost); for (const u of (D.consumed ? D.consumed.values() : [])) consumables += n(u.cost);
+        let value = 0, coins = 0, opened = 0, tokens = 0, nestedOpened = 0;
+        for (const c of chests) { const cb = M.chests[c]; if (!cb) continue; value += n(cb.value); coins += n(cb.coins); opened += n(cb.opened); tokens += n(cb.tokenValue); }
+        const gained = {};
+        for (const r of M.rows) {
+            const from = Object.entries(r.byChest || {}).filter(([c]) => chests.has(c)).reduce((s, [, q]) => s + n(q), 0);
+            if (!(from > 0)) continue;
+            gained[r.item] = from;
+            const cb = chests.has(r.item) ? null : M.chests[r.item]; if (!cb || !(r.fromChests > 0)) continue;
+            // An opened container: its share of what came out replaces its own bid, which the chest's value held.
+            const share = from / r.fromChests;
+            value += share * (n(cb.value) - n(r.bidAtOpen) * Math.min(n(cb.opened), r.fromChests)); coins += share * n(cb.coins); tokens += share * n(cb.tokenValue); nestedOpened += share * n(cb.opened);
+        }
+        return { spent: { entryKeys, chestKeys, consumables, total: entryKeys + chestKeys + consumables, unsplit: n(D.unsplit) }, loot: { atOpen: value, coins, opened, nestedOpened: Math.round(nestedOpened), tokens: { value: tokens }, droppedKeys: {} }, gained };
     }
     // </money>
 
@@ -5120,6 +5179,7 @@
 #mds-root .mds-pane[hidden]{display:none}
 #mds-root p.mds-note{color:#c5d4de;font-size:.857em;margin:8px 0 0;line-height:1.45}
 #mds-root h4{margin:14px 0 6px;font-size:.786em;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:rgba(230,239,243,.6)}
+#mds-root .mds-scope{margin-left:.8em;letter-spacing:.02em;text-transform:none;color:rgba(230,239,243,.92)}
 #mds-root details.mds-fold{margin:0 0 6px}
 #mds-root details.mds-fold > summary{display:flex;align-items:baseline;gap:8px;list-style:none;cursor:pointer;margin:12px 0 6px;font-size:.786em;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:rgba(230,239,243,.6);user-select:none}
 #mds-root details.mds-fold:first-child > summary{margin-top:0}
@@ -5558,10 +5618,48 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             return money;
         }
         const deriveCfg = () => ({ selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null,
-            logSessions: [...state.lootLog.values()], isDungeon: a => !!ref.dungeons[a], isKeyCraft: a => !!ref.keyActions[a] });
+            logSessions: [...state.lootLog.values()], isDungeon: a => !!ref.dungeons[a], isKeyCraft: a => !!ref.keyActions[a], isCombatSkill: k => !ref.skills[k] || ref.skills[k].combat });
         function getDerived() {
             if (!derived || derivedRev !== `${state.timelineRev}|${state.lootLogRev}` || Date.now() - derivedAt > 30000) { derived = perfTime("run summary (derive)", () => derive(state.timeline, serverNow(), deriveCfg())); derivedAt = Date.now(); derivedRev = `${state.timelineRev}|${state.lootLogRev}`; }
             return derived;
+        }
+        // The Overview follows one dungeon at one tier (operator, 2026-12-26: "lifetime for the in progress dungeon";
+        // the Lifetime tab has every dungeon already): the dungeon in the action queue, else the last one run.
+        function overviewScope() {
+            const a = currentDungeonAction(); if (a) return { zone: a.actionHrid, tier: num(a.difficultyTier) };
+            const runs = getDerived().runs;
+            for (let i = runs.length - 1; i >= 0; i--) { const r = runs[i]; if (!ref.dungeons[r.zone]) continue; const tr = r.tier != null ? r.tier : sessionTier(r.startAt, r.zone); if (tr != null) return { zone: r.zone, tier: num(tr) }; }
+            return null;
+        }
+        let derivedSc = null, derivedScKey = "", derivedScAt = 0, gameSc = null, gameScKey = "";
+        function getDerivedFor(scope) {
+            if (!scope) return getDerived();
+            const key = `${scope.zone}|${scope.tier}|${state.timelineRev}|${state.lootLogRev}`;
+            if (!derivedSc || derivedScKey !== key || Date.now() - derivedScAt > 30000) { derivedSc = perfTime("run summary, one dungeon (derive)", () => derive(state.timeline, serverNow(), { ...deriveCfg(), scope, tierAt: sessionTier })); derivedScAt = Date.now(); derivedScKey = key; }
+            return derivedSc;
+        }
+        function gameTotalsFor(scope) {
+            if (!scope) return gameTotals();
+            const d = getDerivedFor(scope), key = `${scope.zone}|${scope.tier}|${state.lootLogRev}|${state.timelineRev}|${d.summary.windowEnd}`;
+            if (!gameSc || gameScKey !== key) {
+                gameSc = logTotals([...state.lootLog.values()], d, { isDungeon: a => !!ref.dungeons[a], isKeyCraft: () => false, isChest: h => !!(ref.chestItems[h] && ref.chestItems[h].zone === scope.zone), isKey: () => false, crafts: [], isCombatSkill: k => !ref.skills[k] || ref.skills[k].combat,
+                    only: e => e.action === scope.zone && e.tier != null && num(e.tier) === scope.tier });
+                gameScKey = key;
+            }
+            return gameSc;
+        }
+        // Consumables used offline, by the dungeon whose runs were going over that block: the login summary gives the
+        // items, the chat ledger the runs. A block with no run over it, or runs of two dungeons, is not split.
+        function offlineSpendFor(zone, runs) {
+            const ws = state.meta.recordStart || 0, now = serverNow(); let cost = 0, unsplit = 0;
+            for (const o of state.timeline) {
+                if (o.kind !== "offline" || o.at < ws) continue;
+                let c = 0; for (const x of (o.items || [])) if (isConsumable(x.item) && num(x.delta) < 0) { const u = x.unitCost != null ? x.unitCost : ledgerAvg(x.item); if (u != null) c += u * -num(x.delta); }
+                if (!c) continue;
+                const zones = new Set(); for (const r of runs) if (ref.dungeons[r.zone] && r.startAt <= o.to && (r.endAt != null ? r.endAt : r.gapTo || now) >= o.from) zones.add(r.zone);
+                if (zones.size === 1) { if (zones.has(zone)) cost += c; } else unsplit += c;
+            }
+            return { cost, unsplit };
         }
         function ensure() {
             if (root || !document.body) return;
@@ -5579,9 +5677,15 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <div class="mds-banner" id="mds-update" hidden><span id="mds-update-text" translate="no"></span><a id="mds-update-go" target="_blank" rel="noopener">Update</a><button class="mds-x" title="Dismiss for this session">×</button></div>
 <div class="mds-banner" id="mds-banner" hidden><span>Open the game's Loot &amp; XP Log once this session (Combat → Loot &amp; XP Log) so the record can check its clears and chests against the game's own count.</span><button class="mds-x" title="Dismiss for this session">×</button></div>
 <div class="mds-pane" data-pane="overview">
- <h4>Summary</h4>
+ <h4>Summary<span class="mds-scope" id="mds-ovscope" translate="no"></span></h4>
  <div class="mds-cards" id="mds-cards"></div>
  <p class="mds-note" id="mds-ovnote"></p>
+ <h4>Move the record between PCs</h4>
+ <div class="mds-bar">
+  <button id="mds-export" title="One file with this character's whole record: runs, loot, sales, market history and XP. Import it on your other PC">Export record (JSON)</button>
+  <button id="mds-record-file" title="Merge a file from your other PC: this character's exported record, or Toolasha's market history on its own (JSON or CSV). Nothing counts twice">Import record file…</button><input type="file" id="mds-record-input" accept=".json,.csv,application/json,text/csv" hidden>
+ </div>
+ <p class="mds-note">Playing on two PCs: export here, then import that file on the other one. The one file carries everything, market history included, and what both PCs saw is counted once.</p>
  <h4 data-noun="items">Consumables</h4>
  <div class="mds-tiles" id="mds-consumables"></div>
 </div>
@@ -5701,12 +5805,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <h4 data-noun="events">Capture log</h4>
 <div class="mds-bar">
  <label>Show <select id="mds-filter">${KINDS.map(k => `<option value="${k}">${k}</option>`).join("")}</select></label>
- <button id="mds-export">Export record (JSON)</button>
  <button id="mds-export-frames">Export raw frames</button>
  <button id="mds-prices">Refresh prices</button>
- <button id="mds-history-file" title="Merge a market history file from another PC: Toolasha's listing array (JSON) or its Market History CSV">Merge market history file…</button><input type="file" id="mds-history-input" accept=".json,.csv,application/json,text/csv" hidden>
  <button id="mds-toolasha" title="Re-price stock held at record start from your own purchases and catch up fills the script did not see">Import Toolasha history</button>
- <button id="mds-record-file" title="Merge this character's record exported on another PC: events by id, replayed chat and listing fills matched so nothing counts twice">Import record file…</button><input type="file" id="mds-record-input" accept=".json,application/json" hidden>
  <button id="mds-reset" class="danger">Reset record</button>
  <span class="mds-note">Newest first. Source = the game message the event came from. Consumable uses are recorded but shown only under "consume".</span>
 </div>
@@ -5792,7 +5893,6 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-dmg-timing").addEventListener("click", () => { exportTiming().catch(e => { warn("timing export failed", e); alert(`Export timing failed: ${(e && e.message) || e}`); }); });
             root.querySelector("#mds-dmg-reset").addEventListener("click", () => resetDamage().then(() => { dmgPick = "live"; dmgHtml = ""; dmgSessKey = ""; renderDamage(); }));
             root.querySelector("#mds-toolasha").addEventListener("click", () => importToolasha("manual").then(() => render()));
-            root.querySelector("#mds-history-file").addEventListener("click", () => root.querySelector("#mds-history-input").click());
             root.querySelector("#mds-record-file").addEventListener("click", () => root.querySelector("#mds-record-input").click());
             // Ctrl+click (Cmd on a Mac) on any table row: the row as one line in the game's chat input, from the visible
             // column headers and values in the order shown. Nothing is sent; the player sends it.
@@ -5821,7 +5921,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const line = [`${label.trim()} ${value.trim()}`.trim(), ...subs].join(" · "); if (!line) return;
                 e.preventDefault(); toChatInput(line, cardEl);
             });
-            root.querySelector("#mds-record-input").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) importRecordFile(f).then(r => { if (r) W.alert(`Imported ${f.name}: ${r.added} events added, ${r.duplicate} already here, ${r.skipped} record-specific skipped, ${r.conflict} conflicts kept as ours.`); render(); }, err => { warn("record import failed", err); W.alert("Record import failed: " + (err && err.message || err)); }); });
+            root.querySelector("#mds-record-input").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) importRecordFile(f).then(r => { if (r && r.history) { W.alert(`Imported ${f.name}: market history, ${r.changed} listings new or updated.`); render(); } else if (r) W.alert(`Imported ${f.name}: ${r.added} events added, ${r.duplicate} already here, ${r.skipped} record-specific skipped, ${r.conflict} conflicts kept as ours.`); render(); }, err => { warn("record import failed", err); W.alert("Record import failed: " + (err && err.message || err)); }); });
             els["mds-review"].addEventListener("click", e => { const b = e.target.closest("button[data-dismiss]"); if (!b) return; const done = Array.isArray(state.meta.reviewDone) ? state.meta.reviewDone : []; if (!done.includes(b.dataset.dismiss)) done.push(b.dataset.dismiss); state.meta.reviewDone = done; state.record && state.record.queue("meta", { key: "reviewDone", value: done }); render(); });
             els["mds-plan-key"].addEventListener("change", e => { plan.key = e.target.value; savePlan(); renderPlan(); });
             els["mds-plan-qty"].addEventListener("input", e => { const v = Math.floor(Number(e.target.value)); plan.qty = e.target.value.trim() === "" || !(v > 0) ? null : Math.min(100000, v); savePlan(); renderPlan(); });
@@ -5893,7 +5993,6 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             wireCardDrag();
             root.querySelector("#mds-cards-reset").addEventListener("click", () => { cardOrders = {}; try { localStorage.removeItem(CARDS_KEY); } catch (_e) { /* fine */ } render(); });
             root.querySelector("#mds-order-reset").addEventListener("click", () => { orders = {}; try { localStorage.removeItem(ORDER_KEY); } catch (_e) { /* fine */ } for (const tr of root.querySelectorAll("tr")) { const cells = [...tr.children].sort((a, b) => Number(a.dataset.oi) - Number(b.dataset.oi)); for (const c of cells) tr.appendChild(c); } });
-            root.querySelector("#mds-history-input").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) importMarketHistoryFile(f).then(() => render(), err => warn("history import failed", err)); });
             // Rows are held while the reader is scrolled down; they catch up at the top.
             els.wrap.addEventListener("scroll", () => { if (rowsHeld && els.wrap.scrollTop <= 8) renderRows(true); }, { passive: true });
             els.runsWrap.addEventListener("scroll", () => { if (runsHeld && els.runsWrap.scrollTop <= 8) renderRuns(true); }, { passive: true });
@@ -6137,44 +6236,56 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             });
         }
         function renderOverview() {
-            const d = getDerived(), S = d.summary;
-            const offChests = d.offline.reduce((s, b) => s + b.chestTotal, 0);
+            // One dungeon at one tier (overviewScope): the run, chest, time and XP cards count it alone; Spent and Loot at
+            // open count the dungeon at every tier (a key and a chest carry no tier); Sold, Tax paid, Net and Between runs
+            // cannot be split by dungeon and stay with the whole record, and say so.
+            const scope = overviewScope(), SA = getDerived().summary;
+            const d = getDerivedFor(scope), S = d.summary;
+            const ours = h => !scope || !!(ref.chestItems[h] && ref.chestItems[h].zone === scope.zone);
+            const whole = scope ? t("Whole record") : "", tiers = scope ? t("All tiers") : "";
+            { const dg = scope && ref.dungeons[scope.zone], sc = root.querySelector("#mds-ovscope"); if (sc) sc.innerHTML = dg ? `${zoneLabel(scope.zone, scope.tier)} · ${esc(gameName("actionNames", scope.zone, dg.name))}` : ""; }
             // Chests earned since the record started and chests held before it, with openings taken out of the holdover
             // first, then out of the earned ones, so the two blocks add up to what the bag holds.
-            const perType = { ...S.chests }; for (const b of d.offline) for (const [h, q] of Object.entries(b.chests)) perType[h] = (perType[h] || 0) + q;
+            const perType = { ...S.chests }; for (const b of d.offline) if (!scope || b.runsInLedger > 0) for (const [h, q] of Object.entries(b.chests)) perType[h] = (perType[h] || 0) + q;
             // The game's count is the reference (design 4.7): once the Loot & XP Log has been read, clears and dungeon
             // chests are its totals, with this record's own events only for what the log does not cover yet.
-            const G = gameTotals();
+            const G = gameTotalsFor(scope);
             if (G.read) { for (const h of Object.keys(perType)) if (ref.chestItems[h] && ref.chestItems[h].zone) delete perType[h]; for (const [h, q] of Object.entries(G.total.chests)) perType[h] = q; }
-            const Mc = getMoney().chests; const baseRows = holdover().rows; const earnedNow = {}, holdNow = {};
+            for (const h of Object.keys(perType)) if (!ours(h)) delete perType[h];
+            const M = getMoney();
+            const DM = scope ? (() => { const dg = ref.dungeons[scope.zone], off = offlineSpendFor(scope.zone, getDerived().runs); return dungeonMoney(M, { entryKey: dg.keyItem, chests: dg.chests, chestKeys: dg.chests.map(c => ref.chestItems[c] && ref.chestItems[c].key), consumed: state.consumeByZone.get(shortAction(scope.zone)), offlineCost: off.cost, unsplit: off.unsplit }); })() : null;
+            const SP = DM ? DM.spent : M.spent, LT = DM ? DM.loot : M.loot;
+            const Mc = M.chests; const baseRows = holdover().rows.filter(c => ours(c.item)); const earnedNow = {}, holdNow = {};
             for (const h of new Set([...Object.keys(perType), ...baseRows.map(c => c.item)])) { const base = (baseRows.find(c => c.item === h) || {}).qty || 0; const opened = Mc[h] ? Mc[h].opened : 0; holdNow[h] = Math.max(0, base - opened); earnedNow[h] = perType[h] || 0; } // earned since the record began, opened or not (operator 2026-11-01: it has to line up with Loot at open, Spent, Sold and Net)
             // Containers that came out of those chests (Large Treasure Chest) count as chests earned too: a dungeon runner
             // gets nearly all of them from dungeon chests (operator, 2026-11-01).
-            const nested = getMoney().rows.filter(r => r.fromChests > 0 && ref.items[r.item] && ref.items[r.item].openable && !(ref.chestItems[r.item] && ref.chestItems[r.item].zone)).sort((a, b) => b.fromChests - a.fromChests);
-            const chestLines = [...Object.entries(earnedNow).filter(([, q]) => q > 0).map(([h, q]) => `${q} ${chestName(h)}`), ...nested.map(r => `${r.fromChests} ${it(r.item)}`)];
+            // With one tier on the card, those containers are a line of their own (they carry no tier) and stay out of the number.
+            const nested = M.rows.map(r => (DM ? { item: r.item, fromChests: DM.gained[r.item] || 0 } : r)).filter(r => r.fromChests > 0 && ref.items[r.item] && ref.items[r.item].openable && !(ref.chestItems[r.item] && ref.chestItems[r.item].zone)).sort((a, b) => b.fromChests - a.fromChests);
+            const chestLines = [...Object.entries(earnedNow).filter(([, q]) => q > 0).map(([h, q]) => `${q} ${chestName(h)}`), ...nested.map(r => `${r.fromChests} ${it(r.item)}${scope ? " · " + tiers : ""}`)];
             const holdLines = Object.entries(holdNow).filter(([, q]) => q > 0).map(([h, q]) => `${q} ${chestName(h)}`);
-            const holdTotal = Object.values(holdNow).reduce((a, b) => a + b, 0), earnedTotal = Object.values(earnedNow).reduce((a, b) => a + b, 0) + nested.reduce((a, r) => a + r.fromChests, 0);
-            const M = getMoney();
+            const holdTotal = Object.values(holdNow).reduce((a, b) => a + b, 0), earnedTotal = Object.values(earnedNow).reduce((a, b) => a + b, 0) + (scope ? 0 : nested.reduce((a, r) => a + r.fromChests, 0));
             const assumed = M.tax.measured ? "" : " assumed";
             const cards = [
                 card("Clears", G.read ? G.total.clears : S.clears, [
                     G.read ? `${G.log.clears} in the game's Loot & XP Log` : "This record only: open the Loot & XP Log for the game's count", G.read && G.own.clears ? `+ ${G.own.clears} this record saw that the log doesn't have yet` : "",
                     G.read ? `${S.clears} timed by this record` : "",
-                    `${S.fails} Failed${S.failRate != null ? ` (${(S.failRate * 100).toFixed(1)}%)` : ""}`, `${S.cancelled} Cancelled`, S.unknown ? `${S.unknown} End unknown` : ""]),
+                    `${S.fails} Failed${S.failRate != null ? ` (${(S.failRate * 100).toFixed(1)}%)` : ""}`, `${S.cancelled} Cancelled`, S.unknown ? `${S.unknown} End unknown` : "", S.tierUnknown ? t("{n} more with the tier not known yet", { n: S.tierUnknown }) : ""]),
                 card("Average run", S.avgClearMs != null ? fmtDur(S.avgClearMs) : "–", S.clearMs.length ? [S.avgRunMs != null && S.fails ? `${fmtDur(S.avgRunMs)} counting fails` : "", `Fastest ${fmtDur(S.fastestMs)}`, `Slowest ${fmtDur(S.slowestMs)}`] : ["No completed run yet"]),
                 card("Chests earned", earnedTotal, chestLines.length ? chestLines : ["None yet"]),
                 ...(holdTotal ? [card("Holdover chests", holdTotal, holdLines)] : []),
                 card("In dungeons", fmtHm(S.dungeonMs), [`${pct(S.dungeonMs, S.totalMs)} of ${fmtHm(S.totalMs)} recorded`, ...(S.dungeonLogMs > 0 ? [`${fmtHm(S.dungeonWatchedMs)} timed by this record`, `+ ${fmtHm(S.dungeonLogMs)} from the game's Loot & XP Log`] : [])]),
-                card("Between runs", fmtHm(S.betweenMs), [`Crafting ${fmtHm(S.craftingMs)}`, `Offline ${fmtHm(S.offlineBetweenMs)}`, `Other ${fmtHm(S.otherMs)}`]),
+                card("Between runs", fmtHm(SA.betweenMs), [whole, `Crafting ${fmtHm(SA.craftingMs)}`, `Offline ${fmtHm(SA.offlineBetweenMs)}`, `Other ${fmtHm(SA.otherMs)}`]),
             ];
-            for (const [h, c] of Object.entries(S.counted || {})) if (c.qty > 0) cards.push(card(icon(h) + it(h) + "s", c.qty, Object.entries(c.byChest).filter(([, b]) => b.qty > 0).map(([chest, b]) => `${b.opened ? (b.qty / b.opened).toFixed(2) : "?"} per ${chestName(chest)}`)));
-            { const XS = xpSummary(serverNow()); if (XS && XS.total > 0) cards.push(card("XP", fmtCoins(XS.total), [XS.perHour != null ? `${fmtCoins(XS.perHour)} / h` : "", XS.today ? `Today ${fmtCoins(XS.today.total)}` : "", `Active ${fmtHm(XS.activeMs)}`])); }
+            for (const [h, c0] of Object.entries(S.counted || {})) { const by = Object.entries(c0.byChest).filter(([chest, b]) => b.qty > 0 && ours(chest)); const c = { qty: scope ? by.reduce((a, [, b]) => a + b.qty, 0) : c0.qty }; if (c.qty > 0) cards.push(card(icon(h) + it(h) + "s", c.qty, by.map(([chest, b]) => `${b.opened ? (b.qty / b.opened).toFixed(2) : "?"} per ${chestName(chest)}`))); }
+            // One dungeon and tier: the XP its sessions in the game's log gave (plus runs the log does not have yet), over its time in dungeons.
+            if (scope) { const xp = Object.values(G.total.xp || {}).reduce((a, v) => a + v, 0); if (xp > 0) cards.push(card("XP", fmtCoins(xp), [G.xpMs > 0 ? `${fmtCoins(xp / (G.xpMs / 3600e3))} / h` : ""])); }
+            else { const XS = xpSummary(serverNow()); if (XS && XS.total > 0) cards.push(card("XP", fmtCoins(XS.total), [XS.perHour != null ? `${fmtCoins(XS.perHour)} / h` : "", XS.today ? `Today ${fmtCoins(XS.today.total)}` : "", `Active ${fmtHm(XS.activeMs)}`])); }
             cards.push(
-                card("Spent", fmtCoins(M.spent.total), [`Entry keys ${fmtCoins(M.spent.entryKeys)}`, `Chest keys ${fmtCoins(M.spent.chestKeys)}`, `Consumables ${fmtCoins(M.spent.consumables)}`, `Bought ${fmtCoins(M.spent.buys + M.spent.craftCoins)} as stock, charged as used`]),
-                card("Loot at open", fmtCoins(M.loot.atOpen), [`${M.loot.opened} Dungeon chest${M.loot.opened === 1 ? "" : "s"} opened, at bid`, M.loot.nestedOpened ? `${M.loot.nestedOpened} Chest${M.loot.nestedOpened === 1 ? "" : "s"} from inside them` : "", M.loot.tokens.value ? `${fmtCoins(M.loot.tokens.value)} of it Tokens` : "", ...Object.entries(M.loot.droppedKeys).map(([k, q]) => `${fmtQ(q)} ${it(k)}${q === 1 ? "" : "s"} dropped, used as chest keys at no cost`), `+ ${fmtCoins(M.loot.coins)} Coins`]),
-                card("Sold", fmtCoins(M.sold.loot.net), [`${M.sold.loot.qty} Items, after tax`, M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
-                card("Tax paid", fmtCoins(M.sold.loot.tax), [`${(M.tax.rate * 100).toFixed(1)}% of ${fmtCoins(M.sold.loot.gross)} loot sold${assumed}`, M.belowBid.value >= 0 ? `Sold ${fmtCoins(M.belowBid.value)} below the bid at open` : `Sold ${fmtCoins(-M.belowBid.value)} above the bid at open`, M.belowBid.unpriced ? `${fmtQ(M.belowBid.unpriced)} sold with no bid at open, left out` : ""]),
-                card("Net", fmtCoins(M.net), [`Sold before tax ${fmtCoins(M.sold.loot.gross)}`, `− Tax ${fmtCoins(M.sold.loot.tax)}`, `+ Chest coins ${fmtCoins(M.loot.coins)}`, `− Spent ${fmtCoins(M.spent.total)}`, S.totalMs >= 864e5 ? `${fmtCoins(M.net / (S.totalMs / 864e5))} / day over ${(S.totalMs / 864e5).toFixed(1)} days` : "", `Held loot ${fmtCoins(M.heldLoot)} at bid`, M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(M.missingLoot)}`, M.reviewRows ? `<button class="mds-act" data-act="goto" data-tab="loot" data-target="mds-missing" title="Loot no longer held whose bid moved more than 50% since the open, or has no bid: left out of Net until you accept a value for it on the Loot tab">${M.reviewRows} to value on the Loot tab</button>` : ""]),
+                card("Spent", fmtCoins(SP.total), [tiers, `Entry keys ${fmtCoins(SP.entryKeys)}`, `Chest keys ${fmtCoins(SP.chestKeys)}`, `Consumables ${fmtCoins(SP.consumables)}`, DM ? (SP.unsplit > 0 ? t("{a} used offline, not split by dungeon", { a: fmtCoins(SP.unsplit) }) : "") : `Bought ${fmtCoins(M.spent.buys + M.spent.craftCoins)} as stock, charged as used`]),
+                card("Loot at open", fmtCoins(LT.atOpen), [tiers, `${LT.opened} Dungeon chest${LT.opened === 1 ? "" : "s"} opened, at bid`, LT.nestedOpened ? `${LT.nestedOpened} Chest${LT.nestedOpened === 1 ? "" : "s"} from inside them` : "", LT.tokens.value ? `${fmtCoins(LT.tokens.value)} of it Tokens` : "", ...Object.entries(LT.droppedKeys).map(([k, q]) => `${fmtQ(q)} ${it(k)}${q === 1 ? "" : "s"} dropped, used as chest keys at no cost`), `+ ${fmtCoins(LT.coins)} Coins`]),
+                card("Sold", fmtCoins(M.sold.loot.net), [whole, `${M.sold.loot.qty} Items, after tax`, M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
+                card("Tax paid", fmtCoins(M.sold.loot.tax), [whole, `${(M.tax.rate * 100).toFixed(1)}% of ${fmtCoins(M.sold.loot.gross)} loot sold${assumed}`, M.belowBid.value >= 0 ? `Sold ${fmtCoins(M.belowBid.value)} below the bid at open` : `Sold ${fmtCoins(-M.belowBid.value)} above the bid at open`, M.belowBid.unpriced ? `${fmtQ(M.belowBid.unpriced)} sold with no bid at open, left out` : ""]),
+                card("Net", fmtCoins(M.net), [whole, `Sold before tax ${fmtCoins(M.sold.loot.gross)}`, `− Tax ${fmtCoins(M.sold.loot.tax)}`, `+ Chest coins ${fmtCoins(M.loot.coins)}`, `− Spent ${fmtCoins(M.spent.total)}`, S.totalMs >= 864e5 ? `${fmtCoins(M.net / (S.totalMs / 864e5))} / day over ${(S.totalMs / 864e5).toFixed(1)} days` : "", `Held loot ${fmtCoins(M.heldLoot)} at bid`, M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(M.missingLoot)}`, M.reviewRows ? `<button class="mds-act" data-act="goto" data-tab="loot" data-target="mds-missing" title="Loot no longer held whose bid moved more than 50% since the open, or has no bid: left out of Net until you accept a value for it on the Loot tab">${M.reviewRows} to value on the Loot tab</button>` : ""]),
             );
             els["mds-cards"].innerHTML = sortCards("cards", cards).join("");
             // Consumables as Insight laid them out: icon, quantity held, name; the tile opens the item in the marketplace.
@@ -6184,7 +6295,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             els["mds-consumables"].innerHTML = cons.map(([h, c]) => `<button class="mds-tile${slotted.has(h) ? " slotted" : ""}" data-act="market" data-item="${esc(h)}" title="${esc(`${itemName(h)}: ${t("{n} held", { n: fmtQ(c.held) })} · ${t("{n} used in the record", { n: fmtQ(c.used) })}${c.crafting ? " " + t("({n} in key crafts)", { n: fmtQ(c.crafting) }) : ""}${c.avg != null ? " · " + t("{n} each at purchase price", { n: fmtCoins(c.avg) }) : ""}${slotted.has(h) ? " · " + t("slotted now") : ""}. ${t("Click to open in the marketplace.")}`)}">${icon(h)}<strong>${fmtQ(c.held)}</strong><small>${it(h)}</small></button>`).join("") || `<span class="mds-note">No consumables used yet.</span>`;
             const live = sessionsOf().find(e => (ref.dungeons[e.action] || /\/combat\//.test(e.action)) && isRunning(e) && e.end > S.windowStart);
             const check = live ? (() => { const o = recordInSpan(d, live); const t = compareText(o, live, S.windowStart); return t ? ` Game's Loot & XP Log, session since ${fmtTime(live.start)} (read ${fmtTime(state.lootLogAt)}): ${t}.` : ""; })() : "";
-            els["mds-ovnote"].textContent = `${check}${t("Since {date}.", { date: fmtTime(S.windowStart) })} ${t("A run lasts from one party key-count message to the next, the way Toolasha counts it; cancelled runs are left out of the average. Runs while you were offline come from the party chat, their chests from the login summary.")}${S.open ? " " + t("One run is in progress.") : ""}`;
+            els["mds-ovnote"].textContent = `${check}${t("Since {date}.", { date: fmtTime(S.windowStart) })} ${scope ? t("The cards follow the dungeon and tier in progress, or the last one run. Spent and Loot at open count this dungeon at every tier.") + " " : ""}${t("A run lasts from one party key-count message to the next, the way Toolasha counts it; cancelled runs are left out of the average. Runs while you were offline come from the party chat, their chests from the login summary.")}${S.open ? " " + t("One run is in progress.") : ""}`;
         }
         const fmtQ = q => (q == null ? "–" : Number.isInteger(q) ? q.toLocaleString() : q.toFixed(1));
         // The game's own navigation: its React components expose handleGoToMarketplace(item, level) and
@@ -6546,7 +6657,16 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // fall back to the latest end among game-sent entries, which is the time of the last read.
         let lastReadCache = { rev: -1, at: 0 };
         const lastGameRead = () => { if (lastReadCache.rev !== state.lootLogRev) { let m = 0; for (const x of state.lootLog.values()) if (/game/.test(String(x.source || "")) && x.end > m) m = x.end; lastReadCache = { rev: state.lootLogRev, at: m }; } return lastReadCache.at; };
-        const isRunning = e => (e.readAt ? Math.abs(e.end - e.readAt) < 15e3 : Math.abs(e.end - lastGameRead()) < 15e3);
+        // Only the newest session can still be running (2026-12-26): a character has one action at a time, so a session
+        // with a later one after it has ended, even when its last read caught it mid-run and the game's log has since
+        // dropped it. Without this a Pirate Cove T2 session last read on 22 December counted as running four days on,
+        // and lent its tier to every later run the chat ledger rebuilt.
+        let lastStartCache = { rev: -1, at: 0 };
+        const lastSessionStart = () => { if (lastStartCache.rev !== state.lootLogRev) { let m = 0; for (const x of state.lootLog.values()) if (x.start > m) m = x.start; lastStartCache = { rev: state.lootLogRev, at: m }; } return lastStartCache.at; };
+        const isRunning = e => e.start >= lastSessionStart() && (e.readAt ? Math.abs(e.end - e.readAt) < 15e3 : Math.abs(e.end - lastGameRead()) < 15e3);
+        // The tier of a run that carries none (one the chat ledger rebuilt): that of the game's Loot & XP Log session of
+        // the same dungeon over its start.
+        const sessionTier = (t, zone) => { for (const x of state.lootLog.values()) if (ref.dungeons[x.action] && (!zone || x.action === zone) && x.tier != null && x.start <= t && t <= (isRunning(x) ? serverNow() : x.end) + 5000) return x.tier; return null; };
         const chestDrops = drops => Object.entries(drops || {}).filter(([h]) => ref.chestItems[h.split("::")[0]]).reduce((s, [, q]) => s + q, 0);
         function recordInSpan(d, e) {
             if (e.end <= d.summary.windowStart) return null;
@@ -7892,8 +8012,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const chestWord = h => (/refinement/.test(h) ? "Refine" : ref.chestItems[h] ? "Chest" : it(h));
             const chestText = r => (r.chests ? (r.chests.length ? r.chests.map(c => `${c.qty} ${chestWord(c.item)}`).join(", ") : "none") : "–");
             // T2D4: tier from the run, else from the game's loot log session that covers it; D from the game's dungeon order.
-            const sessionTier = t => { const e = [...state.lootLog.values()].find(x => ref.dungeons[x.action] && x.start <= t && t <= (isRunning(x) ? serverNow() : x.end) + 5000); return e ? e.tier : null; };
-            const dungeonCode = (zone, tier, at) => { const dg = ref.dungeons[zone]; const tr = tier != null ? tier : sessionTier(at); return `<span title="${esc(dg ? dg.name : shortAction(zone || ""))}">${tr != null ? `T${tr}` : ""}${dg && dg.index ? `D${dg.index}` : esc(shortAction(zone || "?"))}</span>`; };
+            const dungeonCode = (zone, tier, at) => { const dg = ref.dungeons[zone]; const tr = tier != null ? tier : sessionTier(at, zone); return `<span title="${esc(dg ? dg.name : shortAction(zone || ""))}">${tr != null ? `T${tr}` : ""}${dg && dg.index ? `D${dg.index}` : esc(shortAction(zone || "?"))}</span>`; };
             put(els["mds-runs"], items.map(x => {
                 if (x.block) { const b = x.block; return `<tr class="offline"><td class="t">${fmtTime(b.from)}</td><td class="k">offline</td><td class="t">–</td><td>${fmtDur(b.ms)}</td><td>–</td><td>${b.chestTotal ? Object.entries(b.chests).map(([h, q]) => `${q} ${chestWord(h)}`).join(", ") : "none"}</td><td>${Object.values(b.keys).reduce((s, v) => s + -v, 0) || "–"}</td><td>–</td><td>${fmtCoins(xpSum(b.xp))}</td><td class="t">login summary · ${b.runsInLedger} runs in the chat ledger</td></tr>`; }
                 const r = x.run;
@@ -8152,7 +8271,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         if (!state.record) return;
         if (!W.confirm(t("Delete this character's whole Dungeon Stats record? Export it first if you want to keep it."))) return;
         await state.record.flush(); await state.record.clearAll();
-        state.meta = {}; state.events = []; state.timeline = []; state.timelineRev++; state.consumeTotals.clear(); state.damage = []; state.lootLog.clear(); state.lootLogRev++; state.marketHistory.clear(); state.chatSeen.clear(); state.counts.events = 0; state.ledger.clear(); state.keyLots.clear(); keyAverages.clear(); state.run = null;
+        state.meta = {}; state.events = []; state.timeline = []; state.timelineRev++; state.consumeTotals.clear(); state.consumeByZone.clear(); state.damage = []; state.lootLog.clear(); state.lootLogRev++; state.marketHistory.clear(); state.chatSeen.clear(); state.counts.events = 0; state.ledger.clear(); state.keyLots.clear(); keyAverages.clear(); state.run = null;
         panel.render();
     }
 

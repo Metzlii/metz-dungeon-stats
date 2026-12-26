@@ -11,7 +11,7 @@ const source = args.includes("--source") ? args[args.indexOf("--source") + 1] : 
 const text = fs.readFileSync(source, "utf8");
 const cut = (a, b) => text.slice(text.indexOf(a), text.indexOf(b));
 const logTotals = new Function(`${cut("// <derive>", "// </derive>")}\nreturn logTotals;`)();
-const deriveMoney = new Function(`${cut("// <money>", "// </money>")}\nreturn deriveMoney;`)();
+const { deriveMoney, dungeonMoney } = new Function(`${cut("// <money>", "// </money>")}\nreturn { deriveMoney, dungeonMoney };`)();
 
 const CHEST = "/items/pirate_chest", REFINE = "/items/pirate_refinement_chest", ENTRY = "/items/pirate_entry_key", CHESTKEY = "/items/pirate_chest_key";
 const DUNGEON = "/actions/combat/pirate_cove", CRAFT = "/actions/crafting/pirate_entry_key";
@@ -22,7 +22,7 @@ const d = {
     summary: { windowStart: 1000 },
     runs: [
         { result: "clear", endAt: 3000, chests: [{ item: CHEST, qty: 1 }] },   // inside a session the log covers: the log counts it
-        { result: "clear", endAt: 7000, chests: [{ item: CHEST, qty: 2 }] },   // after the log's last reading: the record counts it
+        { result: "clear", startAt: 6600, endAt: 7000, chests: [{ item: CHEST, qty: 2 }], xpBySkill: { "/skills/magic": 7 } },   // after the log's last reading: the record counts it
         { result: "clear", endAt: 1100, chests: null },                        // before the log's first reading of the running session: the record counts it
         { result: "fail", endAt: 7500, chests: null },
         { result: "clear", endAt: 900, chests: [{ item: CHEST, qty: 1 }] },    // before the record began
@@ -30,9 +30,9 @@ const d = {
     offline: [{ from: 7600, to: 8000, chests: { [CHEST]: 4 } }, { from: 2100, to: 2500, chests: { [CHEST]: 9 } }],   // the second sits inside a covered session
 };
 const sessions = [
-    { id: 1, action: DUNGEON, start: 2000, end: 5000, count: 10, drops: { [CHEST]: 13, [REFINE]: 13, "/items/pirate_token": 40 } },
+    { id: 1, action: DUNGEON, start: 2000, end: 5000, count: 10, drops: { [CHEST]: 13, [REFINE]: 13, "/items/pirate_token": 40 }, xp: { "/skills/magic": 500, "/skills/total_level": 1 } },
     // Already running when the record began, read by the log at 1200: counts from that reading, exactly.
-    { id: 2, action: DUNGEON, start: 500, end: 1900, count: 8, drops: { [CHEST]: 10 }, first: { at: 1200, count: 5, drops: { [CHEST]: 6 } } },
+    { id: 2, action: DUNGEON, start: 500, end: 1900, count: 8, drops: { [CHEST]: 10 }, xp: { "/skills/magic": 90 }, first: { at: 1200, count: 5, drops: { [CHEST]: 6 }, xp: { "/skills/magic": 50 } } },
     // Already running when the record began and never read inside it: left to the record, and reported.
     { id: 3, action: DUNGEON, start: 100, end: 1500, count: 50, drops: { [CHEST]: 60 } },
     { id: 4, action: CRAFT, start: 6000, end: 6500, count: 100, drops: { [ENTRY]: 100, "/items/pirate_essence": 3 } },
@@ -45,14 +45,37 @@ assert.equal(T.read, true);
 assert.equal(T.sessions, 2);
 assert.equal(T.uncovered, 1);
 assert.equal(T.lastEnd, 6500);
-assert.deepEqual(T.log, { clears: 13, chests: { [CHEST]: 17, [REFINE]: 13 }, crafted: { [ENTRY]: 100 } });
-assert.deepEqual(T.own, { clears: 2, chests: { [CHEST]: 6 }, crafted: { [ENTRY]: 5 } });
-assert.deepEqual(T.total, { clears: 15, chests: { [CHEST]: 23, [REFINE]: 13 }, crafted: { [ENTRY]: 105 } });
+assert.deepEqual(T.log, { clears: 13, chests: { [CHEST]: 17, [REFINE]: 13 }, crafted: { [ENTRY]: 100 }, xp: { "/skills/magic": 540 } });
+assert.deepEqual(T.own, { clears: 2, chests: { [CHEST]: 6 }, crafted: { [ENTRY]: 5 }, xp: { "/skills/magic": 7 } });
+assert.deepEqual(T.total, { clears: 15, chests: { [CHEST]: 23, [REFINE]: 13 }, crafted: { [ENTRY]: 105 }, xp: { "/skills/magic": 547 } });
 
 // With no log at all, the record's own events are the count, and it says the log was not read.
 const none = logTotals([], d, { ...C, crafts });
 assert.equal(none.read, false);
-assert.deepEqual(none.total, { clears: 3, chests: { [CHEST]: 16 }, crafted: { [ENTRY]: 12 } });
+assert.deepEqual(none.total, { clears: 3, chests: { [CHEST]: 16 }, crafted: { [ENTRY]: 12 }, xp: { "/skills/magic": 7 } });
+
+// One dungeon at one tier (the Overview since 0.2.68): only the chosen sessions count, while a session of another tier
+// still covers its time, so a run or an offline block inside it is never added as "not in the log yet".
+{
+    const OTHER = "/actions/combat/sinister_circus", OCHEST = "/items/sinister_chest";
+    const ss = [
+        { id: 1, action: DUNGEON, tier: 1, start: 2000, end: 5000, count: 10, drops: { [CHEST]: 10 }, xp: { "/skills/magic": 100 } },
+        { id: 2, action: DUNGEON, tier: 2, start: 5100, end: 6000, count: 3, drops: { [CHEST]: 3 }, xp: { "/skills/magic": 60 } },
+        { id: 3, action: OTHER, tier: 2, start: 6100, end: 6900, count: 4, drops: { [OCHEST]: 4 } },
+    ];
+    const dd = {
+        summary: { windowStart: 1000 },
+        runs: [{ result: "clear", startAt: 6950, endAt: 7000, chests: [{ item: CHEST, qty: 1 }], xpBySkill: { "/skills/magic": 9, "/skills/crafting": 500 } },
+            { result: "clear", startAt: 5900, endAt: 6050, chests: [], xpBySkill: { "/skills/magic": 40 } }],   // began inside a session the log holds: its XP is in that session's already   // derive() has already kept only the scope's runs
+        offline: [{ from: 2100, to: 2500, chests: { [CHEST]: 9 }, runsInLedger: 0 }, { from: 7100, to: 7500, chests: { [CHEST]: 2, [OCHEST]: 5 }, runsInLedger: 1 }, { from: 7600, to: 7900, chests: { [CHEST]: 8 }, runsInLedger: 0 }],
+    };
+    const S = logTotals(ss, dd, { isDungeon: a => a === DUNGEON || a === OTHER, isKeyCraft: () => false, isChest: h => h === CHEST, isKey: () => false, crafts: [], only: e => e.action === DUNGEON && e.tier === 2, isCombatSkill: k => k === "/skills/magic" });
+    assert.equal(S.sessions, 1);
+    assert.deepEqual(S.log, { clears: 3, chests: { [CHEST]: 3 }, crafted: {}, xp: { "/skills/magic": 60 } });
+    assert.deepEqual(S.own, { clears: 2, chests: { [CHEST]: 3 }, crafted: {}, xp: { "/skills/magic": 9 } }, "the block with one of our runs in it counts, our chest only");
+    assert.equal(S.total.clears, 5);
+    assert.equal(S.xpMs, 900 + 50, "the chosen session's time plus the one run counted for XP");
+}
 
 // ---- 2. deriveMoney: entry keys and crafts by the game's count
 const stub = base => new Proxy(base, { get: (t, k) => (k in t ? t[k] : () => null) });
@@ -88,4 +111,33 @@ assert.equal(behind.used, 3);
 assert.equal(behind.usedByLog, false);
 assert.equal(behind.crafted, 20);
 assert.equal(behind.craftedByLog, false);
-console.log("ok: logTotals covers, splits and reports; the Keys table follows the game's count");
+// ---- 3. dungeonMoney: one dungeon's share of the keys, the consumables and the loot at open
+{
+    const LTC = "/items/large_treasure_chest", OCHEST = "/items/sinister_chest", OKEY = "/items/sinister_chest_key", GEM = "/items/gem";
+    const M = {
+        used: { keys: { [ENTRY]: { cost: 4000 }, [CHESTKEY]: { cost: 600 }, [OKEY]: { cost: 999 } } },
+        chests: {
+            [CHEST]: { opened: 10, value: 1000 + 4 * 50, coins: 70, tokenValue: 30 },   // its value holds the four containers at their bid of 50
+            [OCHEST]: { opened: 5, value: 300 + 4 * 50, coins: 9 },
+            [LTC]: { opened: 4, value: 800, coins: 20 },
+        },
+        rows: [
+            { item: LTC, fromChests: 8, byChest: { [CHEST]: 4, [OCHEST]: 4 }, bidAtOpen: 50 },
+            { item: GEM, fromChests: 12, byChest: { [CHEST]: 12 }, bidAtOpen: 10 },
+        ],
+    };
+    const R = dungeonMoney(M, { entryKey: ENTRY, chests: [CHEST, REFINE], chestKeys: [CHESTKEY, CHESTKEY], consumed: new Map([["/items/donut", { cost: 250 }], ["/items/coffee", { cost: 50 }]]), offlineCost: 40, unsplit: 15 });
+    assert.deepEqual(R.spent, { entryKeys: 4000, chestKeys: 600, consumables: 340, total: 4940, unsplit: 15 });
+    // Half the containers came from this dungeon's chests: half of what the four opened ones gave (800), in place of half of their own bid (4 x 50).
+    assert.equal(R.loot.atOpen, 1200 + 0.5 * (800 - 200));
+    assert.equal(R.loot.coins, 70 + 10);
+    assert.equal(R.loot.opened, 10);
+    assert.equal(R.loot.nestedOpened, 2);
+    assert.equal(R.loot.tokens.value, 30);
+    assert.deepEqual(R.gained, { [LTC]: 4, [GEM]: 12 });
+    // Both dungeons together give back the whole record's figure: every chest's value, less the opened containers' own bid.
+    const R2 = dungeonMoney(M, { entryKey: null, chests: [OCHEST], chestKeys: [OKEY] });
+    assert.equal(R.loot.atOpen + R2.loot.atOpen, 1200 + 500 + 800 - 4 * 50);
+    assert.equal(R2.spent.total, 999);
+}
+console.log("ok: logTotals covers, splits and reports; the Keys table follows the game's count; one dungeon's share adds up");
