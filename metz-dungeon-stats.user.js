@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.81
+// @version      0.2.82
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.81";
+    const VERSION = "0.2.82";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.11";
+    const BUILD = "2026-12-27.12";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3522,7 +3522,9 @@
         const cls = gameButtonClasses(), name = [cls.button, cls.success, cls.small].filter(Boolean).join(" ");
         if (b.className !== name) b.className = name;
         // In the strip's row (a flex row: the tabs, then the arrow), just before the arrow; the tabs give up the room.
-        const look = "flex:0 0 auto;align-self:center;margin:0 6px;white-space:nowrap;cursor:pointer;" + (cls.button && cls.success ? "" : "height:1.75rem;padding:0 10px;border:none;border-radius:4px;background:#4caf50;color:#000;font-weight:600;");
+        // 0.2.82: never taller than the row it joins. A fixed short height and negative top and bottom margins, so the row
+        // keeps the height its tabs give it whether the button is shown or not (it made the chat taller and the page jump).
+        const look = "flex:0 0 auto;align-self:center;box-sizing:border-box;height:22px;min-height:0;line-height:1;padding-top:0;padding-bottom:0;margin:-6px 6px;white-space:nowrap;cursor:pointer;" + (cls.button && cls.success ? "" : "padding:0 10px;border:none;border-radius:4px;background:#4caf50;color:#000;font-weight:600;");
         if (b.getAttribute("style") !== look) b.setAttribute("style", look);
         let label = ""; const g = gameI18n(); if (g) { try { const v = g.t("marketplacePanel.collectAll", { claimableCount: n }); if (typeof v === "string" && v !== "marketplacePanel.collectAll") label = v; } catch (_e) { label = ""; } }
         if (!label) label = `Collect All (${n})`;
