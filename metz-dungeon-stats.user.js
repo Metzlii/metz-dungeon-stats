@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@5d40bc615044e79a8e427a0c035d9a17c97746af/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@e4032e11747af5ad35a0a5306e58d5b397f42fea/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -46,7 +46,7 @@
     const VERSION = "0.2.75";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.4";
+    const BUILD = "2026-12-27.5";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -406,6 +406,7 @@
         if (!isObj(data) || !isObj(data.actionDetailMap) || !isObj(data.itemDetailMap)) return false;
         // Test server data marks bosses (isBoss); absent on live, where the set stays empty.
         ref.bosses = new Set(Object.entries(data.combatMonsterDetailMap || {}).filter(([, v]) => v && v.isBoss).map(([h]) => h));
+        ref.monsterNames = Object.fromEntries(Object.entries(data.combatMonsterDetailMap || {}).map(([h, v]) => [h, (v && v.name) || h.split("/").pop()]));
         ref.dungeons = {}; ref.keyActions = {}; ref.keyItems = new Set(); ref.realKeys = new Set(); ref.dungeonLoot = new Set(); ref.chestItems = {}; ref.items = {}; ref.buffItems = {};
         for (const [hrid, item] of Object.entries(data.itemDetailMap)) {
             ref.items[hrid] = { name: item.name, category: item.categoryHrid, openable: !!item.isOpenable, openKey: item.openKeyItemHrid || null, tradable: item.isTradable === true, sellPrice: num(item.sellPrice), hp: num(item.consumableDetail && item.consumableDetail.hitpointRestore), hpOverMs: num(item.consumableDetail && item.consumableDetail.recoveryDuration) / 1e6, cdMs: num(item.consumableDetail && item.consumableDetail.cooldownDuration) / 1e6 };
@@ -417,7 +418,12 @@
             if (zone && zone.isDungeon && zone.dungeonInfo) {
                 const d = zone.dungeonInfo;
                 const chests = (d.rewardDropTable || []).map(r => r.itemHrid).filter(Boolean);
-                ref.dungeons[hrid] = { name: action.name, sortIndex: num(action.sortIndex), maxWaves: num(d.maxWaves), keyItem: d.keyItemHrid || null, chests };
+                // 0.2.75: each stretch of waves has its own spawn table (keyed by the wave before its first), some waves a fixed line-up.
+                const tail = h => String(h || "").split("/").pop();
+                const spawn = { keys: Object.keys(d.randomSpawnInfoMap || {}).map(Number).filter(Number.isFinite).sort((a, b) => a - b), own: {}, fixed: {} };
+                for (const k of spawn.keys) spawn.own[k] = ((d.randomSpawnInfoMap[k] || {}).spawns || []).map(x => tail(x.combatMonsterHrid));
+                for (const [w, list] of Object.entries(d.fixedSpawnsMap || {})) spawn.fixed[w] = (list || []).map(x => tail(x.combatMonsterHrid));
+                ref.dungeons[hrid] = { name: action.name, sortIndex: num(action.sortIndex), maxWaves: num(d.maxWaves), keyItem: d.keyItemHrid || null, chests, spawn };
                 for (const c of chests) ref.chestItems[c] = { zone: hrid, key: ref.items[c] ? ref.items[c].openKey : null };
             }
             if (action.category === "/action_categories/crafting/dungeon_keys") {
@@ -2126,7 +2132,7 @@
         if (state.record) state.record.queue("events", ev);
         state.counts.events++;
         state.events.unshift(ev); if (state.events.length > 400) state.events.length = 400;
-        if (kind === "consume") addConsume(ev); else if (kind !== "damage" && kind !== "spawns") { state.timeline.push(ev); state.timelineRev++; }
+        if (kind === "consume") addConsume(ev); else if (kind === "spawns") { if (spawnStats.loaded) { spawnStats.runs.push(ev); spawnStats.rev++; } } else if (kind !== "damage") { state.timeline.push(ev); state.timelineRev++; }
         for (const l of listeners) { try { l(ev); } catch (_e) { /* a panel error never stops recording */ } }
         return ev;
     }
@@ -2473,20 +2479,34 @@
     // ---------------------------------------------------------------------------------------------------------------
     function saveRun(run) { if (state.record) state.record.queue("runs", clone(run)); }
     // 0.2.75: which monsters each wave of a dungeon run held (operator, 2026-12-27: to follow over time how the game
-    // draws its waves). Kept beside the run, not in its row, and written as one "spawns" event when the run ends:
-    // `mons` the monsters seen, `waves` each wave's monsters as places in that list. A run joined part-way holds
-    // only the waves seen.
+    // draws its waves). Kept beside the run, not in its row, and written as one "spawns" event when the run ends, as
+    // small as it goes: `mons` the monsters seen, `w` the waves from `first` on, one character a monster (its place
+    // in `mons`), a dot between waves; a wave not seen is empty. A run joined part-way holds only the waves seen.
+    const SPAWN_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const spawnLog = { runId: null, mons: [], waves: {} };
+    const spawnStats = { loaded: false, loading: false, runs: [], rev: 0 };
     function noteSpawns(run, wave, monsters) {
-        if (!run || !(wave > 0) || !Array.isArray(monsters)) return;
+        if (!run || !(wave > 0) || !(wave <= 500) || !Array.isArray(monsters)) return;
         if (spawnLog.runId !== run.id) { spawnLog.runId = run.id; spawnLog.mons = []; spawnLog.waves = {}; }
-        if (spawnLog.waves[wave] || Object.keys(spawnLog.waves).length >= 200) return;
-        const row = []; for (const u of monsters) { const name = String((u && u.hrid) || "").split("/").pop(); if (!name) continue; let i = spawnLog.mons.indexOf(name); if (i < 0) i = spawnLog.mons.push(name) - 1; row.push(i); }
-        if (row.length) spawnLog.waves[wave] = row;
+        if (spawnLog.waves[wave]) return;
+        let row = ""; for (const u of monsters) { const name = String((u && u.hrid) || "").split("/").pop(); if (!name) continue; let i = spawnLog.mons.indexOf(name); if (i < 0) { if (spawnLog.mons.length >= SPAWN_CHARS.length) continue; i = spawnLog.mons.push(name) - 1; } row += SPAWN_CHARS[i]; }
+        if (row) spawnLog.waves[wave] = row;
     }
     function emitSpawns(run, result) {
         if (spawnLog.runId !== run.id) return; const waves = spawnLog.waves, mons = spawnLog.mons; spawnLog.runId = null; spawnLog.mons = []; spawnLog.waves = {};
-        if (Object.keys(waves).length) emit("spawns", { runId: run.id, zone: run.zone, tier: run.tier, battleId: run.battleId, result, mons, waves }, "new_battle", run.endAt);
+        const seen = Object.keys(waves).map(Number).sort((x, y) => x - y); if (!seen.length) return;
+        const first = seen[0], last = seen[seen.length - 1], parts = []; for (let w = first; w <= last; w++) parts.push(waves[w] || "");
+        emit("spawns", { zone: run.zone, tier: run.tier, battleId: run.battleId, result, gv: ref.version || null, mons, first, w: parts.join(".") }, "new_battle", run.endAt);
+    }
+    // A spawns event back as { wave: [monster, ...] }.
+    function spawnWaves(ev) {
+        const out = {}; if (!ev || typeof ev.w !== "string" || !Array.isArray(ev.mons)) return out;
+        const first = num(ev.first) || 1; ev.w.split(".").forEach((row, i) => { if (row) out[first + i] = [...row].map(c => ev.mons[SPAWN_CHARS.indexOf(c)]).filter(Boolean); });
+        return out;
+    }
+    function loadSpawns(done) {
+        if (spawnStats.loaded || spawnStats.loading || !state.record) return; spawnStats.loading = true;
+        state.record.getAll("events", "kind", IDBKeyRange.only("spawns")).then(list => { spawnStats.runs = Array.isArray(list) ? list : []; spawnStats.loaded = true; spawnStats.loading = false; spawnStats.rev++; if (done) done(); }, () => { spawnStats.loading = false; });
     }
     function openRun(zone, tier, battleId, startAt, party, partial, src) {
         const d = ref.dungeons[zone] || {};
@@ -3244,7 +3264,7 @@
             const ev = { ...e, fromRecord: d.device || label || "import" };
             fixImportedTax(ev); // a record exported before 0.1.3 still carries the old figure
             state.record.queue("events", ev); ids.set(ev.id, ev); if (k) nat.add(k); noteTimed(ev);
-            if (ev.kind === "consume") addConsume(ev); else if (ev.kind === "damage") state.damage.push(ev); else if (ev.kind !== "spawns") state.timeline.push(ev);
+            if (ev.kind === "consume") addConsume(ev); else if (ev.kind === "damage") state.damage.push(ev); else if (ev.kind === "spawns") { spawnStats.loaded = false; } else state.timeline.push(ev);
             out.added++; out.byKind[ev.kind] = (out.byKind[ev.kind] || 0) + 1; state.counts.events++;
             addedIds.push(ev.id); if (++sinceFlush >= 2000) { sinceFlush = 0; await state.record.flush(); }
         }
@@ -5495,7 +5515,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const els = {};
         let derived = null, derivedAt = 0, derivedRev = -1, bannerDismissed = false;
         const KINDS = ["all", "start", "clear", "fail", "stop", "spawns", "damage", "craft", "buy", "sell", "open", "consume", "redeem", "chat", "offline", "baseline", "review"];
-        const TABS = [["overview", "Overview"], ["runs", "Runs"], ["damage", "Damage"], ["party", "Consumables"], ["keys", "Keys"], ["loot", "Loot"], ["chests", "Chests"], ["lifetime", "Lifetime"], ["xp", "XP"], ["data", "Data"], ["settings", "Settings"]];
+        const TABS = [["overview", "Overview"], ["runs", "Runs"], ["damage", "Damage"], ["party", "Consumables"], ["keys", "Keys"], ["loot", "Loot"], ["chests", "Chests"], ["enemies", "Enemies"], ["lifetime", "Lifetime"], ["xp", "XP"], ["data", "Data"], ["settings", "Settings"]];
         // Text size: every size in the panel is in em of the root, so one font-size scales it all. Saved per browser.
         const SCALE_KEY = PANEL_KEY + "-scale", BASE_PX = 14;
         let scale = 1;
@@ -5861,6 +5881,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
  <div class="mds-wrap mds-wrap-chests"><table><thead><tr><th>Time</th><th>Chest</th><th>#</th><th>Contents</th><th>Value at bid</th><th>Coins</th><th>Key cost</th></tr></thead><tbody id="mds-chests"></tbody></table></div>
  <p class="mds-note" id="mds-chestsnote"></p>
 </div>
+<div class="mds-pane" data-pane="enemies" hidden>
+ <h4>Enemies</h4>
+ <div class="mds-bar"><label>Dungeon <select id="mds-enemy-pick"></select></label></div>
+ <div class="mds-wrap"><table><thead><tr><th>Wave</th><th title="Runs in which this wave was seen">Times seen</th><th>Monsters</th><th title="Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves">From an earlier table</th></tr></thead><tbody id="mds-enemies"></tbody></table></div>
+ <p class="mds-note" id="mds-enemynote"></p>
+</div>
 <div class="mds-pane" data-pane="lifetime" hidden>
  <h4 data-noun="dungeons">Dungeons, from the game's Loot &amp; XP Log</h4>
  <div class="mds-wrap"><table><thead><tr><th>Dungeon</th><th>Sessions</th><th>Clears</th><th>Chests</th><th>Time in sessions</th><th>Per clear</th><th>XP</th><th>XP / h</th><th>From</th><th>To</th></tr></thead><tbody id="mds-life-dungeons"></tbody></table></div>
@@ -5922,7 +5948,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <div class="mds-wrap"><table><thead><tr><th>Time</th><th>Kind</th><th>What</th><th>Source</th></tr></thead><tbody id="mds-tbody"></tbody></table></div>
 </div>
 </div>`;
-            for (const id of ["mds-restock", "mds-restock-days", "mds-wavetimes", "mds-wavenote", "mds-changes", "mds-status", "mds-cards", "mds-ovnote", "mds-runs", "mds-runsnote", "mds-sessions", "mds-sessionsnote", "mds-tbody", "mds-diag", "mds-filter", "mds-keys", "mds-mats", "mds-keysnote", "mds-consumables", "mds-plan", "mds-plan-key", "mds-plan-qty", "mds-plan-budget", "mds-plan-owned", "mds-plan-sum", "mds-xpcards", "mds-xp-skills", "mds-xp-days", "mds-xp-abilities", "mds-life-skills", "mds-review", "mds-loot", "mds-tokens", "mds-supplies", "mds-missing", "mds-lootnote", "mds-chestcards", "mds-chests", "mds-chestsnote", "mds-life-dungeons", "mds-life-keys", "mds-lifenote", "mds-dmg-pick", "mds-dmg-head", "mds-dmg-meter", "mds-dmg-sessions", "mds-partycons"]) els[id] = root.querySelector("#" + id);
+            for (const id of ["mds-restock", "mds-restock-days", "mds-wavetimes", "mds-wavenote", "mds-changes", "mds-status", "mds-cards", "mds-ovnote", "mds-runs", "mds-runsnote", "mds-sessions", "mds-sessionsnote", "mds-tbody", "mds-diag", "mds-filter", "mds-keys", "mds-mats", "mds-keysnote", "mds-consumables", "mds-plan", "mds-plan-key", "mds-plan-qty", "mds-plan-budget", "mds-plan-owned", "mds-plan-sum", "mds-xpcards", "mds-xp-skills", "mds-xp-days", "mds-xp-abilities", "mds-life-skills", "mds-review", "mds-loot", "mds-tokens", "mds-supplies", "mds-missing", "mds-lootnote", "mds-chestcards", "mds-chests", "mds-chestsnote", "mds-life-dungeons", "mds-life-keys", "mds-lifenote", "mds-dmg-pick", "mds-dmg-head", "mds-dmg-meter", "mds-dmg-sessions", "mds-partycons", "mds-enemy-pick", "mds-enemies", "mds-enemynote"]) els[id] = root.querySelector("#" + id);
             // Row actions: Keep N (moves loot into supplies), Accept (freezes a valuation of loot no longer held).
             root.addEventListener("click", e => {
                 const b = e.target.closest("button[data-act]"); if (!b) return;
@@ -6037,6 +6063,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-plan-wallet").addEventListener("click", () => { plan.budget = null; savePlan(); renderPlan(); });
             // Damage tab: the session picker, a player row opens its abilities, a session row shows that session.
             els["mds-dmg-pick"].addEventListener("change", e => { dmgPick = e.target.value; dmgHtml = ""; renderDamage(); });
+            els["mds-enemy-pick"].addEventListener("change", e => { enemyPick = e.target.value; enemyKey = ""; renderEnemies(); });
             els["mds-dmg-meter"].addEventListener("click", e => { if (e.ctrlKey || e.metaKey) return; if (metFoldClick(e)) return; if (metSubClick(e)) { dmgHtml = ""; renderDamage(); return; } const tr = e.target.closest("tr.mds-mrow"); if (!tr) return; const n = tr.dataset.player; if (dmgExpanded.has(n)) dmgExpanded.delete(n); else { dmgExpanded.add(n); metFoldsReset(); metFoldsFor(e); } dmgHtml = ""; renderDamage(); });
             els["mds-dmg-sessions"].addEventListener("click", e => { if (e.ctrlKey || e.metaKey) return; const tr = e.target.closest("tr[data-sid]"); if (!tr) return; dmgPick = tr.dataset.sid; dmgHtml = ""; renderDamage(); });
             {
@@ -6746,6 +6773,42 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
             els["mds-lifenote"].setAttribute("translate", "no");
             els["mds-lifenote"].textContent = `${t("The game's own log (server-side, complete across devices), merged with Toolasha's saved copy: {n} sessions", { n: all.length })}${all.length ? " " + t("from {date}", { date: fmtDate(Math.min(...all.map(e => e.start))) }) : ""}. ${t("Time in sessions is the log's start-to-end, so XP / h is per hour of the action running, offline included. Market history is per device, merged here by listing id from this PC's Toolasha store and any file merged on the Data tab ({n} listings); the cost per key takes the average paid price in that history (a price holds whatever share was bought on one PC) with recipe quantities at your current artisan rate, since the log has no consumption per craft; no lifetime income is shown until the records from both PCs are merged (import, milestone 5).", { n: state.marketHistory.size })}`;
+        }
+        // 0.2.75: what each wave of a dungeon has held, from the "spawns" events (one a run, read when the tab is first
+        // opened). Two PCs online write the same run once each: the same dungeon and battle id within two minutes is one run.
+        let enemyPick = "", enemyKey = "";
+        function renderEnemies() {
+            const body = els["mds-enemies"], note = els["mds-enemynote"], sel = els["mds-enemy-pick"]; if (!body) return;
+            if (!spawnStats.loaded) { loadSpawns(() => touch()); if (!body.innerHTML) note.textContent = t("Reading the record…"); return; }
+            const here = currentDungeonZone(), key = [spawnStats.rev, enemyPick, here, uiLang()].join("|"); if (key === enemyKey) return; enemyKey = key;
+            const kept = [], lastOf = new Map();
+            for (const ev of spawnStats.runs.slice().sort((a, b) => num(a.at) - num(b.at))) { const k = ev.zone + "|" + ev.battleId, p = lastOf.get(k); if (p && Math.abs(num(ev.at) - num(p.at)) < 120000) { if (String(ev.w || "").length > String(p.w || "").length) { kept[kept.indexOf(p)] = ev; lastOf.set(k, ev); } continue; } kept.push(ev); lastOf.set(k, ev); }
+            const zones = [...new Set(kept.map(e => e.zone))].filter(z => ref.dungeons[z]).sort((a, b) => ref.dungeons[a].sortIndex - ref.dungeons[b].sortIndex);
+            const zone = zones.includes(enemyPick) ? enemyPick : zones.includes(here) ? here : kept.length ? kept[kept.length - 1].zone : null;
+            const opts = zones.map(z => `<option value="${esc(z)}"${z === zone ? " selected" : ""}>${esc(gameName("actionNames", z, ref.dungeons[z].name))}</option>`).join("");
+            if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; sel.setAttribute("translate", "no"); }
+            const dg = zone && ref.dungeons[zone], sp = dg && dg.spawn;
+            if (!dg || !sp) { body.innerHTML = ""; note.textContent = t("No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on."); return; }
+            const ownOf = w => { if (sp.fixed[w]) return { set: new Set(sp.fixed[w]), idx: 0, fixed: true }; const idx = Math.max(0, sp.keys.filter(k => w > k).length - 1); return { set: new Set(sp.own[sp.keys[idx]] || []), idx, fixed: false }; };
+            const earlier = (w, idx) => new Set(sp.keys.slice(0, idx).flatMap(k => sp.own[k] || []));
+            const by = new Map(), ver = new Map(); const runs = kept.filter(e => e.zone === zone);
+            for (const ev of runs) {
+                const v = ver.get(ev.gv || "?") || { past: 0, mixed: 0, runs: 0 }; v.runs++; ver.set(ev.gv || "?", v);
+                for (const [w, mons] of Object.entries(spawnWaves(ev))) {
+                    const x = by.get(w) || { w: Number(w), n: 0, c: {}, mixed: 0 }; x.n++; for (const m of mons) x.c[m] = (x.c[m] || 0) + 1;
+                    const own = ownOf(Number(w)); if (!own.fixed && own.idx > 0) { v.past++; const low = earlier(Number(w), own.idx); if (mons.some(m => !own.set.has(m) && low.has(m))) { x.mixed++; v.mixed++; } }
+                    by.set(w, x);
+                }
+            }
+            const name = m => gameName("monsterNames", "/monsters/" + m, (ref.monsterNames && ref.monsterNames["/monsters/" + m]) || m);
+            body.innerHTML = [...by.values()].sort((a, b) => a.w - b.w).map(x => { const own = ownOf(x.w);
+                const mons = Object.entries(x.c).sort((a, b) => b[1] - a[1]).map(([m, c]) => `<span${own.set.has(m) ? "" : ` style="color:#f0a830;font-weight:600" title="${esc(t("Not in this wave's own spawn table"))}"`}>${monsterIcon("/monsters/" + m)}${esc(name(m))} ${fmtInt(c)}</span>`).join(" · ");
+                return `<tr><td>${x.w}</td><td>${fmtInt(x.n)}</td><td class="t" translate="no">${mons}</td><td>${own.fixed || own.idx === 0 ? "–" : `${fmtInt(x.mixed)} (${(100 * x.mixed / x.n).toFixed(1)}%)`}</td></tr>`; }).join("");
+            const since = runs.length ? Math.min(...runs.map(e => num(e.at))) : 0;
+            note.setAttribute("translate", "no");
+            note.textContent = [t("{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.", { place: gameName("actionNames", zone, dg.name), n: fmtInt(runs.length), date: fmtTime(since) }),
+                ...[...ver.entries()].filter(([, v]) => v.past > 0).map(([g, v]) => t("Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).", { version: g, a: fmtInt(v.mixed), b: fmtInt(v.past), p: (100 * v.mixed / v.past).toFixed(1) }))].join(" ");
+            const pane = body.closest(".mds-pane"); if (pane) localize(pane);
         }
         function renderChests() {
             const M = getMoney();
@@ -8244,6 +8307,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             else if (tab === "keys") renderKeys();
             else if (tab === "loot") renderLoot();
             else if (tab === "chests") renderChests();
+            else if (tab === "enemies") renderEnemies();
             else if (tab === "lifetime") renderLifetime();
             else if (tab === "xp") renderXp();
             else {
