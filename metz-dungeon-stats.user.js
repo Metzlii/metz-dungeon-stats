@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.74
+// @version      0.2.75
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.74";
+    const VERSION = "0.2.75";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.3";
+    const BUILD = "2026-12-27.4";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -2126,7 +2126,7 @@
         if (state.record) state.record.queue("events", ev);
         state.counts.events++;
         state.events.unshift(ev); if (state.events.length > 400) state.events.length = 400;
-        if (kind === "consume") addConsume(ev); else if (kind !== "damage") { state.timeline.push(ev); state.timelineRev++; }
+        if (kind === "consume") addConsume(ev); else if (kind !== "damage" && kind !== "spawns") { state.timeline.push(ev); state.timelineRev++; }
         for (const l of listeners) { try { l(ev); } catch (_e) { /* a panel error never stops recording */ } }
         return ev;
     }
@@ -2472,6 +2472,22 @@
     // Runs (live)
     // ---------------------------------------------------------------------------------------------------------------
     function saveRun(run) { if (state.record) state.record.queue("runs", clone(run)); }
+    // 0.2.75: which monsters each wave of a dungeon run held (operator, 2026-12-27: to follow over time how the game
+    // draws its waves). Kept beside the run, not in its row, and written as one "spawns" event when the run ends:
+    // `mons` the monsters seen, `waves` each wave's monsters as places in that list. A run joined part-way holds
+    // only the waves seen.
+    const spawnLog = { runId: null, mons: [], waves: {} };
+    function noteSpawns(run, wave, monsters) {
+        if (!run || !(wave > 0) || !Array.isArray(monsters)) return;
+        if (spawnLog.runId !== run.id) { spawnLog.runId = run.id; spawnLog.mons = []; spawnLog.waves = {}; }
+        if (spawnLog.waves[wave] || Object.keys(spawnLog.waves).length >= 200) return;
+        const row = []; for (const u of monsters) { const name = String((u && u.hrid) || "").split("/").pop(); if (!name) continue; let i = spawnLog.mons.indexOf(name); if (i < 0) i = spawnLog.mons.push(name) - 1; row.push(i); }
+        if (row.length) spawnLog.waves[wave] = row;
+    }
+    function emitSpawns(run, result) {
+        if (spawnLog.runId !== run.id) return; const waves = spawnLog.waves, mons = spawnLog.mons; spawnLog.runId = null; spawnLog.mons = []; spawnLog.waves = {};
+        if (Object.keys(waves).length) emit("spawns", { runId: run.id, zone: run.zone, tier: run.tier, battleId: run.battleId, result, mons, waves }, "new_battle", run.endAt);
+    }
     function openRun(zone, tier, battleId, startAt, party, partial, src) {
         const d = ref.dungeons[zone] || {};
         const run = { id: `${shortAction(zone)}:${startAt}`, zone, tier: num(tier), battleId, startAt, endAt: null, result: "open", waves: 0, maxWaves: d.maxWaves || null, party: party || [], keysUsed: null, chests: [], deaths: null, deathsAtStart: null, deathsTotal: null, xpBySkill: null, consumes: [], source: "live", clock: clock.known ? "local+offset" : "local", partial: !!partial, xpStart: xpSnapshot() };
@@ -2492,6 +2508,7 @@
         delete run.xpStart;
         saveRun(run); state.run = null;
         meterRunEnded(run, result);
+        try { emitSpawns(run, result); } catch (error) { warn("spawns", error); }
         emit(result, { runId: run.id, zone: run.zone, tier: run.tier, battleId: run.battleId, waves: run.waves, durationMs: run.durationMs, chests: run.chests, keysCharged: run.keysUsed, keyCost: run.keyCost || null, noBattleSeen: !run.battles, xpEnd: xpSnapshot(), xpBySkill: run.xpBySkill, deaths: run.deaths, deathsTotal: run.deathsTotal, partial: run.partial }, src, run.endAt);
         return run;
     }
@@ -2561,6 +2578,7 @@
             openRun(zone, tier, battleId, at, party, true, "new_battle");
         }
         const run = state.run;
+        noteSpawns(run, wave, m.monsters);
         if (run) { run.battles = (run.battles || 0) + 1; run.waves = Math.max(run.waves, wave); if (self) { const d = num(self.deathCount); if (run.deathsAtStart == null) run.deathsAtStart = d; run.deathsTotal = d; } if (prev && prev.battleId === battleId && wave > 1) saveRun(run); }
     }
 
@@ -3226,7 +3244,7 @@
             const ev = { ...e, fromRecord: d.device || label || "import" };
             fixImportedTax(ev); // a record exported before 0.1.3 still carries the old figure
             state.record.queue("events", ev); ids.set(ev.id, ev); if (k) nat.add(k); noteTimed(ev);
-            if (ev.kind === "consume") addConsume(ev); else if (ev.kind === "damage") state.damage.push(ev); else state.timeline.push(ev);
+            if (ev.kind === "consume") addConsume(ev); else if (ev.kind === "damage") state.damage.push(ev); else if (ev.kind !== "spawns") state.timeline.push(ev);
             out.added++; out.byKind[ev.kind] = (out.byKind[ev.kind] || 0) + 1; state.counts.events++;
             addedIds.push(ev.id); if (++sinceFlush >= 2000) { sinceFlush = 0; await state.record.flush(); }
         }
@@ -5476,7 +5494,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         let root = null, toggle = null, dirty = false, timer = null, filter = "all", open = false, tab = "overview", rowsHeld = false, runsHeld = false;
         const els = {};
         let derived = null, derivedAt = 0, derivedRev = -1, bannerDismissed = false;
-        const KINDS = ["all", "start", "clear", "fail", "stop", "damage", "craft", "buy", "sell", "open", "consume", "redeem", "chat", "offline", "baseline", "review"];
+        const KINDS = ["all", "start", "clear", "fail", "stop", "spawns", "damage", "craft", "buy", "sell", "open", "consume", "redeem", "chat", "offline", "baseline", "review"];
         const TABS = [["overview", "Overview"], ["runs", "Runs"], ["damage", "Damage"], ["party", "Consumables"], ["keys", "Keys"], ["loot", "Loot"], ["chests", "Chests"], ["lifetime", "Lifetime"], ["xp", "XP"], ["data", "Data"], ["settings", "Settings"]];
         // Text size: every size in the panel is in em of the root, so one font-size scales it all. Saved per browser.
         const SCALE_KEY = PANEL_KEY + "-scale", BASE_PX = 14;
