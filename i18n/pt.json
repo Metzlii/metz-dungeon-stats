@@ -689,5 +689,6 @@
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "Nenhuma run de masmorra registrada ainda. As vagas de cada run são guardadas a partir da versão 0.2.75.",
  "Not in this wave's own spawn table": "Não está na tabela de aparição desta vaga",
  "{place}: {n} runs since {date}.": "{place}: {n} runs desde {date}.",
- "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Jogo {version}: {a} de {b} vagas depois do primeiro trecho tiveram um monstro de uma tabela anterior ({p}%)."
+ "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Jogo {version}: {a} de {b} vagas depois do primeiro trecho tiveram um monstro de uma tabela anterior ({p}%).",
+ "The game's Collect All was not found; collect in the marketplace yourself.": "O Collect All do jogo não foi encontrado; colete você mesmo no mercado."
 }

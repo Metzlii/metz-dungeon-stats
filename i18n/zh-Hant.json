@@ -689,5 +689,6 @@
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "尚未記錄任何地下城輪次。每輪的波次自 0.2.75 版本起保存。",
  "Not in this wave's own spawn table": "不在這一波自身的出怪表中",
  "{place}: {n} runs since {date}.": "{place}：自 {date} 起 {n} 輪。",
- "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "遊戲 {version}：第一段之後的 {b} 波中有 {a} 波出現了更早的表中的怪物（{p}%）。"
+ "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "遊戲 {version}：第一段之後的 {b} 波中有 {a} 波出現了更早的表中的怪物（{p}%）。",
+ "The game's Collect All was not found; collect in the marketplace yourself.": "找不到遊戲的全部收取功能；請自行在市場中收取。"
 }
