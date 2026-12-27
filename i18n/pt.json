@@ -554,7 +554,7 @@
  "Mayhem (gear)": "Caos (equipamento)",
  "Pierce (gear)": "Perfurar (equipamento)",
  "eDPS": "eDPS",
- "Effective DPS: the Added figure per second of the fight": "DPS efetivo: o valor de Acrescentado por segundo de combate",
+ "Effective DPS: what this added to the other players' damage, per second of the fight. What it added to this player's own damage is in Added only": "DPS efetivo: o que isto adicionou ao dano dos outros jogadores, por segundo de combate. O que adicionou ao dano deste jogador aparece apenas em Acrescentado",
  "Drinks": "Bebidas",
  "Click for each drink": "Clica para ver cada bebida",
  "Total": "Total",
