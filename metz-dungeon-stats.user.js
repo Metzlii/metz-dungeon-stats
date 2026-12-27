@@ -288,7 +288,8 @@
     function createRecord(db) {
         const pending = new Map(); // store -> Map(key -> value | DELETE)
         const DELETE = Symbol("delete");
-        let timer = null, flushing = null, written = 0;
+        let timer = null, flushing = null, written = 0, failures = 0, lastError = null;
+        const failed = (what, error) => { failures++; lastError = String((error && (error.message || error.name)) || error || what); warn(what, error); };
         const keyOf = (store, v) => v[STORES[store].keyPath];
         function queue(store, value) { let m = pending.get(store); if (!m) pending.set(store, m = new Map()); m.set(keyOf(store, value), value); schedule(); }
         function remove(store, key) { let m = pending.get(store); if (!m) pending.set(store, m = new Map()); m.set(key, DELETE); schedule(); }
@@ -302,9 +303,10 @@
                     const tx = db.transaction([...batch.keys()], "readwrite");
                     for (const [store, m] of batch) { const os = tx.objectStore(store); for (const [k, v] of m) { if (v === DELETE) os.delete(k); else os.put(v); written++; } }
                     tx.oncomplete = () => resolve();
-                    tx.onerror = () => { warn("write failed", tx.error); resolve(); };
-                    tx.onabort = () => { warn("write aborted", tx.error); resolve(); };
-                } catch (error) { warn("write failed", error); resolve(); }
+                    let bad = false; const fail = what => { if (!bad) { bad = true; failed(what, tx.error); } resolve(); };
+                    tx.onerror = () => fail("write failed");
+                    tx.onabort = () => fail("write aborted");
+                } catch (error) { failed("write failed", error); resolve(); }
             });
             return flushing;
         }
@@ -388,7 +390,7 @@
         }
         function count(store) { return new Promise(resolve => { try { const r = db.transaction(store, "readonly").objectStore(store).count(); r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(0); } catch (_e) { resolve(0); } }); }
         function clearAll() { return new Promise(resolve => { try { const names = [...db.objectStoreNames]; const tx = db.transaction(names, "readwrite"); for (const n of names) tx.objectStore(n).clear(); tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false); } catch (_e) { resolve(false); } }); }
-        const api = { queue, remove, flush, getAll, eachBatch, get, count, foldOld, deleteFrames, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0) }) };
+        const api = { queue, remove, flush, getAll, eachBatch, get, count, foldOld, deleteFrames, clearAll, pruneFrames, stats: () => ({ written, pending: [...pending.values()].reduce((s, m) => s + m.size, 0), failures, lastError }) };
         const settle = () => { try { if (state.ready) queue("meta", { key: "ledger", value: ledgerState() }); } catch (_e) { /* fine */ } flush(); };
         W.addEventListener("pagehide", settle);
         document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") settle(); });
@@ -3192,6 +3194,11 @@
         for (const e of local) { const k = naturalKey(e); if (k) nat.add(k); noteTimed(e); }
         const sameTimed = e => { const k = timedSubject(e); if (!k) return false; const arr = timed.get(k); if (!arr) return false; const at = num(e.at); return arr.some(t => Math.abs(t - at) <= 3000); };
         const out = { added: 0, duplicate: 0, skipped: 0, conflict: 0, byKind: {} };
+        // 0.2.72 (operator, 2026-12-27: a 53 MB record imported on his other PC and nothing of it was in that PC's next
+        // export). A failed write was only a console warning, so the import could say "added" with nothing saved. The
+        // events now go in 2,000 at a time instead of one write for all of them, and what was added is read back
+        // from the record afterwards: `unsaved` is how many are not there, `writeError` the browser's reason.
+        const failuresBefore = state.record.stats().failures; const addedIds = []; let sinceFlush = 0;
         const sorted = d.events.filter(isObj).slice().sort((a, b) => num(a.at) - num(b.at));
         for (const e of sorted) {
             if (!e.id || !e.kind || !(num(e.at) > 0)) { out.skipped++; continue; }
@@ -3207,6 +3214,7 @@
             state.record.queue("events", ev); ids.set(ev.id, ev); if (k) nat.add(k); noteTimed(ev);
             if (ev.kind === "consume") addConsume(ev); else if (ev.kind === "damage") state.damage.push(ev); else state.timeline.push(ev);
             out.added++; out.byKind[ev.kind] = (out.byKind[ev.kind] || 0) + 1; state.counts.events++;
+            addedIds.push(ev.id); if (++sinceFlush >= 2000) { sinceFlush = 0; await state.record.flush(); }
         }
         // Meta.
         const metaOf = key => { const r = (Array.isArray(d.meta) ? d.meta : []).find(m => m && m.key === key); return r ? (r.value !== undefined ? r.value : r) : undefined; };
@@ -3218,8 +3226,10 @@
         const cs = metaOf("chatSeen"); if (Array.isArray(cs)) { for (const k of cs) state.chatSeen.add(k); if (state.chatSeen.size > 1200) { const old = [...state.chatSeen].slice(0, state.chatSeen.size - 1200); for (const k of old) state.chatSeen.delete(k); } state.record.queue("meta", { key: "chatSeen", value: [...state.chatSeen] }); }
         state.timeline.sort((a, b) => a.at - b.at); state.timelineRev++;
         await state.record.flush();
+        if (addedIds.length) { const saved = new Set((await state.record.getAll("events")).map(e => e.id)); out.unsaved = addedIds.reduce((n, id) => n + (saved.has(id) ? 0 : 1), 0); }
+        const st = state.record.stats(); if (st.failures > failuresBefore) out.writeError = st.lastError || "write failed";
         state.events = await state.record.getAll("events", "at", null, "prev", 200);
-        emit("note", { text: `Record import ${label || ""} from ${d.device || "another device"}: ${out.added} events added${Object.keys(out.byKind).length ? ` (${Object.entries(out.byKind).map(([k, v]) => `${v} ${k}`).join(", ")})` : ""}, ${out.duplicate} already here, ${out.skipped} record-specific skipped, ${out.conflict} conflicts kept as ours${out.lootLog ? `; ${out.lootLog} loot log sessions` : ""}${out.marketHistory ? `; ${out.marketHistory} market listings` : ""}${out.xp ? `; ${out.xp} XP sessions` : ""}${out.recordStart ? `; record start moved to ${new Date(out.recordStart).toISOString()}` : ""}`, import: out }, "import");
+        emit("note", { text: `Record import ${label || ""} from ${d.device || "another device"}: ${out.added} events added${Object.keys(out.byKind).length ? ` (${Object.entries(out.byKind).map(([k, v]) => `${v} ${k}`).join(", ")})` : ""}, ${out.duplicate} already here, ${out.skipped} record-specific skipped, ${out.conflict} conflicts kept as ours${out.lootLog ? `; ${out.lootLog} loot log sessions` : ""}${out.marketHistory ? `; ${out.marketHistory} market listings` : ""}${out.xp ? `; ${out.xp} XP sessions` : ""}${out.recordStart ? `; record start moved to ${new Date(out.recordStart).toISOString()}` : ""}${out.unsaved || out.writeError ? `; NOT SAVED: ${out.unsaved || 0} events${out.writeError ? ` (${out.writeError})` : ""}` : ""}`, import: out }, "import");
         panel.touch();
         return out;
     }
@@ -5979,7 +5989,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const line = [`${label.trim()} ${value.trim()}`.trim(), ...subs].join(" · "); if (!line) return;
                 e.preventDefault(); toChatInput(line, cardEl);
             });
-            root.querySelector("#mds-record-input").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) importRecordFile(f).then(r => { if (r && r.history) { W.alert(`Imported ${f.name}: market history, ${r.changed} listings new or updated.`); render(); } else if (r) W.alert(`Imported ${f.name}: ${r.added} events added, ${r.duplicate} already here, ${r.skipped} record-specific skipped, ${r.conflict} conflicts kept as ours.`); render(); }, err => { warn("record import failed", err); W.alert("Record import failed: " + (err && err.message || err)); }); });
+            root.querySelector("#mds-record-input").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) importRecordFile(f).then(r => { if (r && r.history) { W.alert(`Imported ${f.name}: market history, ${r.changed} listings new or updated.`); render(); } else if (r) W.alert(`Imported ${f.name}: ${r.added} events added, ${r.duplicate} already here, ${r.skipped} record-specific skipped, ${r.conflict} conflicts kept as ours.${r.unsaved || r.writeError ? `\n\nNOT ALL OF IT WAS SAVED: ${r.unsaved || 0} of the ${r.added} added events are not in the record${r.writeError ? ` (the browser said: ${r.writeError})` : ""}. They show until this page reloads, then they are gone. Import the file again; if it fails again, tell Metz what this says.` : ""}`); render(); }, err => { warn("record import failed", err); W.alert("Record import failed: " + (err && err.message || err)); }); });
             els["mds-review"].addEventListener("click", e => { const b = e.target.closest("button[data-dismiss]"); if (!b) return; const done = Array.isArray(state.meta.reviewDone) ? state.meta.reviewDone : []; if (!done.includes(b.dataset.dismiss)) done.push(b.dataset.dismiss); state.meta.reviewDone = done; state.record && state.record.queue("meta", { key: "reviewDone", value: done }); render(); });
             els["mds-plan-key"].addEventListener("change", e => { plan.key = e.target.value; savePlan(); renderPlan(); });
             els["mds-plan-qty"].addEventListener("input", e => { const v = Math.floor(Number(e.target.value)); plan.qty = e.target.value.trim() === "" || !(v > 0) ? null : Math.min(100000, v); savePlan(); renderPlan(); });
