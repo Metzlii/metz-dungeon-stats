@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.76
+// @version      0.2.77
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.76";
+    const VERSION = "0.2.77";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.7";
+    const BUILD = "2026-12-27.8";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3472,7 +3472,9 @@
         return null;
     }
     function drawCollectAll() {
-        const arrow = document.querySelector('[class*="GamePage_chatExpandCollapseButton__"]'), n = state.ready ? collectableCount() : 0;
+        // 0.2.77: the chat's arrow is its tab strip's own (TabsComponent_expandCollapseButton, the last thing in the strip's
+        // row); the GamePage_chatExpandCollapseButton class 0.2.76 looked for is in the game's style sheet but on no element.
+        const arrow = document.querySelector('[class*="Chat_tabsComponentContainer__"] [class*="TabsComponent_expandCollapseButton__"]'), n = state.ready ? collectableCount() : 0;
         if (!arrow || !arrow.parentNode || !n) { if (collectAll.el && collectAll.el.isConnected && collectAll.el.getAttribute("style") !== "display:none") collectAll.el.setAttribute("style", "display:none"); return; }
         let b = collectAll.el;
         if (!b || !b.isConnected || b.parentNode !== arrow.parentNode) {
@@ -3488,8 +3490,8 @@
         }
         const cls = gameButtonClasses(), name = [cls.button, cls.success, cls.small].filter(Boolean).join(" ");
         if (b.className !== name) b.className = name;
-        // Beside the arrow, which the game holds at the bar's top right (2px down, .375rem in, 2.75rem wide).
-        const look = "position:absolute;top:2px;right:calc(.375rem + 2.75rem + 6px);z-index:1;white-space:nowrap;cursor:pointer;" + (cls.button && cls.success ? "" : "height:1.75rem;padding:0 10px;border:none;border-radius:4px;background:#4caf50;color:#000;font-weight:600;");
+        // In the strip's row (a flex row: the tabs, then the arrow), just before the arrow; the tabs give up the room.
+        const look = "flex:0 0 auto;align-self:center;margin:0 6px;white-space:nowrap;cursor:pointer;" + (cls.button && cls.success ? "" : "height:1.75rem;padding:0 10px;border:none;border-radius:4px;background:#4caf50;color:#000;font-weight:600;");
         if (b.getAttribute("style") !== look) b.setAttribute("style", look);
         let label = ""; const g = gameI18n(); if (g) { try { const v = g.t("marketplacePanel.collectAll", { claimableCount: n }); if (typeof v === "string" && v !== "marketplacePanel.collectAll") label = v; } catch (_e) { label = ""; } }
         if (!label) label = `Collect All (${n})`;
