@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@e4032e11747af5ad35a0a5306e58d5b397f42fea/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@2c3a370da518bf0ad5667ecd52f0fe1cbb23ae21/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -46,7 +46,7 @@
     const VERSION = "0.2.75";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.5";
+    const BUILD = "2026-12-27.6";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5524,7 +5524,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // Column switches, every table: a checkbox per column, grouped by tab in Settings. Keyed by the table (its
         // tbody id) and the column's original index; everything on by default except the Runs table's Seen-by.
         const COLS_KEY = PANEL_KEY + "-cols2";
-        const TABLE_TITLES = { partycons: "Party consumables", restock: "Restock", wavetimes: "Time by wave", changes: "Changes", runs: "Runs", sessions: "Sessions in the game's Loot & XP Log", keys: "Keys", mats: "Materials", loot: "Loot to sell", tokens: "Dungeon tokens", supplies: "Supplies kept for future runs", missing: "Loot no longer held", chests: "Openings", "life-dungeons": "Dungeons", "life-keys": "Key crafts", "xp-skills": "Skills", "xp-days": "Days", "xp-abilities": "Abilities", "life-skills": "Combat skills", "dmg-sessions": "Damage sessions", review: "Review", tbody: "Capture log", plan: "Key crafting" };
+        const TABLE_TITLES = { partycons: "Party consumables", restock: "Restock", wavetimes: "Time by wave", changes: "Changes", runs: "Runs", sessions: "Sessions in the game's Loot & XP Log", keys: "Keys", mats: "Materials", loot: "Loot to sell", tokens: "Dungeon tokens", supplies: "Supplies kept for future runs", missing: "Loot no longer held", chests: "Openings", "life-dungeons": "Dungeons", "life-keys": "Key crafts", "xp-skills": "Skills", "xp-days": "Days", "xp-abilities": "Abilities", "life-skills": "Combat skills", "dmg-sessions": "Damage sessions", review: "Review", tbody: "Capture log", plan: "Key crafting", enemies: "Enemies" };
         const DEFAULT_OFF = { runs: ["Seen by"] };
         let colVis = {};
         try { colVis = JSON.parse(localStorage.getItem(COLS_KEY) || "{}") || {}; } catch (_e) { colVis = {}; }
@@ -5882,9 +5882,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
  <p class="mds-note" id="mds-chestsnote"></p>
 </div>
 <div class="mds-pane" data-pane="enemies" hidden>
- <h4>Enemies</h4>
+ <h4 data-noun="waves">Enemies</h4>
  <div class="mds-bar"><label>Dungeon <select id="mds-enemy-pick"></select></label></div>
- <div class="mds-wrap"><table><thead><tr><th>Wave</th><th title="Runs in which this wave was seen">Times seen</th><th>Monsters</th><th title="Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves">From an earlier table</th></tr></thead><tbody id="mds-enemies"></tbody></table></div>
+ <div class="mds-wrap"><table data-key="enemies"><thead><tr><th>Wave</th><th title="Runs in which this wave was seen">Times seen</th><th>Monsters</th><th title="Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves">From an earlier table</th></tr></thead><tbody id="mds-enemies"></tbody></table></div>
  <p class="mds-note" id="mds-enemynote"></p>
 </div>
 <div class="mds-pane" data-pane="lifetime" hidden>
@@ -6802,11 +6802,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
             const name = m => gameName("monsterNames", "/monsters/" + m, (ref.monsterNames && ref.monsterNames["/monsters/" + m]) || m);
             body.innerHTML = [...by.values()].sort((a, b) => a.w - b.w).map(x => { const own = ownOf(x.w);
-                const mons = Object.entries(x.c).sort((a, b) => b[1] - a[1]).map(([m, c]) => `<span${own.set.has(m) ? "" : ` style="color:#f0a830;font-weight:600" title="${esc(t("Not in this wave's own spawn table"))}"`}>${monsterIcon("/monsters/" + m)}${esc(name(m))} ${fmtInt(c)}</span>`).join(" · ");
-                return `<tr><td>${x.w}</td><td>${fmtInt(x.n)}</td><td class="t" translate="no">${mons}</td><td>${own.fixed || own.idx === 0 ? "–" : `${fmtInt(x.mixed)} (${(100 * x.mixed / x.n).toFixed(1)}%)`}</td></tr>`; }).join("");
+                const mons = Object.entries(x.c).sort((a, b) => b[1] - a[1]).map(([m, c]) => `<span${own.set.has(m) ? "" : ` style="color:#f0a830;font-weight:600" title="${esc(t("Not in this wave's own spawn table"))}"`}>${fmtInt(c)} ${monsterIcon("/monsters/" + m)}${esc(name(m))}</span>`).join(" · ");
+                return `<tr><td>${x.w}</td><td>${fmtInt(x.n)}</td><td class="t" translate="no" style="white-space:normal">${mons}</td><td>${own.fixed || own.idx === 0 ? "–" : `${fmtInt(x.mixed)} (${(100 * x.mixed / x.n).toFixed(1)}%)`}</td></tr>`; }).join("");
             const since = runs.length ? Math.min(...runs.map(e => num(e.at))) : 0;
             note.setAttribute("translate", "no");
-            note.textContent = [t("{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.", { place: gameName("actionNames", zone, dg.name), n: fmtInt(runs.length), date: fmtTime(since) }),
+            note.textContent = [t("{place}: {n} runs since {date}.", { place: gameName("actionNames", zone, dg.name), n: fmtInt(runs.length), date: fmtTime(since) }),
                 ...[...ver.entries()].filter(([, v]) => v.past > 0).map(([g, v]) => t("Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).", { version: g, a: fmtInt(v.mixed), b: fmtInt(v.past), p: (100 * v.mixed / v.past).toFixed(1) }))].join(" ");
             const pane = body.closest(".mds-pane"); if (pane) localize(pane);
         }
