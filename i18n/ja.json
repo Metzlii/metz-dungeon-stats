@@ -688,6 +688,6 @@
  "Reading the record…": "記録を読み込み中…",
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "ダンジョンの周回はまだ記録されていません。各周回のウェーブはバージョン 0.2.75 から保存されます。",
  "Not in this wave's own spawn table": "このウェーブ自身の出現テーブルにいません",
- "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}： {date} からの {n} 周回（各周回は 1 回だけ集計）。印の付いたモンスターはゲームデータ上そのウェーブの出現テーブルにいません。そのウェーブは前の区間のテーブルから抽選されました。",
+ "{place}: {n} runs since {date}.": "{place}：{date} からの {n} 周回。",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "ゲーム {version}： 最初の区間より後の {b} ウェーブのうち {a} ウェーブに前の区間のテーブルのモンスターが出ました（{p}%）。"
 }

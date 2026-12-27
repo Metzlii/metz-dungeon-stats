@@ -688,6 +688,6 @@
  "Reading the record…": "Leyendo el registro…",
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "Aún no hay ninguna vuelta de mazmorra registrada. Las oleadas de cada vuelta se guardan desde la versión 0.2.75.",
  "Not in this wave's own spawn table": "No está en la tabla de aparición de esta oleada",
- "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}: {n} vueltas desde {date}, cada una contada una vez. Un monstruo marcado no está en la tabla de aparición de su oleada en los datos del juego: la oleada salió de la tabla de un tramo anterior de oleadas.",
+ "{place}: {n} runs since {date}.": "{place}: {n} vueltas desde {date}.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Juego {version}: {a} de {b} oleadas pasado el primer tramo tuvieron un monstruo de una tabla anterior ({p}%)."
 }

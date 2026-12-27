@@ -688,6 +688,6 @@
  "Reading the record…",
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.",
  "Not in this wave's own spawn table",
- "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.",
+ "{place}: {n} runs since {date}.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%)."
 ]

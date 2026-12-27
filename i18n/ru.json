@@ -688,6 +688,6 @@
  "Reading the record…": "Чтение записи…",
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "Пока не записано ни одного забега в подземелье. Волны каждого забега сохраняются начиная с версии 0.2.75.",
  "Not in this wave's own spawn table": "Нет в таблице появления этой волны",
- "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}: {n} забегов с {date}, каждый учтён один раз. Отмеченного монстра нет в таблице появления его волны в данных игры: волна взята из таблицы более раннего отрезка волн.",
+ "{place}: {n} runs since {date}.": "{place}: {n} забегов с {date}.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Игра {version}: в {a} из {b} волн после первого отрезка был монстр из более ранней таблицы ({p}%)."
 }

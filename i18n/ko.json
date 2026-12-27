@@ -688,6 +688,6 @@
  "Reading the record…": "기록 읽는 중…",
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "아직 기록된 던전 런이 없습니다. 각 런의 웨이브는 0.2.75 버전부터 저장됩니다.",
  "Not in this wave's own spawn table": "이 웨이브의 출현 테이블에 없음",
- "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}: {date}부터 {n}런, 런마다 한 번만 집계. 표시된 몬스터는 게임 데이터에서 해당 웨이브의 출현 테이블에 없습니다. 그 웨이브는 이전 웨이브 구간의 테이블에서 뽑혔습니다.",
+ "{place}: {n} runs since {date}.": "{place}: {date}부터 {n}런.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "게임 {version}: 첫 구간 이후 {b}개 웨이브 중 {a}개에 이전 구간 테이블의 몬스터가 나왔습니다({p}%)."
 }

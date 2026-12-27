@@ -688,6 +688,6 @@
  "Reading the record…": "正在读取记录…",
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "尚未记录任何地下城轮次。每轮的波次从 0.2.75 版本起保存。",
  "Not in this wave's own spawn table": "不在这一波自身的刷怪表中",
- "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}：自 {date} 起 {n} 轮，每轮只计一次。带标记的怪物在游戏数据中不属于该波次的刷怪表：这一波是从更早一段波次的表中抽取的。",
+ "{place}: {n} runs since {date}.": "{place}：自 {date} 起 {n} 轮。",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "游戏 {version}：第一段之后的 {b} 波中有 {a} 波出现了更早的表中的怪物（{p}%）。"
 }

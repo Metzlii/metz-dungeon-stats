@@ -688,6 +688,6 @@
  "Reading the record…": "Lecture du registre…",
  "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "Aucun passage de donjon enregistré pour l'instant. Les vagues de chaque passage sont conservées à partir de la version 0.2.75.",
  "Not in this wave's own spawn table": "Absent de la table d'apparition de cette vague",
- "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place} : {n} passages depuis le {date}, chacun compté une fois. Un monstre marqué n'est pas dans la table d'apparition de sa vague dans les données du jeu : la vague a été tirée de la table d'une tranche de vagues antérieure.",
+ "{place}: {n} runs since {date}.": "{place} : {n} passages depuis le {date}.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Jeu {version} : {a} des {b} vagues après la première tranche contenaient un monstre d'une table antérieure ({p} %)."
 }
