@@ -679,5 +679,15 @@
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.",
  "View weights",
  "Every modifier's worth at each grade on these weights",
- "avg {a}"
+ "avg {a}",
+ "Enemies",
+ "Times seen",
+ "Runs in which this wave was seen",
+ "From an earlier table",
+ "Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves",
+ "Reading the record…",
+ "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.",
+ "Not in this wave's own spawn table",
+ "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.",
+ "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%)."
 ]

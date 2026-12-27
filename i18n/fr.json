@@ -679,5 +679,15 @@
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Ouvre cet unique objet dans le marché du jeu, et son prix tel que le jeu l'affiche est utilisé à la place de celui du flux. Chaque clic ouvre un objet, les plus grosses sommes d'abord ; rien n'est acheté ni vendu. Maj+clic passe un objet.",
  "View weights": "Voir les poids",
  "Every modifier's worth at each grade on these weights": "La valeur de chaque modificateur à chaque grade avec ces poids",
- "avg {a}": "moy. {a}"
+ "avg {a}": "moy. {a}",
+ "Enemies": "Ennemis",
+ "Times seen": "Fois vue",
+ "Runs in which this wave was seen": "Passages où cette vague a été vue",
+ "From an earlier table": "D'une table antérieure",
+ "Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves": "Nombre de fois où cette vague contenait un monstre absent de sa propre table d'apparition, présent seulement dans la table d'une tranche de vagues antérieure",
+ "Reading the record…": "Lecture du registre…",
+ "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "Aucun passage de donjon enregistré pour l'instant. Les vagues de chaque passage sont conservées à partir de la version 0.2.75.",
+ "Not in this wave's own spawn table": "Absent de la table d'apparition de cette vague",
+ "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place} : {n} passages depuis le {date}, chacun compté une fois. Un monstre marqué n'est pas dans la table d'apparition de sa vague dans les données du jeu : la vague a été tirée de la table d'une tranche de vagues antérieure.",
+ "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Jeu {version} : {a} des {b} vagues après la première tranche contenaient un monstre d'une table antérieure ({p} %)."
 }

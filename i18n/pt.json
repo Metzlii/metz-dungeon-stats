@@ -679,5 +679,15 @@
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Abre este único item no mercado do jogo, e o preço como o jogo mostra é usado no lugar do preço do feed. Cada clique é um item, os de mais moedas primeiro; nada é comprado nem vendido. Shift+clique pula um item.",
  "View weights": "Ver pesos",
  "Every modifier's worth at each grade on these weights": "O valor de cada modificador em cada grau com estes pesos",
- "avg {a}": "média {a}"
+ "avg {a}": "média {a}",
+ "Enemies": "Inimigos",
+ "Times seen": "Vezes vista",
+ "Runs in which this wave was seen": "Runs em que esta vaga foi vista",
+ "From an earlier table": "De uma tabela anterior",
+ "Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves": "Vezes em que esta vaga teve um monstro que não está na sua própria tabela de aparição, só na tabela de um trecho anterior de vagas",
+ "Reading the record…": "Lendo o registro…",
+ "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "Nenhuma run de masmorra registrada ainda. As vagas de cada run são guardadas a partir da versão 0.2.75.",
+ "Not in this wave's own spawn table": "Não está na tabela de aparição desta vaga",
+ "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}: {n} runs desde {date}, cada uma contada uma vez. Um monstro marcado não está na tabela de aparição da sua vaga nos dados do jogo: a vaga saiu da tabela de um trecho anterior de vagas.",
+ "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Jogo {version}: {a} de {b} vagas depois do primeiro trecho tiveram um monstro de uma tabela anterior ({p}%)."
 }

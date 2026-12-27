@@ -679,5 +679,15 @@
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "이 아이템 하나를 게임 마켓에서 열고, 게임이 보여 주는 가격을 피드 가격 대신 사용합니다. 클릭 한 번에 아이템 하나, 코인이 많은 순서입니다. 아무것도 사거나 팔지 않습니다. Shift+클릭으로 아이템을 건너뜁니다.",
  "View weights": "가중치 보기",
  "Every modifier's worth at each grade on these weights": "이 가중치에서 각 수식어의 등급별 가치",
- "avg {a}": "평균 {a}"
+ "avg {a}": "평균 {a}",
+ "Enemies": "적",
+ "Times seen": "확인 횟수",
+ "Runs in which this wave was seen": "이 웨이브가 확인된 런 수",
+ "From an earlier table": "이전 구간 테이블에서",
+ "Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves": "이 웨이브에 자체 출현 테이블에는 없고 이전 웨이브 구간의 테이블에만 있는 몬스터가 나온 횟수",
+ "Reading the record…": "기록 읽는 중…",
+ "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "아직 기록된 던전 런이 없습니다. 각 런의 웨이브는 0.2.75 버전부터 저장됩니다.",
+ "Not in this wave's own spawn table": "이 웨이브의 출현 테이블에 없음",
+ "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}: {date}부터 {n}런, 런마다 한 번만 집계. 표시된 몬스터는 게임 데이터에서 해당 웨이브의 출현 테이블에 없습니다. 그 웨이브는 이전 웨이브 구간의 테이블에서 뽑혔습니다.",
+ "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "게임 {version}: 첫 구간 이후 {b}개 웨이브 중 {a}개에 이전 구간 테이블의 몬스터가 나왔습니다({p}%)."
 }

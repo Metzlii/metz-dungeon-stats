@@ -679,5 +679,15 @@
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Abre este único objeto en el mercado del juego, y su precio tal como lo muestra el juego se usa en lugar del del feed. Cada clic es un objeto, primero los de más monedas; no se compra ni se vende nada. Mayús+clic salta un objeto.",
  "View weights": "Ver pesos",
  "Every modifier's worth at each grade on these weights": "El valor de cada modificador en cada grado con estos pesos",
- "avg {a}": "prom. {a}"
+ "avg {a}": "prom. {a}",
+ "Enemies": "Enemigos",
+ "Times seen": "Veces vista",
+ "Runs in which this wave was seen": "Vueltas en las que se vio esta oleada",
+ "From an earlier table": "De una tabla anterior",
+ "Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves": "Veces que esta oleada tuvo un monstruo que no está en su propia tabla de aparición, solo en la tabla de un tramo anterior de oleadas",
+ "Reading the record…": "Leyendo el registro…",
+ "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "Aún no hay ninguna vuelta de mazmorra registrada. Las oleadas de cada vuelta se guardan desde la versión 0.2.75.",
+ "Not in this wave's own spawn table": "No está en la tabla de aparición de esta oleada",
+ "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}: {n} vueltas desde {date}, cada una contada una vez. Un monstruo marcado no está en la tabla de aparición de su oleada en los datos del juego: la oleada salió de la tabla de un tramo anterior de oleadas.",
+ "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Juego {version}: {a} de {b} oleadas pasado el primer tramo tuvieron un monstruo de una tabla anterior ({p}%)."
 }

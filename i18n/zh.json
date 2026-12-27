@@ -679,5 +679,15 @@
  "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "在游戏市场中打开这一个物品，并用游戏显示的价格代替价格数据中的价格。每次点击一个物品，金币最多的优先；不会买卖任何东西。Shift+点击可跳过一个物品。",
  "View weights": "查看权重",
  "Every modifier's worth at each grade on these weights": "按这些权重，每个词条在各等级的价值",
- "avg {a}": "平均 {a}"
+ "avg {a}": "平均 {a}",
+ "Enemies": "敌人",
+ "Times seen": "出现次数",
+ "Runs in which this wave was seen": "见到这一波的轮次数",
+ "From an earlier table": "来自更早的表",
+ "Times this wave held a monster that is not in its own spawn table, only in the table of an earlier stretch of waves": "这一波出现了不在其自身刷怪表中、只在更早一段波次的表中的怪物的次数",
+ "Reading the record…": "正在读取记录…",
+ "No dungeon run recorded yet. Each run's waves are kept from version 0.2.75 on.": "尚未记录任何地下城轮次。每轮的波次从 0.2.75 版本起保存。",
+ "Not in this wave's own spawn table": "不在这一波自身的刷怪表中",
+ "{place}: {n} runs since {date}, each counted once. A marked monster is not in its wave's own spawn table in the game data: the wave was drawn from the table of an earlier stretch of waves.": "{place}：自 {date} 起 {n} 轮，每轮只计一次。带标记的怪物在游戏数据中不属于该波次的刷怪表：这一波是从更早一段波次的表中抽取的。",
+ "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "游戏 {version}：第一段之后的 {b} 波中有 {a} 波出现了更早的表中的怪物（{p}%）。"
 }
