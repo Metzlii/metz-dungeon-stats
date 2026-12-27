@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.14
+// @version      0.8.15
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,11 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.15 (2026-12-27), enhancers: a profile window has an "Enhancing sim" button that sends that player to the
+// simulator's Enhancing tab (level, tool, gear, house, shrines, achievements, belt and talismans, as far as the
+// profile shows them; nothing is sent to the game). An export also carries what an enhancer's setup needs and
+// was missing: your enhancing teas, the community buffs, the skilling shrines, and every enhancing piece you own
+// (tools, charms, Explorer's Gloves, the pouch).
 // 0.8.7 (2026-12-25), the patch's achievements: a copy left out the seven achievements the patch added to Elite and
 // Champion, so the simulator showed Elite 16 of 19 and Champion 16 of 20 for a player who has them all and applied
 // neither tier's buff. A copy now sends every achievement outside Beginner and Adept.
@@ -448,8 +453,36 @@
     // Worn or not, only combat gear: the worn skilling tools are gear too, and just as useless to a combat sim.
     const keepItem = (item) => item && item.itemHrid && EQUIPPABLE.has(item.itemHrid);
     // The enhancing-speed pieces (every item with enhancingSpeed or skillingSpeed in init_client_data, 2026-09-19).
+    // 0.8.15: every piece with an enhancing or skilling stat (init_client_data, 2026-12-27): the tools, the charms,
+    // Explorer's Gloves and the pouch joined the seven speed pieces.
     const SPEED_GEAR = new Set(["chance_cape", "chance_cape_refined", "enchanted_gloves", "enhancers_bottoms", "enhancers_top",
-        "necklace_of_speed", "philosophers_necklace"].map(s => `/items/${s}`));
+        "necklace_of_speed", "philosophers_necklace", "necklace_of_wisdom", "explorers_gloves", "explorers_gloves_refined", "guzzling_pouch",
+        "trainee_enhancing_charm", "basic_enhancing_charm", "advanced_enhancing_charm", "expert_enhancing_charm", "master_enhancing_charm", "grandmaster_enhancing_charm",
+        "cheese_enhancer", "verdant_enhancer", "azure_enhancer", "burble_enhancer", "crimson_enhancer", "rainbow_enhancer", "holy_enhancer", "celestial_enhancer"].map(s => `/items/${s}`));
+    // What an enhancer's setup needs beyond gear (0.8.15). Your own, from the game's messages: the drinks in the
+    // Enhancing slots and your skilling shrines. The community buffs are the same for every player on the server.
+    const ownEnhancing = { drinks: null, community: null, shrines: null };
+    const shrineLevels = (map) => { if (!map || typeof map !== "object") return null; const lv = (k) => { const v = map[`/guild_buffs/${k}_skilling`]; return Number(v && typeof v === "object" ? v.level : v) || 0; }; return { tempo: lv("tempo"), scholar: lv("scholar") }; };
+    function noteEnhancing(msg) {
+        if (!msg || typeof msg !== "object") return;
+        if (msg.actionTypeDrinkSlotsMap && typeof msg.actionTypeDrinkSlotsMap === "object") {
+            const slots = msg.actionTypeDrinkSlotsMap["/action_types/enhancing"];
+            ownEnhancing.drinks = (Array.isArray(slots) ? slots : []).filter(x => x && x.itemHrid).map(x => x.itemHrid);
+        }
+        if (Array.isArray(msg.communityBuffs)) {
+            const now = Date.now(), level = (kind) => { const b = msg.communityBuffs.find(x => x && x.hrid === `/community_buff_types/${kind}`); return b && !(b.expireTime && Date.parse(b.expireTime) < now) ? Number(b.level) || 0 : 0; };
+            ownEnhancing.community = { enhancingSpeed: level("enhancing_speed"), experience: level("experience") };
+        }
+        if (msg.characterGuildBuffMap && typeof msg.characterGuildBuffMap === "object") ownEnhancing.shrines = shrineLevels(msg.characterGuildBuffMap);
+    }
+    /** The `skilling.enhancing` block of one export entry: `own` adds what only your own game shows. */
+    function enhancingBlock(base, own) {
+        const out = { ...(base || {}) };
+        if (ownEnhancing.community) out.communityBuffs = { ...ownEnhancing.community };
+        if (own && ownEnhancing.drinks) out.drinks = ownEnhancing.drinks.slice();
+        if (own && ownEnhancing.shrines) out.shrines = { ...ownEnhancing.shrines };
+        return Object.keys(out).length ? out : null;
+    }
     const SKILLING_LEVELS = { "/skills/enhancing": "enhancingLevel", "/skills/alchemy": "alchemyLevel" };
     const TOOL_LOCATIONS = { "/item_locations/enhancing_tool": "enhancingTool", "/item_locations/alchemy_tool": "alchemyTool" };
     const gearRow = (item) => ({ itemHrid: item.itemHrid, enhancementLevel: Number(item.enhancementLevel) || 0 });
@@ -813,6 +846,7 @@
             if (field) skilling[field] = gearRow(item);
         }
         skilling.speedGear = bestSpeedGear(worn);
+        { const shrines = shrineLevels(c.guildBuffLevelMap); if (shrines) skilling.enhancing = { shrines }; }
         built.skilling = skilling;
         const totalLevel = totalLevelOf(c.characterSkills);
         if (totalLevel) built.totalLevel = totalLevel;
@@ -1595,7 +1629,7 @@
         try { gmSet(PATCH_LIVE_KEY, { at: new Date().toISOString() }); } catch (_e) { /* the page's own check still runs */ }
     }
 
-    const WANTED = ['"profile_shared"', '"loadout_shared"', '"party_updated"', '"init_character_data"', '"items_updated"', '"abilities_updated"', '"loadouts_updated"', '"action_completed"', '"new_battle"', '"talismans_updated"', '"market_item_order_books_updated"'];
+    const WANTED = ['"profile_shared"', '"loadout_shared"', '"party_updated"', '"init_character_data"', '"items_updated"', '"abilities_updated"', '"loadouts_updated"', '"action_completed"', '"new_battle"', '"talismans_updated"', '"market_item_order_books_updated"', '"action_type_consumable_slots_updated"', '"community_buffs_updated"', '"guild_buffs_updated"'];
     function onRaw(data) {
         if (typeof data !== "string") return;
         // The battle's own stream, several messages a second: only noted, never parsed.
@@ -1613,13 +1647,15 @@
         // The XP rate keeps its own books and must never stop the export's own handling below.
         try { handleXpMessage(message, at, wall); } catch (_e) { /* the display is best-effort */ }
         if (message.type === "new_battle") captureBattle(message);
-        else if (message.type === "profile_shared") record(message.profile);
-        else if (message.type === "loadout_shared") recordGroupLoadout(message.loadout);
+        else if (message.type === "profile_shared") { lastProfile = message.profile || null; profileShown = true; record(message.profile); }
+        else if (message.type === "loadout_shared") { profileShown = false; recordGroupLoadout(message.loadout); }
+        else if (message.type === "action_type_consumable_slots_updated" || message.type === "community_buffs_updated" || message.type === "guild_buffs_updated") noteEnhancing(message);
         else if (message.type === "init_character_data") {
             ownCharacterId = (message.character && message.character.id) ?? ownCharacterId;
             testTalismans.login = talismanBits(message);
             notePatch(message.characterTalismans, message.characterItems);
             if (Array.isArray(message.characterTalismans)) talismanHelper.advisor.setAll(message.characterTalismans);
+            noteEnhancing(message);
             captureOwned(message); captureLoadouts(message); capturePartyInfo(message.partyInfo);
         }
         else if (message.type === "party_updated") { if ("partyInfo" in message) capturePartyInfo(message.partyInfo); }
@@ -1832,6 +1868,7 @@
                 const s = { ...(out.skilling || { enhancingLevel: null, alchemyLevel: null, enhancingTool: null, alchemyTool: null, speedGear: [] }) };
                 for (const [field, level] of Object.entries(owned.levels || {})) if (s[field] == null) s[field] = level;
                 s.speedGear = bestSpeedGear([...(s.speedGear || []), ...Object.values(owned.speed || {})]);
+                { const e = enhancingBlock(s.enhancing, true); if (e) s.enhancing = e; }
                 out.skilling = s;
                 if (owned.totalLevel) out.totalLevel = owned.totalLevel;
                 if (!out.achievements && owned.achievements) out.achievements = owned.achievements;
@@ -1858,8 +1895,58 @@
             }
             const achievements = combatAchievements(out.achievements);
             if (achievements) out.achievements = achievements; else delete out.achievements;
+            if (out.skilling && !(mine && out.name === owned.name)) { const e = enhancingBlock(out.skilling.enhancing, false); if (e) out.skilling = { ...out.skilling, enhancing: e }; }
             return out;
         });
+    }
+    // ---- A profile -> the simulator's Enhancing tab (0.8.15) ----
+    // The last profile the game showed is held in memory only; the button in its window hands that one player to the
+    // simulator's page through the script manager's store. Reads the page, sends nothing to the game.
+    const ENHANCER_KEY = "mwi-party-export.enhancer";
+    let lastProfile = null, profileShown = false;
+    function enhancerRecord() {
+        if (!lastProfile) return null;
+        const built = toExport(lastProfile);
+        if (!built) return null;
+        const full = team().find(x => x.name === built.name);
+        if (full) return full;
+        if (built.skilling) { const e = enhancingBlock(built.skilling.enhancing, false); if (e) built.skilling.enhancing = e; }
+        return built;
+    }
+    function drawEnhancerButton() {
+        const header = document.querySelector('[class*="SharableProfile_header__"]');
+        const had = document.getElementById("mwi-party-export-enhancer");
+        if (!header || !profileShown || !lastProfile) { if (had && (!header || !header.contains(had))) had.remove(); return; }
+        if (had && header.contains(had)) return;
+        if (had) had.remove();
+        const btn = document.createElement("button");
+        btn.id = "mwi-party-export-enhancer"; btn.type = "button"; btn.textContent = "Enhancing sim";
+        btn.title = "Send this player to the Metz simulator's Enhancing tab: level, tool, gear, house, shrines, belt and talismans, as far as this profile shows them";
+        // The game's own button look, copied from a button on the page; a plain fallback when none is drawn yet.
+        const native = document.querySelector('button[class*="Button_button__"]');
+        const cls = native ? [...native.classList].filter(c => /^Button_(button|small)__/.test(c)).join(" ") : "";
+        if (cls) btn.className = cls; else btn.style.cssText = "padding:2px 10px;border-radius:4px;border:1px solid rgba(255,255,255,.35);background:#4357af;color:#fff;cursor:pointer;font:inherit;font-size:13px";
+        btn.style.marginLeft = "10px"; btn.style.verticalAlign = "middle";
+        btn.addEventListener("click", (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            const rec = enhancerRecord();
+            if (!rec) { btn.textContent = "Nothing to send"; return; }
+            gmSet(ENHANCER_KEY, { schema: "metz-enhancer/1", from: "mwi-party-export", at: new Date().toISOString(), character: rec });
+            btn.textContent = "Sent: open the Enhancing tab";
+            setTimeout(() => { if (btn.isConnected) btn.textContent = "Enhancing sim"; }, 2500);
+        });
+        header.appendChild(btn);
+    }
+    function startEnhancerSite() {
+        const pull = (() => { let seen = ""; return () => gmGet(ENHANCER_KEY).then(p => {
+            const at = (p && p.at) || ""; if (!at || at === seen || !document.body) return; seen = at;
+            let node = document.getElementById("game-enhancer-to-site");
+            if (!node) { node = document.createElement("script"); node.type = "application/json"; node.id = "game-enhancer-to-site"; document.body.appendChild(node); }
+            node.textContent = JSON.stringify(p); document.dispatchEvent(new CustomEvent("game-enhancer-to-site"));
+        }, () => {}); })();
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pull); else pull();
+        try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(ENHANCER_KEY, () => { pull(); }); } catch (_e) { /* not offered */ }
+        setInterval(() => { if (!document.hidden) pull(); }, 3000);
     }
     function teamJson() { return JSON.stringify(team(), null, 1); }
 
@@ -4939,7 +5026,7 @@
         tell();
         try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(PATCH_LIVE_KEY, () => { tell(); }); } catch (_e) { /* not offered */ }
     }
-    if (onSimulatorPage()) { tellSitePatch(); talismanHelper.startSite(); livePrices.startSite(); siteMode(); return; }
+    if (onSimulatorPage()) { tellSitePatch(); talismanHelper.startSite(); livePrices.startSite(); startEnhancerSite(); siteMode(); return; }
     hookConstructor();
     hookPrototype();
     hookMessageData();
@@ -4956,6 +5043,7 @@
     readSimLoadouts().then(renderSim);
     talismanHelper.startGame();
     livePrices.startGame();
+    setInterval(() => { try { if (!document.hidden) drawEnhancerButton(); } catch (_e) { /* never break the page */ } }, 400);
     setInterval(() => { readSimLoadouts().then(renderSim); }, 10000);
     // The game redraws the battle window between waves and when the tab is reopened; a slow tick puts the XP lines back.
     setInterval(() => { try { renderXpRates(); } catch (_e) { /* never break the page */ } }, 2000);
