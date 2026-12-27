@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@2894f2d13d9c676349b0f249a76ad612d437ce37/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@5d40bc615044e79a8e427a0c035d9a17c97746af/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -4958,6 +4958,35 @@
             r.qty += n(s.qty); r.gross += n(s.gross); r.tax += taxPaid; r.net += net;
             const b = r.loot ? sold.loot : sold.other; b.qty += n(s.qty); b.gross += n(s.gross); b.tax += taxPaid; b.net += net;
         }
+        // Which chest each sale came from (0.2.71; operator, 2026-12-26: "Items are supposed to be being recorded from each
+        // chest opening, and we are timestamping sales. So there's no reason we can't assign alll drops to the dungeon it
+        // came from"). Every opening puts its items in stock under the dungeon chest it was; a container out of a chest
+        // (Large Treasure Chest) and a token redeemed carry that chest on to what they give; a sale takes the oldest
+        // stock of its item first. A sale with no recorded opening behind it (held before the record) is under "".
+        // One opening of several containers that came from two dungeons gives one list of items: that list is split by
+        // how many of the containers came from each.
+        const soldByChest = {};
+        {
+            const lots = {};
+            const put = (item, src, qty, bid) => { if (qty > 0) (lots[item] = lots[item] || []).push({ src, qty, bid }); };
+            const take = (item, qty) => { const out = [], q = lots[item] || []; while (qty > 1e-9 && q.length) { const l = q[0], t = Math.min(l.qty, qty); out.push({ src: l.src, qty: t, bid: l.bid }); l.qty -= t; qty -= t; if (l.qty <= 1e-9) q.shift(); } if (qty > 1e-9) out.push({ src: null, qty, bid: null }); return out; };
+            const evs = [...opens.map(o => [n(o.at), 0, o]), ...redeems.map(r => [n(r.at), 1, r]), ...sells.map(x => [n(x.at), 2, x])].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+            for (const [, k, e] of evs) {
+                if (k === 0) {
+                    const cnt = n(e.count) || 1, dungeon = X.isDungeonChest ? X.isDungeonChest(e.chest) : X.isChest(e.chest);
+                    if (!dungeon && !(X.isDungeonLoot && X.isDungeonLoot(e.chest))) continue;
+                    const srcs = dungeon ? [{ src: e.chest, qty: cnt }] : take(e.chest, cnt);
+                    for (const g of (e.gains || [])) { if (g.item === "/items/coin" || g.counted || X.isCounted(g.item)) continue; for (const c of srcs) put(g.item, c.src, n(g.qty) * c.qty / cnt, n(g.bid) > 0 ? g.bid : null); }
+                } else if (k === 1) {
+                    const tot = n(e.qty); if (!(tot > 0)) continue;
+                    for (const u of take(e.token, tot)) put(e.item, u.src, n(e.itemQty) * u.qty / tot, n(e.bid) > 0 ? e.bid : null);
+                } else {
+                    const q = n(e.qty); if (!(q > 0) || !lootItems.has(e.item)) continue;
+                    const { tax: taxPaid, net } = saleTax(e);
+                    for (const u of take(e.item, q)) { const part = u.qty / q, b = bump(soldByChest, u.src || "", () => ({ qty: 0, gross: 0, tax: 0, net: 0, below: 0, unpriced: 0 })); b.qty += u.qty; b.gross += n(e.gross) * part; b.tax += taxPaid * part; b.net += net * part; if (u.bid != null) b.below += u.qty * u.bid - n(e.gross) * part; else b.unpriced += u.qty; }
+                }
+            }
+        }
         // Used in runs, at ledger cost: entry keys (live clears carry the lot cost; offline and older clears fall back
         // to the craft average, then the ask), chest keys at the opening, consumables (live uses plus offline deltas).
         const keysUsed = {};
@@ -5071,15 +5100,14 @@
         for (const item of consNames) { const u = consUsed[item] || { qty: 0, cost: 0, unknown: 0, offline: 0 }; consumables[item] = { used: u.qty, usedCost: u.cost + (u.craftCost || 0), unknown: u.unknown, offline: u.offline, crafting: u.craftQty || 0, held: X.held(item), avg: X.avgOf(item), bought: buyBy[item] ? buyBy[item].qty : 0 }; }
         const keptRows = Object.entries(keptBy).filter(([, q]) => q > 0).map(([item, qty]) => ({ item, qty, held: X.held(item), bidNow: X.bidOf(item) }));
         const net = sold.loot.net + loot.coins - used.total;
-        return { tax, spent, loot, sold, sellBy, used, net, heldLoot, holdoverLoot, missingLoot, reviewRows, belowBid, rows, tokens, chests: chestBy, keys, materials, consumables, kept: keptRows, counts: { buys: buys.length, sells: sells.length, crafts: crafts.length, opens: opens.length, redeems: redeems.length, dropped: events.filter(dup).length } };
+        return { tax, spent, loot, sold, sellBy, soldByChest, used, net, heldLoot, holdoverLoot, missingLoot, reviewRows, belowBid, rows, tokens, chests: chestBy, keys, materials, consumables, kept: keptRows, counts: { buys: buys.length, sells: sells.length, crafts: crafts.length, opens: opens.length, redeems: redeems.length, dropped: events.filter(dup).length } };
     }
     // One dungeon's share of the money (the Overview follows the dungeon in progress since 0.2.68). A key and a chest
     // belong to one dungeon by item, so keys used and loot at open are exact for the dungeon; neither records a tier,
     // so this is the dungeon at every tier. A container that came out of chests (Large Treasure Chest) is shared by
-    // how many of them each chest type gave. Loot sold is shared the same way (0.2.71; operator, 2026-12-26: "The economy
-    // cards dont make sense when things are mixed"): a sale records no chest, so each loot item's sales, tax, held and
-    // no-longer-held value go to this dungeon by the share of that item its chests gave, directly or through a
-    // container they gave. An item only this dungeon drops is exact; one several dungeons drop is an estimate.
+    // how many of them each chest type gave. Loot sold (0.2.71; operator, 2026-12-26: "The economy cards dont make sense
+    // when things are mixed") is what deriveMoney matched to this dungeon's chests, sale by sale (M.soldByChest). Held
+    // and no-longer-held value are still each item's figure by the share of it this dungeon's chests gave.
     //   M: deriveMoney()'s result. D: { entryKey, chests: [chest items], chestKeys: [key items], consumed: Map(item ->
     //   {cost}) of what this dungeon's runs used, offlineCost: consumables used offline in it, unsplit: consumables
     //   used offline that no single dungeon's runs account for }.
@@ -5105,11 +5133,10 @@
         const sold = { qty: 0, gross: 0, tax: 0, net: 0 }, belowBid = { value: 0, unpriced: 0 }, share = {}; let heldLoot = 0, missingLoot = 0;
         for (const r of M.rows) { if (!(r.fromChests > 0)) continue;
             const q = Object.entries(r.byChest || {}).reduce((t, [c, v]) => t + n(v) * (chests.has(c) ? 1 : n(contShare[c])), 0), sh = Math.min(1, q / r.fromChests); if (!(sh > 0)) continue;
-            share[r.item] = sh; sold.qty += sh * n(r.sold); sold.net += sh * n(r.soldNet); sold.tax += sh * n(r.soldTax);
-            if (r.belowBid != null) belowBid.value += sh * r.belowBid; else if (n(r.sold) > 0) belowBid.unpriced += sh * n(r.sold);
+            share[r.item] = sh;
             if (r.kind === "loot") heldLoot += sh * n(r.heldValue);
             if (r.kind === "loot" || r.kind === "container") missingLoot += sh * n(r.missingValue); }
-        sold.gross = sold.net + sold.tax;
+        for (const c of chests) { const b = (M.soldByChest || {})[c]; if (!b) continue; sold.qty += n(b.qty); sold.gross += n(b.gross); sold.tax += n(b.tax); sold.net += n(b.net); belowBid.value += n(b.below); belowBid.unpriced += n(b.unpriced); }
         const spent = { entryKeys, chestKeys, consumables, total: entryKeys + chestKeys + consumables, unsplit: n(D.unsplit) };
         return { spent, loot: { atOpen: value, coins, opened, nestedOpened: Math.round(nestedOpened), tokens: { value: tokens }, droppedKeys: {} }, gained, share, sold, belowBid, heldLoot, missingLoot, net: sold.net + coins - spent.total };
     }
@@ -5651,29 +5678,33 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // has every dungeon already): the dungeon in the action queue, else the last one run. Every tier of it counts
         // together since 0.2.71 (operator, 2026-12-26: "Let's make it irrespective of tiers. So Any D5 (T0-T2)
         // adds/averages together"): the money cards cannot be split by tier, and one tier's runs beside every tier's
-        // money did not read as one record.
+        // money did not read as one record. The tier in progress comes along for the two cards that are about speed
+        // (operator, 2026-12-26: "can we make average run follow the tier in progress? And XP/hr"); null when the last
+        // run's tier is not known.
         function overviewScope() {
-            const a = currentDungeonAction(); if (a) return { zone: a.actionHrid };
+            const a = currentDungeonAction(); if (a) return { zone: a.actionHrid, tier: num(a.difficultyTier) };
             const runs = getDerived().runs;
-            for (let i = runs.length - 1; i >= 0; i--) if (ref.dungeons[runs[i].zone]) return { zone: runs[i].zone };
+            for (let i = runs.length - 1; i >= 0; i--) { const r = runs[i]; if (!ref.dungeons[r.zone]) continue; const tr = r.tier != null ? r.tier : sessionTier(r.startAt, r.zone); return { zone: r.zone, tier: tr != null ? num(tr) : null }; }
             return null;
         }
-        let derivedSc = null, derivedScKey = "", derivedScAt = 0, gameSc = null, gameScKey = "";
+        // Two views are kept at once (the dungeon, and the dungeon at the tier in progress), one slot each.
+        const derivedSc = {}, gameSc = {};
         function getDerivedFor(scope) {
             if (!scope) return getDerived();
-            const key = `${scope.zone}|${scope.tier}|${state.timelineRev}|${state.lootLogRev}`;
-            if (!derivedSc || derivedScKey !== key || Date.now() - derivedScAt > 30000) { derivedSc = perfTime("run summary, one dungeon (derive)", () => derive(state.timeline, serverNow(), { ...deriveCfg(), scope, tierAt: sessionTier })); derivedScAt = Date.now(); derivedScKey = key; }
-            return derivedSc;
+            const slot = scope.tier == null ? "all" : "tier", key = `${scope.zone}|${scope.tier}|${state.timelineRev}|${state.lootLogRev}`, c = derivedSc[slot];
+            if (c && c.key === key && Date.now() - c.at <= 30000) return c.d;
+            const d = perfTime("run summary, one dungeon (derive)", () => derive(state.timeline, serverNow(), { ...deriveCfg(), scope, tierAt: sessionTier }));
+            derivedSc[slot] = { key, at: Date.now(), d }; return d;
         }
         function gameTotalsFor(scope) {
             if (!scope) return gameTotals();
-            const d = getDerivedFor(scope), key = `${scope.zone}|${scope.tier}|${state.lootLogRev}|${state.timelineRev}|${d.summary.windowEnd}`;
-            if (!gameSc || gameScKey !== key) {
-                gameSc = logTotals([...state.lootLog.values()], d, { isDungeon: a => !!ref.dungeons[a], isKeyCraft: () => false, isChest: h => !!(ref.chestItems[h] && ref.chestItems[h].zone === scope.zone), isKey: () => false, crafts: [], isCombatSkill: k => !ref.skills[k] || ref.skills[k].combat,
+            const d = getDerivedFor(scope), slot = scope.tier == null ? "all" : "tier", key = `${scope.zone}|${scope.tier}|${state.lootLogRev}|${state.timelineRev}|${d.summary.windowEnd}`;
+            if (!gameSc[slot] || gameSc[slot].key !== key) {
+                const g = logTotals([...state.lootLog.values()], d, { isDungeon: a => !!ref.dungeons[a], isKeyCraft: () => false, isChest: h => !!(ref.chestItems[h] && ref.chestItems[h].zone === scope.zone), isKey: () => false, crafts: [], isCombatSkill: k => !ref.skills[k] || ref.skills[k].combat,
                     only: e => e.action === scope.zone && (scope.tier == null || (e.tier != null && num(e.tier) === scope.tier)) });
-                gameScKey = key;
+                gameSc[slot] = { key, g };
             }
-            return gameSc;
+            return gameSc[slot].g;
         }
         // Consumables used offline, by the dungeon whose runs were going over that block: the login summary gives the
         // items, the chat ledger the runs. A block with no run over it, or runs of two dungeons, is not split.
@@ -6260,8 +6291,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // One dungeon, every tier (overviewScope): every card counts it alone. Sold, Tax paid and Net are the dungeon's
             // share of each item's sales (dungeonMoney). Between runs is time outside every dungeon and belongs to none,
             // so it is on the card only when there is no dungeon to follow.
-            const scope = overviewScope(), SA = getDerived().summary;
-            const d = getDerivedFor(scope), S = d.summary;
+            // Average run and XP per hour are about speed, which a tier changes: those two follow the tier in progress.
+            const ov = overviewScope(), scope = ov ? { zone: ov.zone } : null, tscope = ov && ov.tier != null ? ov : null, SA = getDerived().summary;
+            const d = getDerivedFor(scope), S = d.summary, ST = tscope ? getDerivedFor(tscope).summary : S, tierName = tscope ? zoneLabel(tscope.zone, tscope.tier) : "";
             const ours = h => !scope || !!(ref.chestItems[h] && ref.chestItems[h].zone === scope.zone);
             { const dg = scope && ref.dungeons[scope.zone], sc = root.querySelector("#mds-ovscope"); if (sc) sc.innerHTML = dg ? `${zoneLabel(scope.zone, scope.tier)} · ${esc(gameName("actionNames", scope.zone, dg.name))}` : ""; }
             // Chests earned since the record started and chests held before it, with openings taken out of the holdover
@@ -6290,7 +6322,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                     G.read ? `${G.log.clears} in the game's Loot & XP Log` : "This record only: open the Loot & XP Log for the game's count", G.read && G.own.clears ? `+ ${G.own.clears} this record saw that the log doesn't have yet` : "",
                     G.read ? `${S.clears} timed by this record` : "",
                     `${S.fails} Failed${S.failRate != null ? ` (${(S.failRate * 100).toFixed(1)}%)` : ""}`, `${S.cancelled} Cancelled`, S.unknown ? `${S.unknown} End unknown` : "", S.tierUnknown ? t("{n} more with the tier not known yet", { n: S.tierUnknown }) : ""]),
-                card("Average run", S.avgClearMs != null ? fmtDur(S.avgClearMs) : "–", S.clearMs.length ? [S.avgRunMs != null && S.fails ? `${fmtDur(S.avgRunMs)} counting fails` : "", `Fastest ${fmtDur(S.fastestMs)}`, `Slowest ${fmtDur(S.slowestMs)}`] : ["No completed run yet"]),
+                card("Average run", ST.avgClearMs != null ? fmtDur(ST.avgClearMs) : "–", [tierName, ...(ST.clearMs.length ? [ST.avgRunMs != null && ST.fails ? `${fmtDur(ST.avgRunMs)} counting fails` : "", `Fastest ${fmtDur(ST.fastestMs)}`, `Slowest ${fmtDur(ST.slowestMs)}`] : ["No completed run yet"])]),
                 card("Chests earned", earnedTotal, chestLines.length ? chestLines : ["None yet"]),
                 ...(holdTotal ? [card("Holdover chests", holdTotal, holdLines)] : []),
                 card("In dungeons", fmtHm(S.dungeonMs), [scope ? "" : `${pct(S.dungeonMs, S.totalMs)} of ${fmtHm(S.totalMs)} recorded`, ...(S.dungeonLogMs > 0 ? [`${fmtHm(S.dungeonWatchedMs)} timed by this record`, `+ ${fmtHm(S.dungeonLogMs)} from the game's Loot & XP Log`] : [])]),
@@ -6298,12 +6330,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             ];
             for (const [h, c0] of Object.entries(S.counted || {})) { const by = Object.entries(c0.byChest).filter(([chest, b]) => b.qty > 0 && ours(chest)); const c = { qty: scope ? by.reduce((a, [, b]) => a + b.qty, 0) : c0.qty }; if (c.qty > 0) cards.push(card(icon(h) + it(h) + "s", c.qty, by.map(([chest, b]) => `${b.opened ? (b.qty / b.opened).toFixed(2) : "?"} per ${chestName(chest)}`))); }
             // One dungeon and tier: the XP its sessions in the game's log gave (plus runs the log does not have yet), over its time in dungeons.
-            if (scope) { const xp = Object.values(G.total.xp || {}).reduce((a, v) => a + v, 0); if (xp > 0) cards.push(card("XP", fmtCoins(xp), [G.xpMs > 0 ? `${fmtCoins(xp / (G.xpMs / 3600e3))} / h` : ""])); }
+            if (scope) { const sum = g => Object.values(g.total.xp || {}).reduce((a, v) => a + v, 0), xp = sum(G), GT = tscope ? gameTotalsFor(tscope) : G, xpT = sum(GT); if (xp > 0) cards.push(card("XP", fmtCoins(xp), [GT.xpMs > 0 && xpT > 0 ? `${tierName ? tierName + ": " : ""}${fmtCoins(xpT / (GT.xpMs / 3600e3))} / h` : ""])); }
             else { const XS = xpSummary(serverNow()); if (XS && XS.total > 0) cards.push(card("XP", fmtCoins(XS.total), [XS.perHour != null ? `${fmtCoins(XS.perHour)} / h` : "", XS.today ? `Today ${fmtCoins(XS.today.total)}` : "", `Active ${fmtHm(XS.activeMs)}`])); }
             cards.push(
                 card("Spent", fmtCoins(SP.total), [`Entry keys ${fmtCoins(SP.entryKeys)}`, `Chest keys ${fmtCoins(SP.chestKeys)}`, `Consumables ${fmtCoins(SP.consumables)}`, DM ? (SP.unsplit > 0 ? t("{a} used offline, not split by dungeon", { a: fmtCoins(SP.unsplit) }) : "") : `Bought ${fmtCoins(M.spent.buys + M.spent.craftCoins)} as stock, charged as used`]),
                 card("Loot at open", fmtCoins(LT.atOpen), [`${LT.opened} Dungeon chest${LT.opened === 1 ? "" : "s"} opened, at bid`, LT.nestedOpened ? `${LT.nestedOpened} Chest${LT.nestedOpened === 1 ? "" : "s"} from inside them` : "", LT.tokens.value ? `${fmtCoins(LT.tokens.value)} of it Tokens` : "", ...Object.entries(LT.droppedKeys).map(([k, q]) => `${fmtQ(q)} ${it(k)}${q === 1 ? "" : "s"} dropped, used as chest keys at no cost`), `+ ${fmtCoins(LT.coins)} Coins`]),
-                card("Sold", fmtCoins(SO.net), [`${fmtQ(Math.round(SO.qty))} Items, after tax`, DM ? t("Each item's sales are shared by how much of it this dungeon's chests gave") : M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
+                card("Sold", fmtCoins(SO.net), [`${fmtQ(Math.round(SO.qty))} Items, after tax`, DM ? "" : M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
                 card("Tax paid", fmtCoins(SO.tax), [`${(M.tax.rate * 100).toFixed(1)}% of ${fmtCoins(SO.gross)} loot sold${assumed}`, BB.value >= 0 ? `Sold ${fmtCoins(BB.value)} below the bid at open` : `Sold ${fmtCoins(-BB.value)} above the bid at open`, Math.round(BB.unpriced) ? `${fmtQ(Math.round(BB.unpriced))} sold with no bid at open, left out` : ""]),
                 card("Net", fmtCoins(NET), [`Sold before tax ${fmtCoins(SO.gross)}`, `− Tax ${fmtCoins(SO.tax)}`, `+ Chest coins ${fmtCoins(LT.coins)}`, `− Spent ${fmtCoins(SP.total)}`, DM ? (S.dungeonMs >= 36e5 ? t("{a} / day of time in this dungeon", { a: fmtCoins(NET / (S.dungeonMs / 864e5)) }) : "") : S.totalMs >= 864e5 ? `${fmtCoins(M.net / (S.totalMs / 864e5))} / day over ${(S.totalMs / 864e5).toFixed(1)} days` : "", `Held loot ${fmtCoins(DM ? DM.heldLoot : M.heldLoot)} at bid`, !DM && M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(DM ? DM.missingLoot : M.missingLoot)}`, M.reviewRows ? `<button class="mds-act" data-act="goto" data-tab="loot" data-target="mds-missing" title="Loot no longer held whose bid moved more than 50% since the open, or has no bid: left out of Net until you accept a value for it on the Loot tab">${M.reviewRows} to value on the Loot tab</button>` : ""]),
             );
@@ -6315,7 +6347,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             els["mds-consumables"].innerHTML = cons.map(([h, c]) => `<button class="mds-tile${slotted.has(h) ? " slotted" : ""}" data-act="market" data-item="${esc(h)}" title="${esc(`${itemName(h)}: ${t("{n} held", { n: fmtQ(c.held) })} · ${t("{n} used in the record", { n: fmtQ(c.used) })}${c.crafting ? " " + t("({n} in key crafts)", { n: fmtQ(c.crafting) }) : ""}${c.avg != null ? " · " + t("{n} each at purchase price", { n: fmtCoins(c.avg) }) : ""}${slotted.has(h) ? " · " + t("slotted now") : ""}. ${t("Click to open in the marketplace.")}`)}">${icon(h)}<strong>${fmtQ(c.held)}</strong><small>${it(h)}</small></button>`).join("") || `<span class="mds-note">No consumables used yet.</span>`;
             const live = sessionsOf().find(e => (ref.dungeons[e.action] || /\/combat\//.test(e.action)) && isRunning(e) && e.end > S.windowStart);
             const check = live ? (() => { const o = recordInSpan(d, live); const t = compareText(o, live, S.windowStart); return t ? ` Game's Loot & XP Log, session since ${fmtTime(live.start)} (read ${fmtTime(state.lootLogAt)}): ${t}.` : ""; })() : "";
-            els["mds-ovnote"].textContent = `${check}${t("Since {date}.", { date: fmtTime(S.windowStart) })} ${scope ? t("The cards follow the dungeon in progress, or the last one run, at every tier of it.") + " " : ""}${t("A run lasts from one party key-count message to the next, the way Toolasha counts it; cancelled runs are left out of the average. Runs while you were offline come from the party chat, their chests from the login summary.")}${S.open ? " " + t("One run is in progress.") : ""}`;
+            els["mds-ovnote"].textContent = `${check}${t("Since {date}.", { date: fmtTime(S.windowStart) })} ${scope ? t("The cards follow the dungeon in progress, or the last one run, at every tier of it. Average run and XP per hour are for the tier in progress.") + " " : ""}${t("A run lasts from one party key-count message to the next, the way Toolasha counts it; cancelled runs are left out of the average. Runs while you were offline come from the party chat, their chests from the login summary.")}${S.open ? " " + t("One run is in progress.") : ""}`;
         }
         const fmtQ = q => (q == null ? "–" : Number.isInteger(q) ? q.toLocaleString() : q.toFixed(1));
         // The game's own navigation: its React components expose handleGoToMarketplace(item, level) and

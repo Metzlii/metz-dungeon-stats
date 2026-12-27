@@ -115,6 +115,7 @@ assert.equal(behind.craftedByLog, false);
 {
     const LTC = "/items/large_treasure_chest", OCHEST = "/items/sinister_chest", OKEY = "/items/sinister_chest_key", GEM = "/items/gem", PEARL = "/items/pearl";
     const M = {
+        soldByChest: { [CHEST]: { qty: 10, gross: 641, tax: 13, net: 628, below: 5, unpriced: 4 }, [OCHEST]: { qty: 4, gross: 41, tax: 1, net: 40, below: 0, unpriced: 4 }, "": { qty: 9, gross: 90, tax: 2, net: 88, below: 0, unpriced: 9 } },
         used: { keys: { [ENTRY]: { cost: 4000 }, [CHESTKEY]: { cost: 600 }, [OKEY]: { cost: 999 } } },
         chests: {
             [CHEST]: { opened: 10, value: 1000 + 4 * 50, coins: 70, tokenValue: 30 },   // its value holds the four containers at their bid of 50
@@ -141,12 +142,31 @@ assert.equal(behind.craftedByLog, false);
     const R2 = dungeonMoney(M, { entryKey: null, chests: [OCHEST], chestKeys: [OKEY] });
     assert.equal(R.loot.atOpen + R2.loot.atOpen, 1200 + 500 + 800 - 4 * 50);
     assert.equal(R2.spent.total, 999);
-    // 0.2.71: what was sold is shared by where each item came from. The gem is this dungeon's alone; the pearl half.
+    // 0.2.71: what was sold is what deriveMoney matched to this dungeon's chests; held and no-longer-held go by share.
     assert.deepEqual(R.sold, { qty: 6 + 4, gross: 600 + 41, tax: 12 + 1, net: 588 + 40 });
     assert.deepEqual(R.belowBid, { value: 5, unpriced: 4 });
     assert.equal(R.heldLoot, 60); assert.equal(R.missingLoot, 10 + 2);
     assert.equal(R.net, R.sold.net + R.loot.coins - R.spent.total);
     assert.deepEqual(R2.sold, { qty: 4, gross: 41, tax: 1, net: 40 });
-    assert.equal(R.sold.net + R2.sold.net, 588 + 80);
 }
 console.log("ok: logTotals covers, splits and reports; the Keys table follows the game's count; one dungeon's share adds up");
+
+// ---- 4. deriveMoney: each sale goes to the chest its items came from, oldest stock first
+{
+    const LTC = "/items/large_treasure_chest", OCHEST = "/items/other_chest", GEM = "/items/gem", TOK = "/items/token", HAT = "/items/hat";
+    const ev = [
+        { id: "o1", kind: "open", at: 100, chest: CHEST, count: 2, gains: [{ item: GEM, qty: 10, bid: 10 }, { item: LTC, qty: 2, bid: 50 }, { item: TOK, qty: 4, bid: 0 }] },
+        { id: "o2", kind: "open", at: 200, chest: OCHEST, count: 1, gains: [{ item: GEM, qty: 6, bid: 12 }, { item: LTC, qty: 2, bid: 50 }] },
+        { id: "s1", kind: "sell", at: 300, item: GEM, qty: 12, gross: 240, unitPrice: 20, tax: 0 },      // 10 from the first chest, 2 from the second
+        { id: "o3", kind: "open", at: 400, chest: LTC, count: 4, gains: [{ item: GEM, qty: 8, bid: 10 }] },   // two containers from each: 4 gems each
+        { id: "r1", kind: "redeem", at: 450, token: TOK, qty: 4, item: HAT, itemQty: 1, bid: 500 },
+        { id: "s2", kind: "sell", at: 500, item: GEM, qty: 14, gross: 140, unitPrice: 10, tax: 0 },      // 4 left of the second chest, 4 + 4 from the containers, 2 with no opening behind them
+        { id: "s3", kind: "sell", at: 600, item: HAT, qty: 1, gross: 400, unitPrice: 400, tax: 0 },
+    ];
+    const M = deriveMoney(ev, X({ isChest: h => h === CHEST || h === OCHEST, isDungeonChest: h => h === CHEST || h === OCHEST, isDungeonLoot: h => h === LTC, isOpenable: h => h === LTC }));
+    const B = M.soldByChest, q = k => Math.round((B[k] || { qty: 0 }).qty * 1000) / 1000, g = k => Math.round((B[k] || { gross: 0 }).gross * 1000) / 1000;
+    assert.equal(q(CHEST), 10 + 4 + 1); assert.equal(q(OCHEST), 2 + 4 + 4); assert.equal(q(""), 2);
+    assert.equal(g(CHEST), 200 + 40 + 400); assert.equal(g(OCHEST), 40 + 80); assert.equal(g(""), 20);
+    assert.equal(g(CHEST) + g(OCHEST) + g(""), M.sold.loot.gross);
+}
+console.log("ok: each sale goes to the chest its items came from");
