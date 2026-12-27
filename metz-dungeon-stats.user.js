@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.75
+// @version      0.2.76
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@2c3a370da518bf0ad5667ecd52f0fe1cbb23ae21/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@736bb4d63765f67633b5f36586d827ff8d24884f/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.75";
+    const VERSION = "0.2.76";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.6";
+    const BUILD = "2026-12-27.7";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3442,6 +3442,61 @@
     }
     // Persist the in-memory ledger every 30 s when it changed.
     setInterval(() => { if (state.record && state.ready) state.record.queue("meta", { key: "ledger", value: ledgerState() }); }, 30000);
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Collect All on the chat bar (0.2.76, operator 2026-12-27)
+    // ---------------------------------------------------------------------------------------------------------------
+    // The game's own Collect All (Marketplace, My Listings), also left of the arrow on the chat tab bar, and only while
+    // a listing has something to collect. One click calls the game's own handler once (handleClaimAllMarketListings,
+    // what its button calls); nothing is sent by this script and nothing is clicked for the player.
+    const collectAll = { el: null, busyUntil: 0, cls: null };
+    function collectableCount() { let n = 0; for (const l of state.listings.values()) if (num(l.unclaimedItemCount) >= 1 || num(l.unclaimedCoinCount) >= 1) n++; return n; }
+    // The game's button classes, read from its style sheets (their endings change with a game build).
+    function gameButtonClasses() {
+        if (collectAll.cls) return collectAll.cls;
+        const want = { button: /\.(Button_button__[\w-]+)/, success: /\.(Button_success__[\w-]+)/, small: /\.(Button_small__[\w-]+)/ }, got = {};
+        try { for (const sheet of document.styleSheets) { let rules; try { rules = sheet.cssRules; } catch (_e) { continue; } for (const r of rules || []) { const sel = r.selectorText; if (!sel || sel.indexOf("Button_") < 0) continue; for (const [k, re] of Object.entries(want)) if (!got[k]) { const m = re.exec(sel); if (m) got[k] = m[1]; } } if (got.button && got.success && got.small) break; } } catch (_e) { /* own look below */ }
+        if (got.button && got.success) collectAll.cls = got;
+        return got;
+    }
+    function gameMethod(method) {
+        const rootEl = document.getElementById("root"); if (!rootEl) return null;
+        let first = (rootEl._reactRootContainer && (rootEl._reactRootContainer.current || (rootEl._reactRootContainer._internalRoot && rootEl._reactRootContainer._internalRoot.current))) || null;
+        if (!first) { const k = Object.keys(rootEl).find(x => x.startsWith("__reactContainer$")); if (k) first = rootEl[k]; }
+        const pending = first ? [first] : [], seen = new Set();
+        while (pending.length && seen.size < 4000) {
+            const fb = pending.pop(); if (!fb || seen.has(fb)) continue; seen.add(fb);
+            const node = fb.stateNode; if (node && typeof node[method] === "function") return () => node[method]();
+            if (fb.child) pending.push(fb.child); if (fb.sibling) pending.push(fb.sibling);
+        }
+        return null;
+    }
+    function drawCollectAll() {
+        const arrow = document.querySelector('[class*="GamePage_chatExpandCollapseButton__"]'), n = state.ready ? collectableCount() : 0;
+        if (!arrow || !arrow.parentNode || !n) { if (collectAll.el && collectAll.el.isConnected && collectAll.el.getAttribute("style") !== "display:none") collectAll.el.setAttribute("style", "display:none"); return; }
+        let b = collectAll.el;
+        if (!b || !b.isConnected || b.parentNode !== arrow.parentNode) {
+            if (b && b.isConnected) b.remove();
+            b = collectAll.el = document.createElement("button"); b.id = "mds-collect-all"; b.type = "button";
+            b.addEventListener("click", e => {
+                e.preventDefault(); e.stopPropagation();
+                if (Date.now() < collectAll.busyUntil) return; collectAll.busyUntil = Date.now() + 2000; b.disabled = true; setTimeout(() => { b.disabled = false; }, 2000);
+                const go = gameMethod("handleClaimAllMarketListings");
+                if (go) { try { go(); } catch (error) { warn("collect all failed", error); } } else W.alert(t("The game's Collect All was not found; collect in the marketplace yourself."));
+            });
+            arrow.parentNode.insertBefore(b, arrow);
+        }
+        const cls = gameButtonClasses(), name = [cls.button, cls.success, cls.small].filter(Boolean).join(" ");
+        if (b.className !== name) b.className = name;
+        // Beside the arrow, which the game holds at the bar's top right (2px down, .375rem in, 2.75rem wide).
+        const look = "position:absolute;top:2px;right:calc(.375rem + 2.75rem + 6px);z-index:1;white-space:nowrap;cursor:pointer;" + (cls.button && cls.success ? "" : "height:1.75rem;padding:0 10px;border:none;border-radius:4px;background:#4caf50;color:#000;font-weight:600;");
+        if (b.getAttribute("style") !== look) b.setAttribute("style", look);
+        let label = ""; const g = gameI18n(); if (g) { try { const v = g.t("marketplacePanel.collectAll", { claimableCount: n }); if (typeof v === "string" && v !== "marketplacePanel.collectAll") label = v; } catch (_e) { label = ""; } }
+        if (!label) label = `Collect All (${n})`;
+        if (b.textContent !== label) b.textContent = label;
+        b.setAttribute("translate", "no");
+    }
+    if (typeof document !== "undefined") setInterval(() => { try { if (!document.hidden) drawCollectAll(); } catch (error) { warn("collect all button", error); } }, 1000);
 
     // ---------------------------------------------------------------------------------------------------------------
     // Talisman advice (operator, 2026-11-25: the simulator's talisman weights and crafting plans in the game)
