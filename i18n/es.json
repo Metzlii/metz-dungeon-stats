@@ -592,7 +592,7 @@
  "Next": "Siguiente",
  "Plan: {plan} · weights for {who}": "Plan: {plan} · pesos de {who}",
  "Weights for {who}, {zone}": "Pesos de {who}, {zone}",
- "Worth of this line against the best line there is, on the weights from the simulator": "Valor de esta línea frente a la mejor línea posible, con los pesos del simulador",
+ "This line's share of the best talisman, on the weights from the simulator. The lines add up to the talisman's own share.": "La parte de esta línea en el mejor talismán, con los pesos del simulador. Las líneas suman la parte del propio talismán.",
  "No combat talisman is equipped.": "No hay ningún talismán de combate equipado.",
  "Equipped combat talismans: {v} {u}": "Talismanes de combate equipados: {v} {u}",
  "weakest: slot {n}, {p} of the best": "el más débil: ranura {n}, {p} del mejor",

@@ -592,7 +592,7 @@
  "Next": "下一步",
  "Plan: {plan} · weights for {who}": "方案：{plan} · {who} 的权重",
  "Weights for {who}, {zone}": "{who} 的权重，{zone}",
- "Worth of this line against the best line there is, on the weights from the simulator": "按模拟器权重，此词条相对最佳词条的价值",
+ "This line's share of the best talisman, on the weights from the simulator. The lines add up to the talisman's own share.": "按模拟器的权重，这一行占最佳护符的份额。各行相加即为护符自身的份额。",
  "No combat talisman is equipped.": "没有装备战斗护符。",
  "Equipped combat talismans: {v} {u}": "已装备的战斗护符：{v} {u}",
  "weakest: slot {n}, {p} of the best": "最弱：栏位 {n}，最佳的 {p}",

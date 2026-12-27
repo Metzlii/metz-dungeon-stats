@@ -592,7 +592,7 @@
  "Next": "Далее",
  "Plan: {plan} · weights for {who}": "План: {plan} · веса для {who}",
  "Weights for {who}, {zone}": "Веса для {who}, {zone}",
- "Worth of this line against the best line there is, on the weights from the simulator": "Ценность этой строки относительно лучшей возможной строки по весам из симулятора",
+ "This line's share of the best talisman, on the weights from the simulator. The lines add up to the talisman's own share.": "Доля этой строки от лучшего талисмана по весам симулятора. Строки в сумме дают долю самого талисмана.",
  "No combat talisman is equipped.": "Боевые талисманы не надеты.",
  "Equipped combat talismans: {v} {u}": "Надетые боевые талисманы: {v} {u}",
  "weakest: slot {n}, {p} of the best": "самый слабый: слот {n}, {p} от лучшего",

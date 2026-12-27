@@ -592,7 +592,7 @@
  "Next": "次",
  "Plan: {plan} · weights for {who}": "プラン：{plan} · {who} の重み",
  "Weights for {who}, {zone}": "{who} の重み、{zone}",
- "Worth of this line against the best line there is, on the weights from the simulator": "シミュレーターの重みで見た、最良の行に対するこの行の価値",
+ "This line's share of the best talisman, on the weights from the simulator. The lines add up to the talisman's own share.": "シミュレーターの重みで見た、最高のタリスマンに対するこの行の割合。各行を合計するとタリスマン自体の割合になります。",
  "No combat talisman is equipped.": "戦闘タリスマンを装備していません。",
  "Equipped combat talismans: {v} {u}": "装備中の戦闘タリスマン：{v} {u}",
  "weakest: slot {n}, {p} of the best": "最弱：スロット {n}、最良の {p}",
