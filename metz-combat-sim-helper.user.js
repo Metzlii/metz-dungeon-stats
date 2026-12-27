@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.13
+// @version      0.8.14
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -3787,7 +3787,13 @@
                 free.sort((a, b) => b - a);
                 for (const g of free) { let bh = null, bv = 0; for (const h of focusable) if (!taken.has(h)) { const x = line(h, g); if (x > bv) { bv = x; bh = h; } } if (bh) { taken.add(bh); v += bv; } }
                 return v; };
-            return { line, best, bestSingle: top[0]?.v || 0, bestLines: bestTop.map(x => x.hrid), beltSpecials, specialCap: cap, value, kept: keptOn,
+            // What each line adds to that worth, in the lines' own order: they add up to value(lines), so a special past the
+            // `cap` counts for nothing here as it does there (operator, 2026-12-27: a line's worth is its share of the talisman's).
+            const parts = lines => { const out = lines.map(l => line(l.hrid, l.grade));
+                const sp = lines.map((l, i) => i).filter(i => special.has(lines[i].hrid)).sort((a, b) => out[b] - out[a]);
+                for (const i of sp.slice(cap)) out[i] = 0;
+                return out; };
+            return { line, best, bestSingle: top[0]?.v || 0, bestLines: bestTop.map(x => x.hrid), beltSpecials, specialCap: cap, value, parts, kept: keptOn,
                 share: lines => (best > 0 ? value(lines) / best : 0), potential, special };
         }
 
@@ -4318,7 +4324,10 @@
                 const lines = linesOf(tl), value = mm.m.value(lines), share = mm.m.share(lines);
                 // dm: the model the window shows (the unit picked under the advice); mm stays the plan's.
                 const dm = viewModel(tl, mm), atSix = ls => ls.map(l => ({ ...l, grade: 6 }));
-                current.forEach((r, i) => mark(r.row, lines[i] ? dm.m.line(lines[i].hrid, lines[i].grade) : 0, dm.m.bestSingle, lines[i], dm));
+                // A line's worth is its share of the best talisman, so the lines add up to the talisman's own share (operator,
+                // 2026-12-27; against the best single line a G3 line read 46% on a talisman worth 24%).
+                const parts = dm.m.parts(lines);
+                current.forEach((r, i) => mark(r.row, lines[i] ? parts[i] : 0, dm.m.best, lines[i], dm));
                 const heads = [heading(current, '[class*="TalismanModal_modifierLabel"]', '[class*="TalismanModal_value"]')];
                 const step = nextStep(tl, mm);
                 let verdict = "", rollLine = "";
@@ -4330,7 +4339,8 @@
                 const against = new Map();
                 if (pending && tl.pendingModifiers) {
                     const cand = linesOf(tl, tl.pendingModifiers);
-                    pending.forEach((r, i) => mark(r.row, cand[i] ? dm.m.line(cand[i].hrid, cand[i].grade) : 0, dm.m.bestSingle, cand[i], dm));
+                    const candParts = dm.m.parts(cand);
+                    pending.forEach((r, i) => mark(r.row, cand[i] ? candParts[i] : 0, dm.m.best, cand[i], dm));
                     // What the new roll's modifiers are worth now and with every line at G6 (operator, 2026-11-26).
                     rollLine = t("New roll: {a} of the best now, {b} with every line at G6", { a: pct(dm.m.share(cand)), b: pct(dm.m.share(atSix(cand))) });
                     heads.push(heading(pending, '[class*="TalismanModal_modifierLabel"]', '[class*="TalismanModal_value"]'));
@@ -4468,7 +4478,7 @@
             head = document.createElement(first.tagName); head.className = `${cls(first)} mtal-head`;
             head.innerHTML = `<span class="${cls(first.querySelector(labelSel))}" title="${esc(t("The line and its grade"))}">${esc(t("Modifier"))}</span>`
                 + `<span class="${cls(first.querySelector(valueSel))}" title="${esc(t("What the line adds, as the game shows it"))}">${esc(t("Roll"))}</span>`
-                + `<span class="mtal-line" title="${esc(t("Worth of this line against the best line there is, on the weights from the simulator"))}">${esc(t("Worth"))}</span>`;
+                + `<span class="mtal-line" title="${esc(t("This line's share of the best talisman, on the weights from the simulator. The lines add up to the talisman's own share."))}">${esc(t("Worth"))}</span>`;
             list.insertBefore(head, first);
             return head;
         }
@@ -4491,7 +4501,7 @@
             let s = row.querySelector(":scope > .mtal-line");
             if (!s) { s = document.createElement("span"); s.className = "mtal-line"; row.appendChild(s); }
             const text = best > 0 ? pct(v / best) : "";
-            if (s.textContent !== text) { s.textContent = text; s.title = t("Worth of this line against the best line there is, on the weights from the simulator"); }
+            if (s.textContent !== text || !s.title) { s.textContent = text; s.title = t("This line's share of the best talisman, on the weights from the simulator. The lines add up to the talisman's own share."); }
             if (!line || !mm) return;
             const label = row.querySelector('[class*="modifierLabel"], [class*="Talisman_label"]'), grade = row.querySelector('[class*="_grade"]');
             const { r, n } = rankOf(mm, line.hrid), q = !r ? "mtal-q-none" : r <= 4 ? "mtal-q-top" : r <= 10 ? "mtal-q-good" : "";
@@ -4513,7 +4523,8 @@
             let box = tip.querySelector(":scope > .mtal-tip");
             if (!tl || !mm) { if (box) box.remove(); keepHeads(tip, []); return; }
             const lines = linesOf(tl);
-            rows.forEach((r, i) => mark(r.row, lines[i] ? mm.m.line(lines[i].hrid, lines[i].grade) : 0, mm.m.bestSingle, lines[i], mm));
+            const parts = mm.m.parts(lines);
+            rows.forEach((r, i) => mark(r.row, lines[i] ? parts[i] : 0, mm.m.best, lines[i], mm));
             keepHeads(tip, [heading(rows, '[class*="Talisman_label"]', '[class*="Talisman_value"]')]);
             const html = `<div>${esc(t("Worth"))} ${[`${fmt(mm.m.value(lines))} ${t(unit())}`, ...others(tl)].map(esc).join(" · ")}</div><div>${esc(t("{p} of the best talisman", { p: pct(mm.m.share(lines)) }))}</div>`;
             if (!box) { box = document.createElement("div"); box.className = "mtal-tip"; tip.appendChild(box); }
