@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.80
+// @version      0.2.81
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@e7866ac2c3663b604658bdc83eaf8570dbd8f7e2/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@9cb87aa8e060543f053b30c7d4e899d7acb0535a/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -43,7 +43,7 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.80";
+    const VERSION = "0.2.81";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
     const BUILD = "2026-12-27.11";
@@ -1702,7 +1702,7 @@
                 if (!who) { cur.unassigned += dmg; battle.unassigned += dmg; continue; }
                 let okAdd = 0;
                 const p = P(who), row = abilityRow(p, key); p.dealt += dmg; row.dmg += dmg; row.hits++; p.hits++;
-                // Highest hit (operator, 2026-12-27: "just record the largest hit from each damaging ability as a
+                // Highest hit (0.2.81, operator 2026-12-27: "just record the largest hit from each damaging ability as a
                 // 'high score'"): the most HP one number took off one enemy. Two or more numbers on the enemy in one
                 // message (a repeat from Echo) cannot be told apart, so each counts as their average: never above
                 // the real largest. Thorns shared out between players above is an estimate and sets no record.
