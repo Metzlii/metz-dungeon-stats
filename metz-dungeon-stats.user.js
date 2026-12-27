@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.69
+// @version      0.2.70
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.69";
+    const VERSION = "0.2.70";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-26.10";
+    const BUILD = "2026-12-26.11";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5132,6 +5132,9 @@
 #mds-root .mds-head .mds-x:hover{color:#e6eff3}
 #mds-root.docked .mds-head .mds-x{display:none}
 #mds-root .mds-tabs{display:inline-grid;grid-template-columns:repeat(6,auto);margin:0 14px;border:1px solid rgba(230,239,243,.16);border-radius:8px;overflow:hidden;align-self:flex-start}
+#mds-root .mds-tabrow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 0}
+#mds-root .mds-bar.mds-io{margin:0 14px;gap:6px 8px;flex:1 1 220px;justify-content:flex-end}
+#mds-root .mds-io-l{flex:1 0 100%;text-align:right;font-size:.786em;letter-spacing:.08em;text-transform:uppercase;color:rgba(230,239,243,.6);line-height:1.2}
 #mds-root .mds-tabs button{background:transparent;border:0;border-right:1px solid rgba(230,239,243,.16);border-bottom:1px solid rgba(230,239,243,.16);margin:0 -1px -1px 0;color:#e6eff3;padding:6px 14px;cursor:pointer;font:500 1em/1.2 "Inter",system-ui,sans-serif}
 #mds-root .mds-tabs button.mds-drop{box-shadow:inset 0 0 0 1px #f0a830}
 #mds-root .mds-tabs button:hover{background:rgba(230,239,243,.07)}
@@ -5679,7 +5682,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // Built once. Refreshes touch only text and table rows, so an open dropdown, the scroll position and an
             // expanded section are never torn down.
             root.innerHTML = `<div class="mds-head"><strong>Metz Dungeon Stats</strong><span class="mds-sub" title="build ${BUILD}">v${VERSION}</span><button class="mds-refresh-prices mds-head-btn" title="Fetch the marketplace prices again now">Refresh prices</button><span class="mds-sub mds-prices-note"></span><button class="mds-next-price mds-head-btn" hidden></button><button class="mds-x" title="Close">×</button></div>
-<div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div>
+<div class="mds-tabrow"><div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div><div class="mds-bar mds-io"><span class="mds-io-l">Move the record between PCs</span><button id="mds-export" title="One file with this character's whole record: runs, loot, sales, market history and XP. Import it on your other PC">Export record (JSON)</button><button id="mds-record-file" title="Merge a file from your other PC: this character's exported record, or Toolasha's market history on its own (JSON or CSV). Nothing counts twice">Import record file…</button><input type="file" id="mds-record-input" accept=".json,.csv,application/json,text/csv" hidden></div></div>
 <div class="mds-body">
 <p class="mds-status" id="mds-status"></p>
 <div class="mds-banner" id="mds-update" hidden><span id="mds-update-text" translate="no"></span><a id="mds-update-go" target="_blank" rel="noopener">Update</a><button class="mds-x" title="Dismiss for this session">×</button></div>
@@ -5688,12 +5691,6 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
  <h4>Summary<span class="mds-scope" id="mds-ovscope" translate="no"></span></h4>
  <div class="mds-cards" id="mds-cards"></div>
  <p class="mds-note" id="mds-ovnote"></p>
- <h4>Move the record between PCs</h4>
- <div class="mds-bar">
-  <button id="mds-export" title="One file with this character's whole record: runs, loot, sales, market history and XP. Import it on your other PC">Export record (JSON)</button>
-  <button id="mds-record-file" title="Merge a file from your other PC: this character's exported record, or Toolasha's market history on its own (JSON or CSV). Nothing counts twice">Import record file…</button><input type="file" id="mds-record-input" accept=".json,.csv,application/json,text/csv" hidden>
- </div>
- <p class="mds-note">Playing on two PCs: export here, then import that file on the other one. The one file carries everything, market history included, and what both PCs saw is counted once.</p>
  <h4 data-noun="items">Consumables</h4>
  <div class="mds-tiles" id="mds-consumables"></div>
 </div>
