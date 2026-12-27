@@ -113,7 +113,7 @@ assert.equal(behind.crafted, 20);
 assert.equal(behind.craftedByLog, false);
 // ---- 3. dungeonMoney: one dungeon's share of the keys, the consumables and the loot at open
 {
-    const LTC = "/items/large_treasure_chest", OCHEST = "/items/sinister_chest", OKEY = "/items/sinister_chest_key", GEM = "/items/gem";
+    const LTC = "/items/large_treasure_chest", OCHEST = "/items/sinister_chest", OKEY = "/items/sinister_chest_key", GEM = "/items/gem", PEARL = "/items/pearl";
     const M = {
         used: { keys: { [ENTRY]: { cost: 4000 }, [CHESTKEY]: { cost: 600 }, [OKEY]: { cost: 999 } } },
         chests: {
@@ -123,7 +123,9 @@ assert.equal(behind.craftedByLog, false);
         },
         rows: [
             { item: LTC, fromChests: 8, byChest: { [CHEST]: 4, [OCHEST]: 4 }, bidAtOpen: 50 },
-            { item: GEM, fromChests: 12, byChest: { [CHEST]: 12 }, bidAtOpen: 10 },
+            { item: GEM, fromChests: 12, byChest: { [CHEST]: 12 }, bidAtOpen: 10, kind: "loot", sold: 6, soldNet: 588, soldTax: 12, belowBid: 5, heldValue: 60, missingValue: 10 },
+            // Out of the containers only: half of them came from each dungeon, so half of its sales go to each.
+            { item: PEARL, fromChests: 8, byChest: { [LTC]: 8 }, bidAtOpen: 10, kind: "loot", sold: 8, soldNet: 80, soldTax: 2, belowBid: null, heldValue: 0, missingValue: 4 },
         ],
     };
     const R = dungeonMoney(M, { entryKey: ENTRY, chests: [CHEST, REFINE], chestKeys: [CHESTKEY, CHESTKEY], consumed: new Map([["/items/donut", { cost: 250 }], ["/items/coffee", { cost: 50 }]]), offlineCost: 40, unsplit: 15 });
@@ -139,5 +141,12 @@ assert.equal(behind.craftedByLog, false);
     const R2 = dungeonMoney(M, { entryKey: null, chests: [OCHEST], chestKeys: [OKEY] });
     assert.equal(R.loot.atOpen + R2.loot.atOpen, 1200 + 500 + 800 - 4 * 50);
     assert.equal(R2.spent.total, 999);
+    // 0.2.71: what was sold is shared by where each item came from. The gem is this dungeon's alone; the pearl half.
+    assert.deepEqual(R.sold, { qty: 6 + 4, gross: 600 + 41, tax: 12 + 1, net: 588 + 40 });
+    assert.deepEqual(R.belowBid, { value: 5, unpriced: 4 });
+    assert.equal(R.heldLoot, 60); assert.equal(R.missingLoot, 10 + 2);
+    assert.equal(R.net, R.sold.net + R.loot.coins - R.spent.total);
+    assert.deepEqual(R2.sold, { qty: 4, gross: 41, tax: 1, net: 40 });
+    assert.equal(R.sold.net + R2.sold.net, 588 + 80);
 }
 console.log("ok: logTotals covers, splits and reports; the Keys table follows the game's count; one dungeon's share adds up");
