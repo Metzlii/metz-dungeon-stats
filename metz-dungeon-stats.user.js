@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.72
+// @version      0.2.73
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.72";
+    const VERSION = "0.2.73";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.1";
+    const BUILD = "2026-12-27.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3156,6 +3156,13 @@
     // quantity, price). Record-specific events (baseline, reprice, note) stay with their own record. Meta merges:
     // record start to the earlier one, Loot & XP Log sessions by id, market history by listing id, XP sessions by id.
     const IMPORT_SKIP = new Set(["baseline", "reprice", "note"]);
+    // 0.2.73 (operator, 2026-12-27: a 53 MB import froze the game for minutes with nothing to say it was still going).
+    // While an import runs the Import button is off and reads what it is doing, and the work stops every few thousand
+    // events so the page can draw and the game carries on.
+    const importing = { text: "" };
+    const IMPORT_LABEL = "Import record file…";
+    function importProgress(text) { importing.text = text || ""; try { const b = document.querySelector("#mds-record-file"); if (b) { b.textContent = importing.text || IMPORT_LABEL; b.disabled = !!importing.text; } } catch (_e) { /* fine */ } }
+    const breathe = () => new Promise(resolve => { try { const ch = new MessageChannel(); ch.port1.onmessage = () => resolve(); ch.port2.postMessage(0); } catch (_e) { setTimeout(resolve, 0); } });
     function naturalKey(e) {
         switch (e.kind) {
             case "chat": return e.chatId != null ? `chat|id:${e.chatId}` : `chat|tm:${e.at}|${e.m}`;
@@ -3190,9 +3197,10 @@
         const local = await state.record.getAll("events");
         const ids = new Map(local.map(e => [e.id, e]));
         const nat = new Set(); const timed = new Map();
-        const noteTimed = e => { const k = timedSubject(e); if (!k) return; let arr = timed.get(k); if (!arr) timed.set(k, arr = []); arr.push(num(e.at)); };
+        // Times by subject and 3 s bucket, so the test below looks at three buckets, not at every time seen for the subject.
+        const noteTimed = e => { const k = timedSubject(e); if (!k) return; const at = num(e.at), b = `${k}|${Math.floor(at / 3000)}`; let arr = timed.get(b); if (!arr) timed.set(b, arr = []); arr.push(at); };
         for (const e of local) { const k = naturalKey(e); if (k) nat.add(k); noteTimed(e); }
-        const sameTimed = e => { const k = timedSubject(e); if (!k) return false; const arr = timed.get(k); if (!arr) return false; const at = num(e.at); return arr.some(t => Math.abs(t - at) <= 3000); };
+        const sameTimed = e => { const k = timedSubject(e); if (!k) return false; const at = num(e.at), b = Math.floor(at / 3000); for (let i = b - 1; i <= b + 1; i++) { const arr = timed.get(`${k}|${i}`); if (arr && arr.some(t => Math.abs(t - at) <= 3000)) return true; } return false; };
         const out = { added: 0, duplicate: 0, skipped: 0, conflict: 0, byKind: {} };
         // 0.2.72 (operator, 2026-12-27: a 53 MB record imported on his other PC and nothing of it was in that PC's next
         // export). A failed write was only a console warning, so the import could say "added" with nothing saved. The
@@ -3200,7 +3208,9 @@
         // from the record afterwards: `unsaved` is how many are not there, `writeError` the browser's reason.
         const failuresBefore = state.record.stats().failures; const addedIds = []; let sinceFlush = 0;
         const sorted = d.events.filter(isObj).slice().sort((a, b) => num(a.at) - num(b.at));
+        let done = 0;
         for (const e of sorted) {
+            if (++done % 4000 === 0) { importProgress(`Importing… ${Math.floor(done / sorted.length * 100)}%`); await breathe(); }
             if (!e.id || !e.kind || !(num(e.at) > 0)) { out.skipped++; continue; }
             const mine = ids.get(e.id);
             if (mine) { if (JSON.stringify(mine) === JSON.stringify(e)) out.duplicate++; else out.conflict++; continue; }
@@ -3225,15 +3235,22 @@
         const xpm = metaOf("xpRecord"); if (isObj(xpm)) { const R = xpRec(); let n = 0; if (isObj(xpm.startSnap) && (!R.startSnap || num(xpm.startAt) < num(R.startAt))) { R.startSnap = { ...xpm.startSnap }; R.startAt = num(xpm.startAt) || R.startAt; n++; } for (const [k, d] of Object.entries(isObj(xpm.days) ? xpm.days : {})) { if (!isObj(d) || !isObj(d.snap)) continue; const mine = R.days[k]; if (!mine) { R.days[k] = { snap: { ...d.snap }, activeMs: num(d.activeMs), offlineMs: num(d.offlineMs) }; n++; } else { for (const [sk, v] of Object.entries(d.snap)) if (mine.snap[sk] == null || v < mine.snap[sk]) mine.snap[sk] = v; mine.activeMs += num(d.activeMs); mine.offlineMs += num(d.offlineMs); } } R.activeMs += num(xpm.activeMs); R.offlineMs += num(xpm.offlineMs); if (num(xpm.lastTickAt) > R.lastTickAt) R.lastTickAt = num(xpm.lastTickAt); xpSave(); out.xp = n; }
         const cs = metaOf("chatSeen"); if (Array.isArray(cs)) { for (const k of cs) state.chatSeen.add(k); if (state.chatSeen.size > 1200) { const old = [...state.chatSeen].slice(0, state.chatSeen.size - 1200); for (const k of old) state.chatSeen.delete(k); } state.record.queue("meta", { key: "chatSeen", value: [...state.chatSeen] }); }
         state.timeline.sort((a, b) => a.at - b.at); state.timelineRev++;
+        importProgress("Importing… saving"); await breathe();
         await state.record.flush();
+        if (addedIds.length) { importProgress("Importing… checking"); await breathe(); }
         if (addedIds.length) { const saved = new Set((await state.record.getAll("events")).map(e => e.id)); out.unsaved = addedIds.reduce((n, id) => n + (saved.has(id) ? 0 : 1), 0); }
         const st = state.record.stats(); if (st.failures > failuresBefore) out.writeError = st.lastError || "write failed";
         state.events = await state.record.getAll("events", "at", null, "prev", 200);
         emit("note", { text: `Record import ${label || ""} from ${d.device || "another device"}: ${out.added} events added${Object.keys(out.byKind).length ? ` (${Object.entries(out.byKind).map(([k, v]) => `${v} ${k}`).join(", ")})` : ""}, ${out.duplicate} already here, ${out.skipped} record-specific skipped, ${out.conflict} conflicts kept as ours${out.lootLog ? `; ${out.lootLog} loot log sessions` : ""}${out.marketHistory ? `; ${out.marketHistory} market listings` : ""}${out.xp ? `; ${out.xp} XP sessions` : ""}${out.recordStart ? `; record start moved to ${new Date(out.recordStart).toISOString()}` : ""}${out.unsaved || out.writeError ? `; NOT SAVED: ${out.unsaved || 0} events${out.writeError ? ` (${out.writeError})` : ""}` : ""}`, import: out }, "import");
-        panel.touch();
+        importProgress(""); panel.touch();
         return out;
     }
     async function importRecordFile(file) {
+        if (importing.text) return null;
+        importProgress("Importing… reading the file"); await breathe();
+        try { return await importRecordFileInner(file); } finally { importProgress(""); }
+    }
+    async function importRecordFileInner(file) {
         const text = await file.text();
         const { data, error } = parseRecordFile(text);
         // Not a record export: Toolasha's market history on its own (its listing array or its CSV) goes in the same way.
@@ -5190,6 +5207,7 @@
 #mds-root .mds-tabs{display:inline-grid;grid-template-columns:repeat(6,auto);margin:0 14px;border:1px solid rgba(230,239,243,.16);border-radius:8px;overflow:hidden;align-self:flex-start}
 #mds-root .mds-tabrow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 0}
 #mds-root .mds-bar.mds-io{margin:0 14px;gap:6px 8px;flex:1 1 220px;justify-content:flex-end}
+#mds-root #mds-record-file:disabled{opacity:.75;cursor:progress}
 #mds-root .mds-io-l{flex:1 0 100%;text-align:right;font-size:.786em;letter-spacing:.08em;text-transform:uppercase;color:rgba(230,239,243,.6);line-height:1.2}
 #mds-root .mds-tabs button{background:transparent;border:0;border-right:1px solid rgba(230,239,243,.16);border-bottom:1px solid rgba(230,239,243,.16);margin:0 -1px -1px 0;color:#e6eff3;padding:6px 14px;cursor:pointer;font:500 1em/1.2 "Inter",system-ui,sans-serif}
 #mds-root .mds-tabs button.mds-drop{box-shadow:inset 0 0 0 1px #f0a830}
@@ -5745,7 +5763,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // Built once. Refreshes touch only text and table rows, so an open dropdown, the scroll position and an
             // expanded section are never torn down.
             root.innerHTML = `<div class="mds-head"><strong>Metz Dungeon Stats</strong><span class="mds-sub" title="build ${BUILD}">v${VERSION}</span><button class="mds-refresh-prices mds-head-btn" title="Fetch the marketplace prices again now">Refresh prices</button><span class="mds-sub mds-prices-note"></span><button class="mds-next-price mds-head-btn" hidden></button><button class="mds-x" title="Close">×</button></div>
-<div class="mds-tabrow"><div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div><div class="mds-bar mds-io"><span class="mds-io-l">Move the record between PCs</span><button id="mds-export" title="One file with this character's whole record: runs, loot, sales, market history and XP. Import it on your other PC">Export record (JSON)</button><button id="mds-record-file" title="Merge a file from your other PC: this character's exported record, or Toolasha's market history on its own (JSON or CSV). Nothing counts twice">Import record file…</button><input type="file" id="mds-record-input" accept=".json,.csv,application/json,text/csv" hidden></div></div>
+<div class="mds-tabrow"><div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div><div class="mds-bar mds-io"><span class="mds-io-l">Move the record between PCs</span><button id="mds-export" title="One file with this character's whole record: runs, loot, sales, market history and XP. Import it on your other PC">Export record (JSON)</button><button id="mds-record-file" title="Merge a file from your other PC: this character's exported record, or Toolasha's market history on its own (JSON or CSV). Nothing counts twice"${importing.text ? " disabled" : ""}>${importing.text || IMPORT_LABEL}</button><input type="file" id="mds-record-input" accept=".json,.csv,application/json,text/csv" hidden></div></div>
 <div class="mds-body">
 <p class="mds-status" id="mds-status"></p>
 <div class="mds-banner" id="mds-update" hidden><span id="mds-update-text" translate="no"></span><a id="mds-update-go" target="_blank" rel="noopener">Update</a><button class="mds-x" title="Dismiss for this session">×</button></div>
