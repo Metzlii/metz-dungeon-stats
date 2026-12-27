@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.73
+// @version      0.2.74
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.73";
+    const VERSION = "0.2.74";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.2";
+    const BUILD = "2026-12-27.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1007,6 +1007,9 @@
         const AMP = { physical: "physicalAmplify", water: "waterAmplify", nature: "natureAmplify", fire: "fireAmplify" };
         const RES = { physical: ["armor", "totalArmor", "armorPenetration"], water: ["waterResistance", "totalWaterResistance", "waterPenetration"], nature: ["natureResistance", "totalNatureResistance", "naturePenetration"], fire: ["fireResistance", "totalFireResistance", "firePenetration"] };
         const resistRatio = (r, pen) => { if (pen > 0 && r > 0) r = r / (1 + pen); return r < 0 ? (100 - r) / 100 : 100 / (100 + r); };
+        // Smite "scales with the enemy's max HP, reaching its full value at 10,000 max HP": the share of the line a hit on
+        // this target gets (linear from zero, the developer 2026-12-04).
+        const smiteShare = t => Math.min(1, Math.max(0, (Number(t && t.mhp) || 0) / 10000));
         const hitChance = (acc, eva) => { const a = Math.pow(Math.max(0, acc), 1.4), e = Math.pow(Math.max(0, eva), 1.4); return a + e > 0 ? a / (a + e) : 1; };
         // What a hit's damage carries, as the kernel builds it (attack.rs, unit.rs): amplify of its damage type, the
         // damage buffs (one pool, 1 + their sum), 10 + the style's level, the chance to hit (accuracy against
@@ -1036,8 +1039,9 @@
             const rk0 = RES[d] || RES.physical, lvKey0 = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel";
             const readM = new Set([AMP[d], "damage", lvKey0, "attackLevel", "accuracy", "criticalRate", "criticalDamage"]), readT = new Set(["evasion", rk0[0], "damageTaken"]);
             const mine = [...src.fx.list.values()].filter(x => x.until > at && readM.has(x.type)), theirs = [...tgt.debuffs.values()].filter(x => x.until > at && readT.has(x.type));
-            const tal = (k, on) => { const v = on ? Number(src.cs[k]) || 0 : 0; if (v > 0) mine.push({ type: k, flat: v, ratio: 0, until: Infinity, src: k, by: src.name }); };
-            tal("smite", tgt.boss); tal("shatter", isCrit); tal("consistency", hk === "auto");
+            // 0.2.74: Smite follows the target's max HP (its full value from 10,000 up, in proportion below), boss or not.
+            const tal = (k, on) => { const v = (Number(on) || 0) * (Number(src.cs[k]) || 0); if (v > 0) mine.push({ type: k, flat: v, ratio: 0, until: Infinity, src: k, by: src.name }); };
+            tal("smite", smiteShare(tgt)); tal("shatter", isCrit); tal("consistency", hk === "auto");
             // Finisher (the Taurus Slasher, test server 2026-12-13): +30% on a direct hit at an enemy below half its HP
             // as the hit is rolled (the kernel's rule, attack.rs). Its own factor on the hit, credited to the hitter.
             tal("finisher", !/^dot:/.test(key) && finisherOn(tgt));
@@ -1275,7 +1279,7 @@
             const top = Math.floor((1 + (Number(src.cs[ak]) || 0) + amp - t0[ak]) * (ratio * maxD + flat) * (1 + (Number(src.cs.criticalDamage) || 0) + cd - t0.criticalDamage));
             let rr = 0, rf = 0, dt = Number(tgt.cs.damageTaken) || 0;
             for (const x of tgt.debuffs.values()) { if (!(x.until > at)) continue; if (x.type === rk[0]) { rr += x.ratio; rf += x.flat; } else if (x.type === "damageTaken") dt += x.flat; }
-            const k = resistRatio((Number(tgt.res[rk[1]]) || 0) * (1 + rr) + rf, (Number(src.cs[rk[2]]) || 0) + (Number(src.cs.shatter) || 0)) * (1 + dt) * (tgt.boss ? 1 + (Number(src.cs.smite) || 0) : 1) * (key !== "auto" && !/^\/abilities\//.test(key) || !finisherOn(tgt) ? 1 : 1 + (Number(src.cs.finisher) || 0)) * (1 + (Number(src.cs[key === "auto" ? "autoAttackDamage" : "abilityDamage"]) || 0));
+            const k = resistRatio((Number(tgt.res[rk[1]]) || 0) * (1 + rr) + rf, (Number(src.cs[rk[2]]) || 0) + (Number(src.cs.shatter) || 0)) * (1 + dt) * (1 + (Number(src.cs.smite) || 0) * smiteShare(tgt)) * (key !== "auto" && !/^\/abilities\//.test(key) || !finisherOn(tgt) ? 1 : 1 + (Number(src.cs.finisher) || 0)) * (1 + (Number(src.cs[key === "auto" ? "autoAttackDamage" : "abilityDamage"]) || 0));
             const near = f => dmg >= Math.ceil(top * k * f) - 1 && dmg <= Math.ceil((top + 1) * k * f) + 1;
             return near(1) ? 0 : near(1 + Number(src.cs.taskDamage)) ? 1 : -1;
         }

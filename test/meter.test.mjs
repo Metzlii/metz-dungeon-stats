@@ -228,6 +228,19 @@ console.log("meter: rules ok");
     console.log("a slow's prevented damage checks out");
 }
 
+// 0.2.74: Smite's share of a hit follows the target's max HP: all of the line from 10,000 HP, half of it at 5,000,
+// whether or not the game data calls the monster a boss.
+{
+    const smiteOn = maxHp => { const tm = createMeter({ ability: h => info[h] || null, isBoss: () => false });
+        tm.newBattle({ type: "new_battle", battleId: 131, wave: 1, players: [player("Tal", 1, 1000, "", { smite: 0.08 })], monsters: [monster("Dragon", maxHp)] }, 0);
+        tm.update(upd(131, { 0: { atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: maxHp - 1000, dmgCounter: 1 } }), 1000);
+        return tm.snapshot(1000).players.Tal.abilities.smite.added; };
+    assert.ok(Math.abs(smiteOn(90000) - 1000 * 0.08 / 1.08) < 1e-6, "full value past 10,000 max HP");
+    assert.ok(Math.abs(smiteOn(10000) - 1000 * 0.08 / 1.08) < 1e-6, "full value at 10,000 max HP");
+    assert.ok(Math.abs(smiteOn(5000) - 1000 * 0.04 / 1.04) < 1e-6, "half the line at 5,000 max HP");
+    console.log("Smite follows the target's max HP");
+}
+
 // Talisman lines (test server, 2026-11-25): rows of their own on the player wearing them.
 {
     const tm = createMeter({ ability: h => info[h] || null, isBoss: h => h === "/monsters/boss" });
@@ -247,7 +260,9 @@ console.log("meter: rules ok");
     // Crit rate (2026-11-28): the marker moving onto the new number is a crit; a miss is not a landed hit.
     // Four autos (the message names the NEXT action): crit, crit that kills, miss, plain hit.
     assert.deepEqual([me.abilities.auto.crits, me.abilities.auto.critable, me.crits, me.critable], [2, 3, 2, 3]);
-    assert.ok(me.abilities.consistency.added > 0 && !me.abilities.smite, "Consistency on auto attacks; no Smite off a boss");
+    assert.ok(me.abilities.consistency.added > 0, "Consistency on auto attacks");
+    // 0.2.74: Smite follows the target's max HP, so a 300 HP rat earns 3% of the line: a little, not nothing.
+    assert.ok(me.abilities.smite.added > 0 && me.abilities.smite.added < me.abilities.consistency.added / 10, "Smite on a small monster is small");
     // Water Strike with two damage numbers on the target: Echo, a third of the damage.
     tm.update(upd(31, { 0: { atkCounter: 5, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 5 } }), 5000);
     me = tm.snapshot(5000).players.Tal;
