@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.77
+// @version      0.2.78
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.77";
+    const VERSION = "0.2.78";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.8";
+    const BUILD = "2026-12-27.9";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -2483,20 +2483,36 @@
     // small as it goes: `mons` the monsters seen, `w` the waves from `first` on, one character a monster (its place
     // in `mons`), a dot between waves; a wave not seen is empty. A run joined part-way holds only the waves seen.
     const SPAWN_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const spawnLog = { runId: null, mons: [], waves: {} };
+    // 0.2.78: the waves of the run in progress are kept by dungeon and battle id, not by this script's run (a reload, as
+    // a script update is, ends that run and opens another part-way), and saved with the record as they are seen, so a
+    // reload loses none (operator, 2026-12-27: a whole dungeon watched and three waves kept).
+    const spawnLog = { key: null, mons: [], waves: {} };
+    const spawnKey = run => (run ? `${run.zone}|${run.battleId}` : null);
+    const spawnSave = () => { if (state.record && state.ready) state.record.queue("meta", { key: "spawnOpen", value: spawnLog.key ? { key: spawnLog.key, mons: spawnLog.mons, waves: spawnLog.waves, at: serverNow() } : null }); };
+    function spawnRestore(saved) {
+        if (!isObj(saved) || !saved.key || !Array.isArray(saved.mons) || !isObj(saved.waves) || serverNow() - num(saved.at) > 3 * 3600e3) return;
+        spawnLog.key = String(saved.key); spawnLog.mons = saved.mons.map(String); spawnLog.waves = { ...saved.waves };
+    }
+    // The run in progress as its event will read, for the Enemies tab; null with no wave seen.
+    function spawnFields(run, result) {
+        const waves = spawnLog.waves, seen = Object.keys(waves).map(Number).sort((x, y) => x - y); if (!seen.length) return null;
+        const first = seen[0], last = seen[seen.length - 1], parts = []; for (let w = first; w <= last; w++) parts.push(waves[w] || "");
+        return { zone: run.zone, tier: run.tier, battleId: run.battleId, result, gv: ref.version || null, mons: spawnLog.mons.slice(), first, w: parts.join(".") };
+    }
+    const spawnLive = () => { const run = state.run; if (!run || spawnLog.key !== spawnKey(run)) return null; const f = spawnFields(run, "open"); return f ? { ...f, at: serverNow(), live: true } : null; };
     const spawnStats = { loaded: false, loading: false, runs: [], rev: 0 };
     function noteSpawns(run, wave, monsters) {
         if (!run || !(wave > 0) || !(wave <= 500) || !Array.isArray(monsters)) return;
-        if (spawnLog.runId !== run.id) { spawnLog.runId = run.id; spawnLog.mons = []; spawnLog.waves = {}; }
+        // Another run: another dungeon or battle id, or a wave before the last one kept (a run begun again under its id).
+        const key = spawnKey(run), kept = Object.keys(spawnLog.waves);
+        if (spawnLog.key !== key || (kept.length && wave < Math.max(...kept.map(Number)))) { spawnLog.key = key; spawnLog.mons = []; spawnLog.waves = {}; }
         if (spawnLog.waves[wave]) return;
         let row = ""; for (const u of monsters) { const name = String((u && u.hrid) || "").split("/").pop(); if (!name) continue; let i = spawnLog.mons.indexOf(name); if (i < 0) { if (spawnLog.mons.length >= SPAWN_CHARS.length) continue; i = spawnLog.mons.push(name) - 1; } row += SPAWN_CHARS[i]; }
-        if (row) spawnLog.waves[wave] = row;
+        if (row) { spawnLog.waves[wave] = row; spawnStats.rev++; spawnSave(); }
     }
     function emitSpawns(run, result) {
-        if (spawnLog.runId !== run.id) return; const waves = spawnLog.waves, mons = spawnLog.mons; spawnLog.runId = null; spawnLog.mons = []; spawnLog.waves = {};
-        const seen = Object.keys(waves).map(Number).sort((x, y) => x - y); if (!seen.length) return;
-        const first = seen[0], last = seen[seen.length - 1], parts = []; for (let w = first; w <= last; w++) parts.push(waves[w] || "");
-        emit("spawns", { zone: run.zone, tier: run.tier, battleId: run.battleId, result, gv: ref.version || null, mons, first, w: parts.join(".") }, "new_battle", run.endAt);
+        if (spawnLog.key !== spawnKey(run)) return; const fields = spawnFields(run, result); spawnLog.key = null; spawnLog.mons = []; spawnLog.waves = {}; spawnSave();
+        if (fields) emit("spawns", fields, "new_battle", run.endAt);
     }
     // A spawns event back as { wave: [monster, ...] }.
     function spawnWaves(ev) {
@@ -3385,6 +3401,7 @@
             state.meta = {}; for (const r of metaRows) state.meta[r.key] = r.value !== undefined ? r.value : r;
             if (state.meta.ledger) restoreLedger(state.meta.ledger);
             if (isObj(state.meta.artisan)) state.artisan = state.meta.artisan;
+            spawnRestore(state.meta.spawnOpen);
             state.xpRec = null; xpRec();
             xpAbilityStart();
             state.marketHistory = new Map(); for (const l of (Array.isArray(state.meta.marketHistory) ? state.meta.marketHistory : [])) if (l && l.id != null) state.marketHistory.set(l.id, l);
@@ -6851,6 +6868,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const here = currentDungeonZone(), key = [spawnStats.rev, enemyPick, here, uiLang()].join("|"); if (key === enemyKey) return; enemyKey = key;
             const kept = [], lastOf = new Map();
             for (const ev of spawnStats.runs.slice().sort((a, b) => num(a.at) - num(b.at))) { const k = ev.zone + "|" + ev.battleId, p = lastOf.get(k); if (p && Math.abs(num(ev.at) - num(p.at)) < 120000) { if (String(ev.w || "").length > String(p.w || "").length) { kept[kept.indexOf(p)] = ev; lastOf.set(k, ev); } continue; } kept.push(ev); lastOf.set(k, ev); }
+            const live = spawnLive(); if (live) kept.push(live); // the run in progress counts as it goes
             const zones = [...new Set(kept.map(e => e.zone))].filter(z => ref.dungeons[z]).sort((a, b) => ref.dungeons[a].sortIndex - ref.dungeons[b].sortIndex);
             const zone = zones.includes(enemyPick) ? enemyPick : zones.includes(here) ? here : kept.length ? kept[kept.length - 1].zone : null;
             const opts = zones.map(z => `<option value="${esc(z)}"${z === zone ? " selected" : ""}>${esc(gameName("actionNames", z, ref.dungeons[z].name))}</option>`).join("");
