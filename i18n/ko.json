@@ -690,5 +690,7 @@
  "Not in this wave's own spawn table": "이 웨이브의 출현 테이블에 없음",
  "{place}: {n} runs since {date}.": "{place}: {date}부터 {n}런.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "게임 {version}: 첫 구간 이후 {b}개 웨이브 중 {a}개에 이전 구간 테이블의 몬스터가 나왔습니다({p}%).",
- "The game's Collect All was not found; collect in the marketplace yourself.": "게임의 모두 수령 기능을 찾지 못했습니다. 마켓에서 직접 수령하세요."
+ "The game's Collect All was not found; collect in the marketplace yourself.": "게임의 모두 수령 기능을 찾지 못했습니다. 마켓에서 직접 수령하세요.",
+ "Highest hit": "최고 타격",
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "한 번의 타격으로 적 하나에게서 깎은 최대 HP. 처치하는 타격은 적에게 남아 있던 HP만 셉니다"
 }

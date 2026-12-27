@@ -690,5 +690,7 @@
  "Not in this wave's own spawn table": "このウェーブ自身の出現テーブルにいません",
  "{place}: {n} runs since {date}.": "{place}：{date} からの {n} 周回。",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "ゲーム {version}： 最初の区間より後の {b} ウェーブのうち {a} ウェーブに前の区間のテーブルのモンスターが出ました（{p}%）。",
- "The game's Collect All was not found; collect in the marketplace yourself.": "ゲームの一括受け取りが見つかりませんでした。マーケットでご自身で受け取ってください。"
+ "The game's Collect All was not found; collect in the marketplace yourself.": "ゲームの一括受け取りが見つかりませんでした。マーケットでご自身で受け取ってください。",
+ "Highest hit": "最大の一撃",
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "一撃で敵 1 体から削った最大の HP。とどめの一撃は敵に残っていた HP までしか数えません"
 }

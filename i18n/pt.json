@@ -690,5 +690,7 @@
  "Not in this wave's own spawn table": "Não está na tabela de aparição desta vaga",
  "{place}: {n} runs since {date}.": "{place}: {n} runs desde {date}.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Jogo {version}: {a} de {b} vagas depois do primeiro trecho tiveram um monstro de uma tabela anterior ({p}%).",
- "The game's Collect All was not found; collect in the marketplace yourself.": "O Collect All do jogo não foi encontrado; colete você mesmo no mercado."
+ "The game's Collect All was not found; collect in the marketplace yourself.": "O Collect All do jogo não foi encontrado; colete você mesmo no mercado.",
+ "Highest hit": "Maior golpe",
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "O máximo de PV que um único golpe tirou de um inimigo. Um golpe fatal conta apenas os PV que restavam ao inimigo"
 }

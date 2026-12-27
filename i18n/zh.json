@@ -690,5 +690,7 @@
  "Not in this wave's own spawn table": "不在这一波自身的刷怪表中",
  "{place}: {n} runs since {date}.": "{place}：自 {date} 起 {n} 轮。",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "游戏 {version}：第一段之后的 {b} 波中有 {a} 波出现了更早的表中的怪物（{p}%）。",
- "The game's Collect All was not found; collect in the marketplace yourself.": "未找到游戏的全部收取功能；请自行在市场中收取。"
+ "The game's Collect All was not found; collect in the marketplace yourself.": "未找到游戏的全部收取功能；请自行在市场中收取。",
+ "Highest hit": "最高伤害",
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "单次命中从一个敌人身上打掉的最多 HP。击杀的一击只算敌人剩余的 HP"
 }

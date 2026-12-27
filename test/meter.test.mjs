@@ -55,6 +55,9 @@ const mage = s.players.Mage, tank = s.players.Tank, healer = s.players.Healer;
 assert.equal(mage.abilities["/abilities/water_strike"].dmg, 300, "the first cast was the Water Strike prepared at the start");
 assert.equal(mage.abilities["/abilities/life_drain"].dmg, 100 + 100 + 550, "then Life Drain twice, the second killing both");
 assert.equal(mage.abilities["/abilities/life_drain"].casts, 2);
+// Highest hit (0.2.81): the most HP one number took off one enemy. The last Life Drain took the imp's 100 and the golem's 550.
+assert.equal(mage.abilities["/abilities/water_strike"].top, 300);
+assert.equal(mage.abilities["/abilities/life_drain"].top, 550, "the largest of its three hits, not their sum");
 assert.equal(mage.abilities["/abilities/life_drain"].heal, 40, "Life Drain heals its caster");
 assert.equal(mage.healBy.regen, 10);
 assert.equal(mage.healBy["Healer: /abilities/heal"], 250);

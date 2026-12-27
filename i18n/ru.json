@@ -690,5 +690,7 @@
  "Not in this wave's own spawn table": "Нет в таблице появления этой волны",
  "{place}: {n} runs since {date}.": "{place}: {n} забегов с {date}.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Игра {version}: в {a} из {b} волн после первого отрезка был монстр из более ранней таблицы ({p}%).",
- "The game's Collect All was not found; collect in the marketplace yourself.": "Игровая кнопка «Собрать всё» не найдена; заберите сами на рынке."
+ "The game's Collect All was not found; collect in the marketplace yourself.": "Игровая кнопка «Собрать всё» не найдена; заберите сами на рынке.",
+ "Highest hit": "Сильнейший удар",
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "Больше всего HP, снятых одним ударом с одного врага. Добивающий удар считает только HP, оставшиеся у врага"
 }
