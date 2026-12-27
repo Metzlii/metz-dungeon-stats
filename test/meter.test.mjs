@@ -263,10 +263,17 @@ console.log("meter: rules ok");
     assert.ok(me.abilities.consistency.added > 0, "Consistency on auto attacks");
     // 0.2.74: Smite follows the target's max HP, so a 300 HP rat earns 3% of the line: a little, not nothing.
     assert.ok(me.abilities.smite.added > 0 && me.abilities.smite.added < me.abilities.consistency.added / 10, "Smite on a small monster is small");
-    // Water Strike with two damage numbers on the target: Echo, a third of the damage.
+    // Water Strike with two damage numbers on the target: Echo's repeat, a x 1.5 on the 10 damage, shared with the
+    // Smite on the same hit (0.25 x 300 / 10,000 on this rat): together 10 x (1 - 1 / (1.5 x 1.0075)), Echo's part
+    // the mean of going first and going last (0.2.79; a flat third of the damage before).
+    const smiteBefore = me.abilities.smite.added;
     tm.update(upd(31, { 0: { atkCounter: 5, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 5 } }), 5000);
     me = tm.snapshot(5000).players.Tal;
-    assert.equal(me.abilities.echo.casts, 1); assert.ok(Math.abs(me.abilities.echo.added - 10 / 3) < 1e-9);
+    assert.equal(me.abilities.echo.casts, 1);
+    { const a = 1.5, b = 1.0075, echoPart = 10 * 0.5 * (1 + b) / 2 / (a * b), smitePart = 10 * 0.0075 * (1 + a) / 2 / (a * b);
+      assert.ok(Math.abs(me.abilities.echo.added - echoPart) < 1e-9, `Echo's share ${me.abilities.echo.added} against ${echoPart}`);
+      assert.ok(Math.abs(me.abilities.smite.added - smiteBefore - smitePart) < 1e-9, "Smite's share of the same hit");
+      assert.ok(me.abilities.echo.added < 10 / 3 && Math.abs(echoPart + smitePart - 10 * (1 - 1 / (a * b))) < 1e-9); }
     // A boss: Smite's share of a hit is 0.25 / 1.25 when nothing else is credited... with Consistency beside it the
     // two shares add up to 1 - 1 / (1.25 x 1.2).
     tm.newBattle(solo(2, [{ ...monster("Boss", 5000), combatDetails: {} }], cs), 6000);

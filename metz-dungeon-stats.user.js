@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.78
+// @version      0.2.79
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.78";
+    const VERSION = "0.2.79";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.9";
+    const BUILD = "2026-12-27.10";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1037,7 +1037,7 @@
         // (w(k) + f w(k + 1)) (M[S + it] - M[S]), out of f x M[all]. `task`: 0 without it, 1 with it, 2 both (the
         // shares without it, and the ones with it as `.alt`), for a monster not yet known to be a task or not.
         const finisherOn = tgt => { const m = Number(tgt.mhp) || 0, before = (Number(tgt.hp) || 0) - (Number(tgt.dhpNow) || 0); return m > 0 && before < 0.5 * m; };
-        function hitShares(src, tgt, key, at, isCrit, task) {
+        function hitShares(src, tgt, key, at, isCrit, task, echo) {
             if (!src.fx || !tgt.debuffs) return [];
             const hk = /^dot:/.test(key) ? key.slice(4) : key; if (hk !== "auto" && !/^\/abilities\//.test(hk)) return [];
             const info = hk === "auto" ? null : abilityOf(hk);
@@ -1051,6 +1051,11 @@
             // Finisher (the Taurus Slasher, test server 2026-12-13): +30% on a direct hit at an enemy below half its HP
             // as the hit is rolled (the kernel's rule, attack.rs). Its own factor on the hit, credited to the hitter.
             tal("finisher", !/^dot:/.test(key) && finisherOn(tgt));
+            // 0.2.79: Echo's repeat (half strength, in the cast's own message) is one more factor on the message's damage,
+            // x 1.5, shared like the others (operator, 2026-12-27). Before, Echo took the repeat's whole damage, a third of
+            // the message, while Smite beside it was shared down with the drinks and buffs, so Echo read above Smite when
+            // alone it is worth less (6.8% against 8.9% of his damage at G6; the simulator's 78 against 100).
+            if (echo) mine.push({ type: "echoRep", flat: 0.5, ratio: 0, until: Infinity, src: "echo", by: src.name });
             // Mayhem and Pierce (the patch of 2026-12-23; 0.2.50): an auto attack at the last enemy deals 5% more damage
             // (Mayhem) or carries 10% more armour penetration (Pierce); one enemy alone is the last. The two figures
             // are the game's rule and in no data. "Last" as the kernel reads it: the only one standing as the swing
@@ -1067,7 +1072,7 @@
             const rk = RES[d] || RES.physical, lvKey = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel", pen = Number(src.cs[rk[2]]) || 0, baseRes = Number(tgt.res[rk[1]]) || 0;
             const C = [[mine, AMP[d], "flat"], [mine, "damage", "ratio"], [mine, lvKey, "ratio"], [mine, lvKey, "flat"], [mine, "attackLevel", "ratio"], [mine, "attackLevel", "flat"], [mine, "accuracy", "ratio"],
                 [mine, "criticalRate", "flat"], [mine, "criticalDamage", "flat"], [mine, "smite", "flat"], [mine, "shatter", "flat"], [mine, "consistency", "flat"],
-                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"], [mine, "finisher", "flat"], [mine, "mayhemLast", "flat"], [mine, "pierceLast", "flat"]];
+                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"], [mine, "finisher", "flat"], [mine, "mayhemLast", "flat"], [mine, "pierceLast", "flat"], [mine, "echoRep", "flat"]];
             const nc = C.length, base = new Float64Array(nc), coef = new Float64Array(nc * n);
             for (let c = 0; c < nc; c++) { const l = C[c][0], type = C[c][1], f = C[c][2]; for (const x of l) if (x.type === type) { if (x.bit < 0) base[c] += x[f]; else coef[c * n + x.bit] += x[f]; } }
             const lvBase = src.fx.lvBase, fb = src.fx.base, accSt = src.acc[st] || 0, accDen = (10 + (src.lv.attackLevel || 0)) * (1 + src.fx.acc0), evaSt = tgt.eva[st] || 0;
@@ -1077,7 +1082,7 @@
                 const h = hitChance(acc, evaSt * (1 + S[12]) + S[13]);
                 let pc = crB + S[7]; if (st === "ranged") pc += 0.3 * h;
                 const r = baseRes * (1 + S[14]) + S[15];
-                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]) * (1 + S[17]) * (1 + S[18]);
+                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]) * (1 + S[17]) * (1 + S[18]) * (1 + S[20]);
                 return { v: v0 * resistRatio(r, pen + S[19]), vc: v0 * resistRatio(r, pen + S[19] + S[10]), roll: 1 + S[11], pc: Math.max(0, Math.min(1, pc)), cd: cdB + S[8] };
             };
             const all = (1 << n) - 1, Sall = base.slice(); for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) Sall[c] += coef[c * n + i];
@@ -1714,8 +1719,9 @@
                     const add = overkillHit(who, e, key, dmg, okFirst); okFirst = false; okAdd = add;
                     if (add > 0) { payShares([{ by: who.s.name, src: "overkill", frac: add / dmg }], dmg, who.s.name); abilityRow(p, "overkill").casts++; }
                     // Echo: a second damage number on the target in the cast's own message is the repeat, a roll of
-                    // its own at half strength. The two are not sent apart, so a third of the damage is its share.
-                    if (key !== "auto" && Number(who.s.cs.echo) > 0 && e.ddmg >= 2) { payShares([{ by: who.s.name, src: "echo", frac: 1 / 3 }], dmg, who.s.name); if (!echoed) { echoed = true; abilityRow(p, "echo").casts++; } }
+                    // its own at half strength. The two are not sent apart; its share is worked out with the hit's
+                    // other shares below (0.2.79).
+                    if (key !== "auto" && Number(who.s.cs.echo) > 0 && e.ddmg >= 2) { e.echoNow = true; if (!echoed) { echoed = true; abilityRow(p, "echo").casts++; } }
                 }
                 if (/^dot:/.test(key)) payShares((e.s.dotShares || {})[who.s.name] || [], dmg, who.s.name, e.s.name);
                 else {
@@ -1725,7 +1731,10 @@
                     else if (tk && tk.own) { tk.own = false; if (kn === 0) taskSet(tk, 0, who.s.name); }
                     e.s.dhpNow = e.dhp;   // Finisher reads the target's HP before this message's damage
                     e.s.lastNow = aliveBefore === 1;
-                    const shares = hitShares(who.s, e.s, key, at, e.dcrit > 0, !tk ? 0 : tk.v === 1 ? 1 : tk.v === -1 && tk.tries < TASK_TRIES ? 2 : 0); payShares(shares, dmg, who.s.name, e.s.name);
+                    const shares = hitShares(who.s, e.s, key, at, e.dcrit > 0, !tk ? 0 : tk.v === 1 ? 1 : tk.v === -1 && tk.tries < TASK_TRIES ? 2 : 0, !!e.echoNow); payShares(shares, dmg, who.s.name, e.s.name);
+                    // With no shares to be had (the hitter's stats not known), the repeat's own third as before.
+                    if (e.echoNow && !shares.length && !shares.alt) payShares([{ by: who.s.name, src: "echo", frac: 1 / 3 }], dmg, who.s.name);
+                    e.echoNow = false;
                     if (shares.alt) { tk.tries++; taskPend(tk, shares, shares.alt, dmg, e.s.name); }
                     const inf2 = abilityOf(key); if (inf2 && inf2.dot) (e.s.dotShares || (e.s.dotShares = {}))[who.s.name] = shares;
                     if (tk && kn !== 1 && who === actor && e.isCrit && e.ddmg === 1 && e.s.hp > 0 && !(okAdd > 0) && (tk.v === -1 || tk.run > 0 || at - tk.at >= TASK_EVERY)) { tk.at = at; taskSee(tk, critSeen(who.s, e.s, key, at, dmg), who.s.name, e.s.hrid); }
