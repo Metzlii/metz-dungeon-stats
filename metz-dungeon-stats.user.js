@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.71
+// @version      0.2.72
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.71";
+    const VERSION = "0.2.72";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-26.12";
+    const BUILD = "2026-12-27.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1418,7 +1418,11 @@
             // monsters already dead). That is the same wave going on, not a new one: it used to close the wave with its
             // monsters standing and count one wave more. The wave keeps its start, its tallies and what each unit has
             // on it; the players' buffs and figures are read again from the message, as at any wave start.
-            const again = !planet && same && !!battle && (Number(m.wave) || 0) === battle.wave && monsters.length === battle.m.length && monsters.every((u, i) => battle.m[i] && battle.m[i].name === u.name && battle.m[i].hp === u.hp);
+            // 0.2.72 (operator's overnight recording of 2026-12-27: one wave, 38,197 HP "unexplained"). When messages went
+            // missing before the repeat (4.5 s there), its monsters have less HP than the meter holds. Still the same wave:
+            // the HP that went in between (9,713 there) is lost with nobody credited, and that is all that is counted.
+            // A monster with more HP than the meter holds is not this case (a run starting over, below).
+            const again = !planet && same && !!battle && (Number(m.wave) || 0) === battle.wave && monsters.length === battle.m.length && monsters.every((u, i) => battle.m[i] && battle.m[i].name === u.name && u.hp <= battle.m[i].hp);
             // A dungeon run that starts over under the same id (operator's party, 2026-12-26: a wipe on wave 50, then wave 1
             // again with battle id 1; "216.0k HP unexplained" was the boss wave's monsters, still standing). The wave number
             // did not go up, so this is another run: the wave being fought was lost, not finished, and the HP its monsters
@@ -1429,6 +1433,8 @@
             if (restart) prevB = null;
             if (again) {
                 const carry = (fresh, old) => { for (const [i, u] of fresh.entries()) { const o = old[i]; if (o && o.name === u.name) for (const k of Object.keys(o)) if (!(k in u)) u[k] = o[k]; } };
+                const missed = monsters.reduce((t, u, i) => t + Math.max(0, battle.m[i].hp - u.hp), 0);
+                if (missed > 0) { battle.lost += missed; cur.monsterHpLost += missed; battle.unassigned += missed; cur.unassigned += missed; }
                 carry(monsters, battle.m); carry(players, battle.p);
                 for (const [i, u] of monsters.entries()) { const o = battle.m[i]; u.debuffs = o.debuffs; }
                 battle.p = players; battle.m = monsters; battle.lastAt = at; cur.lastAt = at;

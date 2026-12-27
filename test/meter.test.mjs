@@ -705,6 +705,17 @@ if (capture) {
     const sc = c.close();
     assert.equal(sc.waves, 2, "the repeat is not a wave of its own"); assert.deepEqual([sc.check.waves, sc.check.balanced, sc.check.gap], [1, 1, 0]);
     assert.equal(sc.players.Mage.dealt, 1000); assert.equal(sc.unassigned, 0);
+    // 0.2.72: messages went missing before the repeat, so its monster has less HP than the meter holds. Still the same
+    // wave; only the HP that went in between is counted, as lost with nobody credited.
+    const lateWave = mk(); lateWave.newBattle(wave(124, 1, [monster("Crab", 1000)]), 0);
+    lateWave.update(upd(124, { 0: { atkCounter: 1, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 600, dmgCounter: 1 } }), 1000);
+    const late = wave(124, 1, [{ ...monster("Crab", 1000), currentHitpoints: 450, damageSplatCounter: 2 }]); late.players[0].attackAttemptCounter = 2;
+    assert.equal(lateWave.newBattle(late, 6000), null);
+    lateWave.update(upd(124, { 0: { atkCounter: 3, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 0, dmgCounter: 3 } }), 7000);
+    lateWave.newBattle(wave(124, 2, [monster("Crab", 500)]), 8000);
+    const sLate = lateWave.close();
+    assert.equal(sLate.waves, 2, "the late repeat is not a wave of its own"); assert.deepEqual([sLate.check.waves, sLate.check.balanced, sLate.check.gap], [1, 0, 150], "only the HP that went missing is the gap");
+    assert.equal(sLate.monsterHpLost, 1000); assert.equal(sLate.unassigned, 150); assert.equal(sLate.players.Mage.dealt, 850);
     // A wave that really starts over (monsters back at full HP) is the run starting over under the same id (0.2.69: a
     // wipe, then wave 1 again): the run that was going closes with its last wave lost, not finished, so the HP its
     // monsters kept is no gap in the check, and a new session begins.
