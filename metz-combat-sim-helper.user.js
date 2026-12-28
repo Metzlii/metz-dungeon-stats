@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.15
+// @version      0.8.16
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,9 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.16 (2026-12-27), a party member with no loadout selected: the panel kept asking for their View Loadout, which
+// has nothing to show (Kim's report). Their party slot names no loadout, so they fight in what they wear and their
+// profile is their group gear: the note no longer names them, and their chip says "no loadout selected".
 // 0.8.15 (2026-12-27), enhancers: a profile window has an "Enhancing sim" button that sends that player to the
 // simulator's Enhancing tab (level, tool, gear, house, shrines, achievements, belt and talismans, as far as the
 // profile shows them; nothing is sent to the game). An export also carries what an enhancer's setup needs and
@@ -896,6 +899,7 @@
     // Every party slot names the loadout its member has selected for group combat, by id. Kept as the game last
     // sent it (the login message, then each party_updated, which replaces the whole party block).
     let partyLoadoutIds = new Map(); // characterID (as a string) -> characterLoadoutID
+    let partyNoLoadout = new Set(); // characterIDs (as strings) in the party whose slot names no loadout (0.8.16)
     let ownCharacterId = null;
     const memberIds = new Map(); // character name -> characterID, from the party block and from the battle (0.7.7)
     // A character id the way the game's own menu sends it: a number (the slot's characterID). The party list is keyed
@@ -915,15 +919,20 @@
             const card = slot && slot.characterID != null ? ((partyInfo.sharableCharacterMap || {})[slot.characterID] || null) : null;
             if (card && card.name) memberIds.set(card.name, asId(slot.characterID));
         }
-        const next = new Map();
+        const next = new Map(), none = new Set();
         for (const slot of Object.values((partyInfo && partyInfo.partySlotMap) || {})) {
-            if (slot && slot.characterID != null && slot.characterLoadoutID) next.set(String(slot.characterID), slot.characterLoadoutID);
+            if (!slot || slot.characterID == null) continue;
+            if (slot.characterLoadoutID) next.set(String(slot.characterID), slot.characterLoadoutID);
+            else none.add(String(slot.characterID));
         }
         partyLoadoutIds = next;
+        partyNoLoadout = none;
         try { render(); } catch (_e) { /* the panel may not be up yet */ }
     }
     /** The id of your own saved loadout selected for the party, or null outside a party. */
     const ownGroupLoadoutId = () => (ownCharacterId != null && partyLoadoutIds.get(String(ownCharacterId))) || null;
+    /** In the party with no loadout selected for it: they fight in what they wear, and there is no loadout to view. */
+    const noLoadoutSelected = (name) => { const id = memberIds.get(name); return id != null && partyNoLoadout.has(String(id)); };
     /** A viewed loadout is stale when its member's party slot now names a different loadout than at the viewing. */
     const groupIsStale = (group) => !!(group && group.characterID != null && group.slotLoadoutId
         && partyLoadoutIds.has(String(group.characterID))
@@ -2324,6 +2333,10 @@
                     ? `Their group combat loadout, read from their profile${group.viewedAt ? ` at ${new Date(group.viewedAt).toLocaleString()}` : ""} while the party was in combat. Open their profile in combat again, or View Loadout, to refresh it; Clear drops it.`
                     : `Their group combat loadout as View Loadout showed it${group.viewedAt ? ` at ${new Date(group.viewedAt).toLocaleString()}` : ""}. View it again to refresh it; Clear drops it.`;
                 chip.appendChild(age);
+            } else if (noLoadoutSelected(name)) {
+                const none = make("span", "muted", "\u00A0\u00B7 no loadout selected");
+                none.title = "Their party slot has no loadout selected, so they fight in what they wear: their profile is their group gear. No View Loadout needed.";
+                chip.appendChild(none);
             }
             chipsEl.appendChild(chip);
         }
@@ -2338,7 +2351,7 @@
         const ownName = owned && owned.name, ownKnown = ownGroupLoadoutId() != null && !!(loadouts && loadouts[ownGroupLoadoutId()]);
         const changed = [...characters.keys()].filter((n) => !(ownKnown && n === ownName) && groupIsStale(groupLoadouts.get(n)));
         if (changed.length) notes.push(`${changed.join(", ")} changed their group loadout since you viewed it \u2014 open Settings \u203a View Loadout on their card again.`);
-        const noGroup = [...characters.keys()].filter((n) => !groupLoadouts.has(n) && !(ownKnown && n === ownName));
+        const noGroup = [...characters.keys()].filter((n) => !groupLoadouts.has(n) && !(ownKnown && n === ownName) && !noLoadoutSelected(n));
         if (noGroup.length) notes.push(`No group combat loadout yet for ${noGroup.join(", ")} \u2014 open Settings \u203a View Loadout on their party card, or open their profile while the party is in combat, so the simulator starts from the loadout they fight with in the party, not what they wear right now.`);
         if (!owned) notes.push("Your inventory has not been seen yet \u2014 reload the game with this script on to capture it.");
         warnEl.textContent = notes.join(" ");
@@ -5103,7 +5116,7 @@
         // copy, the level the game equips, and whether its tile was found on the page.
         savedLevels: () => loadoutHelper.savedLevels(),
         // The one-click buttons: whether the game's handlers were found, and whose character ids are known.
-        quick: () => ({ on: quickButtonsOn(), game: !!gameHandlers(), ids: Object.fromEntries(memberIds), partyCards: document.querySelectorAll('[class*="Party_partySlot__"]').length, battleCards: document.querySelectorAll('[class*="CombatUnit_combatUnit__"]').length, rows: document.querySelectorAll(`.${QUICK_CLASS}`).length }),
+        quick: () => ({ on: quickButtonsOn(), game: !!gameHandlers(), ids: Object.fromEntries(memberIds), noLoadout: [...memberIds.keys()].filter(noLoadoutSelected), partyCards: document.querySelectorAll('[class*="Party_partySlot__"]').length, battleCards: document.querySelectorAll('[class*="CombatUnit_combatUnit__"]').length, rows: document.querySelectorAll(`.${QUICK_CLASS}`).length }),
         viewProfile, viewLoadout,
         loadoutLevels: (id) => (loadouts && loadouts[id] ? loadoutLevels(loadouts[id], owned) : null),
         setup: (name) => { const e = simLoadoutFor(name || character); if (!e) return "nothing stored for " + (name || character); loadoutHelper.start(e); return "helper started for " + e.name; },
