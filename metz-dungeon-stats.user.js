@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.82
+// @version      0.2.83
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.82";
+    const VERSION = "0.2.83";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.12";
+    const BUILD = "2026-12-27.13";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -400,7 +400,7 @@
     // ---------------------------------------------------------------------------------------------------------------
     // Static reference: dungeons, key recipes, openables, item facts. From init_client_data (message or cache).
     // ---------------------------------------------------------------------------------------------------------------
-    const ref = { ready: false, dungeons: {}, keyActions: {}, keyItems: new Set(), realKeys: new Set(), dungeonLoot: new Set(), chestItems: {}, items: {}, tokenShop: {}, skills: {}, abilities: {}, books: {}, levelTable: [], version: null, source: null };
+    const ref = { ready: false, dungeons: {}, keyActions: {}, keyItems: new Set(), realKeys: new Set(), dungeonLoot: new Set(), chestItems: {}, opens: {}, items: {}, tokenShop: {}, skills: {}, abilities: {}, books: {}, levelTable: [], version: null, source: null };
 
     function buildRef(data) {
         if (!isObj(data) || !isObj(data.actionDetailMap) || !isObj(data.itemDetailMap)) return false;
@@ -433,6 +433,8 @@
         for (const [hrid, item] of Object.entries(data.itemDetailMap)) if (item.isOpenable && item.openKeyItemHrid && !ref.chestItems[hrid]) ref.chestItems[hrid] = { zone: null, key: item.openKeyItemHrid };
         Object.entries(ref.dungeons).sort((a, b) => a[1].sortIndex - b[1].sortIndex).forEach(([, dg], i) => { dg.index = i + 1; });
         ref.dungeonLoot = new Set(); for (const [chest, c] of Object.entries(ref.chestItems)) if (c.zone) for (const d of ((data.openableLootDropMap || {})[chest] || [])) if (d && d.itemHrid) ref.dungeonLoot.add(d.itemHrid);
+        // 0.2.83: what each openable holds, for the Next price list of the dungeon being run.
+        ref.opens = {}; for (const [hrid, drops] of Object.entries(data.openableLootDropMap || {})) ref.opens[hrid] = [...new Set((drops || []).map(d => d && d.itemHrid).filter(Boolean))];
         ref.realKeys = new Set([...Object.values(ref.dungeons).map(d => d.keyItem), ...Object.values(ref.chestItems).map(c => c.key)].filter(Boolean));
         // Token shop: shop items paid with exactly one kind of token (the site's chestValue.mjs rule, ZONE-12).
         ref.tokenShop = {};
@@ -706,11 +708,25 @@
     const priceRev = () => `${prices.at}:${live.rev}`;
     const askOf = hrid => { if (prices.map) live.asked.add(hrid); const e = liveOf(hrid); return e ? e[0] : (prices.map && prices.map[hrid] && prices.map[hrid].a) || null; };
     const bidOf = hrid => { if (prices.map) live.asked.add(hrid); const e = liveOf(hrid); return e ? e[1] : (prices.map && prices.map[hrid] && prices.map[hrid].b) || null; };
-    // The Next price button's list: every item a price was looked up for since the page loaded (what the panel has
-    // shown and valued), the most coins first: what is in the bag times the feed's price.
+    // 0.2.83 (operator, 2026-12-27: "The price checker is checking everything in my log, vice the things in my current
+    // dungeon's pool"). Everything the dungeon being run is priced by: what its chests hold (and the chests inside
+    // them), what its tokens buy, its keys and what they are crafted from, and the food and drinks in use. null when
+    // no dungeon is being run.
+    function dungeonPool() {
+        const zone = currentDungeonZone(), dg = zone && ref.dungeons[zone]; if (!dg) return null;
+        const pool = new Set(), open = h => { if (!h || pool.has(h)) return; pool.add(h); for (const d of (ref.opens && ref.opens[h]) || []) open(d); for (const e of ref.tokenShop[h] || []) open(e.item); };
+        const keys = new Set([dg.keyItem, ...dg.chests.map(c => ref.chestItems[c] && ref.chestItems[c].key)].filter(Boolean));
+        for (const c of dg.chests) open(c);
+        for (const k of keys) { pool.add(k); for (const a of Object.values(ref.keyActions)) if (a.outputs.some(o => o.item === k)) for (const i of a.inputs) pool.add(i.item); }
+        for (const h of state.battleItems) pool.add(h);
+        return pool;
+    }
+    // The Next price button's list, the most coins first (what is in the bag times the feed's price): in a dungeon, that
+    // dungeon's pool; anywhere else, every item a price was looked up for since the page loaded.
     function liveQueue() {
         const feed = h => (prices.map && prices.map[h] && (prices.map[h].b || prices.map[h].a)) || 0;
-        const items = [...live.asked].filter(h => prices.map && prices.map[h] && ref.items[h] && ref.items[h].tradable)
+        const pool = dungeonPool();
+        const items = [...(pool || live.asked)].filter(h => prices.map && prices.map[h] && ref.items[h] && ref.items[h].tradable)
             .map(h => ({ itemHrid: h, worth: Math.max(1, held(h)) * feed(h) })).sort((a, b) => b.worth - a.worth || (a.itemHrid < b.itemHrid ? -1 : 1)).slice(0, 40);
         return priceQueue(items, live.seen, Date.now(), live.skipped, LIVE_FRESH_MS);
     }
