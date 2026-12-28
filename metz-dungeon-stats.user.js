@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.83
+// @version      0.2.84
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.83";
+    const VERSION = "0.2.84";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-27.13";
+    const BUILD = "2026-12-28.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -2054,11 +2054,34 @@
     // the group starts again): one total per place. state.streak is the one of the place being fought; another
     // place's is put aside and taken up again when the fight goes back there, so a stretch on a planet between two
     // dungeon runs neither joins the party's total nor ends it. A total ends two hours after its last hit (the
-    // longest stop in the party log of 2026-12-04 was 80 minutes), on a reload, or with Reset damage data. Before,
+    // longest stop in the party log of 2026-12-04 was 80 minutes), or with Reset damage data (not on a reload, since 0.2.84). Before,
     // it ended when the place changed or ten minutes passed, and it was the planet fights filed under the dungeon
     // that kept the party's alive, with the solo damage added to it.
     const STREAK_KEEP_MS = 2 * 3600e3;
     const streakKey = s => `${s.zone || "?"}|${s.tier ?? ""}`;
+    // 0.2.84 (operator, 2026-12-28: a refresh threw away eight hours of the running total "for no real reason"): the
+    // totals are kept in the record and taken up again by the page that loads, when their last hit is inside the two
+    // hours. What the reload missed is simply not in them; the total says "(rejoined after a reload)".
+    function streakKeep() {
+        if (!state.record) return;
+        state.record.queue("meta", { key: "meterStreak", value: state.streak || Object.keys(state.streakAside || {}).length ? { streak: state.streak || null, aside: state.streakAside || {} } : null });
+    }
+    function streakRejoin(kept) {
+        if (!isObj(kept)) return;
+        const now = serverNow(), aside = state.streakAside || (state.streakAside = {});
+        for (const old of [kept.streak, ...Object.values(isObj(kept.aside) ? kept.aside : {})]) {
+            if (!isObj(old) || !old.key || !isObj(old.players) || now - num(old.lastAt) > STREAK_KEEP_MS) continue;
+            old.stitched = num(old.stitched) + 1;
+            // Sessions this page closed before the record opened are added on top of the kept total of their place.
+            const mine = state.streak && state.streak.key === old.key ? state.streak : aside[old.key];
+            if (mine) { meterAdd(old, mine); old.runs = num(old.runs) + num(mine.runs); old.ids = [...new Set([...(old.ids || []), ...(mine.ids || [])])]; old.lastId = mine.lastId ?? old.lastId; old.lastIdWave = mine.lastIdWave ?? old.lastIdWave; }
+            if (state.streak && state.streak.key === old.key) state.streak = old; else aside[old.key] = old;
+        }
+        if (!state.streak) {
+            const s = state.meter.session, k = s && s.zone ? streakKey(s) : Object.values(aside).sort((a, b) => num(b.lastAt) - num(a.lastAt)).map(x => x.key)[0];
+            if (k && aside[k]) { state.streak = aside[k]; delete aside[k]; }
+        }
+    }
     function streakTurn(k) {
         const now = serverNow(), aside = state.streakAside || (state.streakAside = {});
         for (const [key, p] of Object.entries(aside)) if (now - num(p.lastAt) > STREAK_KEEP_MS) delete aside[key];
@@ -2082,6 +2105,7 @@
         if (!piece) st.runs++;
         if (s.battleId != null) { const ids = st.ids || (st.ids = []); if (!ids.includes(s.battleId)) ids.push(s.battleId); st.lastId = s.battleId; st.lastIdWave = num(s.lastWave); }
         meterAdd(st, s);
+        streakKeep();
     }
     function streakCheck() {
         const s = state.meter.session, now = serverNow();
@@ -2105,7 +2129,7 @@
     const meterEnabled = () => { try { return localStorage.getItem(METER_OFF_KEY) !== "off"; } catch (_e) { return true; } };
     function meterDisable() {
         state.meter.restore(null); state.streak = null; state.streakAside = {}; meterLast = null; meterCheckpointAt = 0;
-        if (state.record) state.record.queue("meta", { key: "meterOpen", value: null });
+        if (state.record) { state.record.queue("meta", { key: "meterOpen", value: null }); state.record.queue("meta", { key: "meterStreak", value: null }); }
     }
     // After Reset damage data the meter records again from the next wave, but the rest of the run the reset was
     // pressed in never joins the battle tab's All runs total (operator, 2026-11-23: All runs held the last 15 waves of
@@ -3464,6 +3488,7 @@
             }
             perfTime("load: damage sessions", () => {
                 const mo = state.meta.meterOpen;
+                streakRejoin(state.meta.meterStreak);
                 if (isObj(mo) && isObj(mo.timing)) { if (Array.isArray(mo.timing.rows) && mo.timing.rows.length) state.record.queue("frames", { id: newId(), type: "timing", rule: "timing", direction: "in", at: serverNow(), body: mo.timing }); delete mo.timing; }
                 // A piece of another run than the one now in progress (the next run began during the reload, or its first
                 // wave came in before the record opened): saved, and counted in the battle tab's running total when recent.
@@ -3478,6 +3503,7 @@
                     else keep.push(e);
                 }
                 state.damage = keep;
+                streakKeep();
                 if (state.meter.session) meterCheckpoint();
             });
             state.counts.events = await state.record.count("events");
@@ -7094,7 +7120,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const RESULT_WORDS = { clear: "cleared", fail: "failed", stop: "ended early", gap: "went quiet", interrupted: "cut short", cancelled: "cancelled", open: "in progress" };
         const resultWord = r => t(RESULT_WORDS[r] || r || "ended");
         const rejoined = s => (s.stitched ? " " + t("(rejoined after a reload)") : "");
-        const meterResult = s => (s.streak ? t(s.live ? "{n} finished + this one since {time}" : "{n} finished since {time}", { n: s.runs, time: fmtClock(num(s.startAt)) })
+        const meterResult = s => (s.streak ? t(s.live ? "{n} finished + this one since {time}" : "{n} finished since {time}", { n: s.runs, time: fmtClock(num(s.startAt)) }) + rejoined(s)
             : s.aggregate ? t(s.runs === 1 ? "totals: {n} full run" : "totals: {n} full runs", { n: s.runs }) + (s.pieces ? ", " + t(s.pieces === 1 ? "{n} partly seen run" : "{n} partly seen runs", { n: s.pieces }) : "")
             : s.live ? (s.result ? t("{result}, closing", { result: resultWord(s.result) }) : serverNow() - num(s.lastAt) > METER_STALE_MS ? t("paused") : t("in progress")) + rejoined(s)
             : resultWord(s.result) + rejoined(s));
@@ -8553,7 +8579,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         if (!W.confirm(t("Delete all damage meter data: {n} saved sessions, the totals per place and the run in progress? Runs, loot, XP and everything else stay.", { n: state.damage.length }))) return;
         for (const e of state.damage) state.record.remove("events", e.id);
         state.damage = []; state.meta.damagePartial = {}; state.streak = null; state.streakAside = {};
-        state.record.queue("meta", { key: "damagePartial", value: {} }); state.record.queue("meta", { key: "meterOpen", value: null });
+        state.record.queue("meta", { key: "damagePartial", value: {} }); state.record.queue("meta", { key: "meterOpen", value: null }); state.record.queue("meta", { key: "meterStreak", value: null });
         meterNoStreakBattle = (state.meter.session && state.meter.session.battleId) ?? (meterLast && meterLast.battleId) ?? null;
         meterLast = null; // the next wave of this battle opens a fresh session
         state.meter.restore(null);
