@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.85
+// @version      0.2.86
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.85";
+    const VERSION = "0.2.86";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-28.2";
+    const BUILD = "2026-12-28.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3367,6 +3367,7 @@
         const mh = metaOf("marketHistory"); if (Array.isArray(mh) && mh.length) out.marketHistory = addMarketHistory(mh, `record:${d.device || label || "import"}`);
         const xpm = metaOf("xpRecord"); if (isObj(xpm)) { const R = xpRec(); let n = 0; if (isObj(xpm.startSnap) && (!R.startSnap || num(xpm.startAt) < num(R.startAt))) { R.startSnap = { ...xpm.startSnap }; R.startAt = num(xpm.startAt) || R.startAt; n++; } for (const [k, d] of Object.entries(isObj(xpm.days) ? xpm.days : {})) { if (!isObj(d) || !isObj(d.snap)) continue; const mine = R.days[k]; if (!mine) { R.days[k] = { snap: { ...d.snap }, activeMs: num(d.activeMs), offlineMs: num(d.offlineMs) }; n++; } else { for (const [sk, v] of Object.entries(d.snap)) if (mine.snap[sk] == null || v < mine.snap[sk]) mine.snap[sk] = v; mine.activeMs += num(d.activeMs); mine.offlineMs += num(d.offlineMs); } } R.activeMs += num(xpm.activeMs); R.offlineMs += num(xpm.offlineMs); if (num(xpm.lastTickAt) > R.lastTickAt) R.lastTickAt = num(xpm.lastTickAt); xpSave(); out.xp = n; }
         const cs = metaOf("chatSeen"); if (Array.isArray(cs)) { for (const k of cs) state.chatSeen.add(k); if (state.chatSeen.size > 1200) { const old = [...state.chatSeen].slice(0, state.chatSeen.size - 1200); for (const k of old) state.chatSeen.delete(k); } state.record.queue("meta", { key: "chatSeen", value: [...state.chatSeen] }); }
+        if (isObj(d.talismanSpend)) { const n = importTalismanSpend(d.talismanSpend, d.device); if (n) out.talismanSpend = n; }
         state.timeline.sort((a, b) => a.at - b.at); state.timelineRev++;
         importProgress("Importing… saving"); await breathe();
         await state.record.flush();
@@ -3374,7 +3375,7 @@
         if (addedIds.length) { const saved = new Set((await state.record.getAll("events")).map(e => e.id)); out.unsaved = addedIds.reduce((n, id) => n + (saved.has(id) ? 0 : 1), 0); }
         const st = state.record.stats(); if (st.failures > failuresBefore) out.writeError = st.lastError || "write failed";
         state.events = await state.record.getAll("events", "at", null, "prev", 200);
-        emit("note", { text: `Record import ${label || ""} from ${d.device || "another device"}: ${out.added} events added${Object.keys(out.byKind).length ? ` (${Object.entries(out.byKind).map(([k, v]) => `${v} ${k}`).join(", ")})` : ""}, ${out.duplicate} already here, ${out.skipped} record-specific skipped, ${out.conflict} conflicts kept as ours${out.lootLog ? `; ${out.lootLog} loot log sessions` : ""}${out.marketHistory ? `; ${out.marketHistory} market listings` : ""}${out.xp ? `; ${out.xp} XP sessions` : ""}${out.recordStart ? `; record start moved to ${new Date(out.recordStart).toISOString()}` : ""}${out.unsaved || out.writeError ? `; NOT SAVED: ${out.unsaved || 0} events${out.writeError ? ` (${out.writeError})` : ""}` : ""}`, import: out }, "import");
+        emit("note", { text: `Record import ${label || ""} from ${d.device || "another device"}: ${out.added} events added${Object.keys(out.byKind).length ? ` (${Object.entries(out.byKind).map(([k, v]) => `${v} ${k}`).join(", ")})` : ""}, ${out.duplicate} already here, ${out.skipped} record-specific skipped, ${out.conflict} conflicts kept as ours${out.lootLog ? `; ${out.lootLog} loot log sessions` : ""}${out.marketHistory ? `; ${out.marketHistory} market listings` : ""}${out.xp ? `; ${out.xp} XP sessions` : ""}${out.talismanSpend ? `; talisman spend from ${out.talismanSpend} talisman records` : ""}${out.recordStart ? `; record start moved to ${new Date(out.recordStart).toISOString()}` : ""}${out.unsaved || out.writeError ? `; NOT SAVED: ${out.unsaved || 0} events${out.writeError ? ` (${out.writeError})` : ""}` : ""}`, import: out }, "import");
         importProgress(""); panel.touch();
         return out;
     }
@@ -4668,11 +4669,50 @@
         let all = {}; try { all = JSON.parse(localStorage.getItem(TALISMAN_SPEND_KEY) || "{}") || {}; } catch (_e) { all = {}; }
         return id == null ? all : all[id] || null;
     }
+    // <spend>
+    // The spend record travels in the Data tab's export (operator, 2026-12-28: orbs used on the work PC were missing at
+    // home). `items` is what THIS browser saw used; `other` holds what each other browser saw, by its device id, so
+    // importing the same file twice, or files from both sides in turn, never counts an orb twice: a device's entry is
+    // replaced by the newer copy of it, and what a file says about this device is ignored (ours is the truth).
+    function mergeTalismanSpend(mine, theirs, theirDevice, myDevice) {
+        let changed = 0;
+        const okItems = o => { const out = {}; if (o && typeof o === "object") for (const [h, q] of Object.entries(o)) if (/^\/items\/\w+$/.test(h) && Number(q) > 0) out[h] = Number(q); return out; };
+        const take = (rec, dev, src) => {
+            if (!dev || dev === myDevice || !src || typeof src !== "object") return;
+            const items = okItems(src.items); if (!Object.keys(items).length) return;
+            const other = rec.other || (rec.other = {}), prev = other[dev], last = Number(src.last) || 0;
+            if (prev && (Number(prev.last) || 0) > last) return;
+            if (prev && JSON.stringify(prev.items) === JSON.stringify(items)) return;
+            other[dev] = { items, last }; changed++;
+        };
+        for (const [id, t] of Object.entries(theirs && typeof theirs === "object" ? theirs : {})) {
+            if (!t || typeof t !== "object") continue;
+            const rec = mine[id] || { items: {}, first: Number(t.first) || Date.now() };
+            const before = changed;
+            take(rec, theirDevice, t);
+            for (const [dev, o] of Object.entries(t.other && typeof t.other === "object" ? t.other : {})) take(rec, dev, o);
+            if (changed > before) { if (Number(t.first) > 0 && (!rec.first || t.first < rec.first)) rec.first = Number(t.first); mine[id] = rec; }
+        }
+        return changed;
+    }
+    // Everything used on a talisman: here and on every other browser whose record was imported.
+    function talismanSpendTotal(rec) {
+        const out = {}; if (!rec) return out;
+        for (const src of [rec, ...Object.values(rec.other || {})]) for (const [h, q] of Object.entries((src && src.items) || {})) out[h] = (out[h] || 0) + (Number(q) || 0);
+        return out;
+    }
+    // </spend>
+    function importTalismanSpend(theirs, theirDevice) {
+        const all = talismanSpend(); const n = mergeTalismanSpend(all, theirs, theirDevice ? String(theirDevice) : "", DEVICE);
+        if (n) { try { localStorage.setItem(TALISMAN_SPEND_KEY, JSON.stringify(all)); } catch (_e) { return 0; } }
+        return n;
+    }
     // The window's line: what was used, and its worth at the market's asking price where there is one.
     function talismanSpendText(tl) {
         const rec = tl && talismanSpend(tl.id);
-        if (!rec || !Object.keys(rec.items).length) return "";
-        const entries = Object.entries(rec.items).sort((a, b) => b[1] - a[1]);
+        const total = talismanSpendTotal(rec);
+        if (!Object.keys(total).length) return "";
+        const entries = Object.entries(total).sort((a, b) => b[1] - a[1]);
         let coins = 0, priced = true;
         for (const [h, q] of entries) { const a = askOf(h) || bidOf(h); if (a > 0) coins += a * q; else priced = false; }
         return `${t("Spent on this talisman: {items}", { items: entries.map(([h, q]) => `${q} ${itemName(h)}`).join(", ") })}${coins > 0 ? ` (${priced ? "" : "≥ "}${fmtCoins(coins)})` : ""}`;
@@ -6219,7 +6259,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const line = [`${label.trim()} ${value.trim()}`.trim(), ...subs].join(" · "); if (!line) return;
                 e.preventDefault(); toChatInput(line, cardEl);
             });
-            root.querySelector("#mds-record-input").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) importRecordFile(f).then(r => { if (r && r.history) { W.alert(`Imported ${f.name}: market history, ${r.changed} listings new or updated.`); render(); } else if (r) W.alert(`Imported ${f.name}: ${r.added} events added, ${r.duplicate} already here, ${r.skipped} record-specific skipped, ${r.conflict} conflicts kept as ours.${r.unsaved || r.writeError ? `\n\nNOT ALL OF IT WAS SAVED: ${r.unsaved || 0} of the ${r.added} added events are not in the record${r.writeError ? ` (the browser said: ${r.writeError})` : ""}. They show until this page reloads, then they are gone. Import the file again; if it fails again, tell Metz what this says.` : ""}`); render(); }, err => { warn("record import failed", err); W.alert("Record import failed: " + (err && err.message || err)); }); });
+            root.querySelector("#mds-record-input").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) importRecordFile(f).then(r => { if (r && r.history) { W.alert(`Imported ${f.name}: market history, ${r.changed} listings new or updated.`); render(); } else if (r) W.alert(`Imported ${f.name}: ${r.added} events added, ${r.duplicate} already here, ${r.skipped} record-specific skipped, ${r.conflict} conflicts kept as ours.${r.talismanSpend ? ` Talisman spend added for ${r.talismanSpend} talisman records.` : ""}${r.unsaved || r.writeError ? `\n\nNOT ALL OF IT WAS SAVED: ${r.unsaved || 0} of the ${r.added} added events are not in the record${r.writeError ? ` (the browser said: ${r.writeError})` : ""}. They show until this page reloads, then they are gone. Import the file again; if it fails again, tell Metz what this says.` : ""}`); render(); }, err => { warn("record import failed", err); W.alert("Record import failed: " + (err && err.message || err)); }); });
             els["mds-review"].addEventListener("click", e => { const b = e.target.closest("button[data-dismiss]"); if (!b) return; const done = Array.isArray(state.meta.reviewDone) ? state.meta.reviewDone : []; if (!done.includes(b.dataset.dismiss)) done.push(b.dataset.dismiss); state.meta.reviewDone = done; state.record && state.record.queue("meta", { key: "reviewDone", value: done }); render(); });
             els["mds-plan-key"].addEventListener("change", e => { plan.key = e.target.value; savePlan(); renderPlan(); });
             els["mds-plan-qty"].addEventListener("input", e => { const v = Math.floor(Number(e.target.value)); plan.qty = e.target.value.trim() === "" || !(v > 0) ? null : Math.min(100000, v); savePlan(); renderPlan(); });
@@ -8493,7 +8533,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         if (!state.record) return;
         await state.record.flush();
         const [events, runs, xp, meta] = await Promise.all([state.record.getAll("events", "at"), state.record.getAll("runs"), state.record.getAll("xp"), state.record.getAll("meta")]);
-        download(`metz-dungeon-stats-${(state.characterName || state.characterId || "character").replace(/[^\w-]+/g, "_")}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/1", version: VERSION, exportedAt: serverNow(), device: DEVICE, character: { id: state.characterId, name: state.characterName }, meta: meta.filter(r => r.key !== "ledger"), events, runs, xp }, null, 1));
+        download(`metz-dungeon-stats-${(state.characterName || state.characterId || "character").replace(/[^\w-]+/g, "_")}-${stamp()}.json`, JSON.stringify({ schema: "metz-dungeon-stats/1", version: VERSION, exportedAt: serverNow(), device: DEVICE, character: { id: state.characterId, name: state.characterName }, meta: meta.filter(r => r.key !== "ledger"), events, runs, xp, talismanSpend: talismanSpend() }, null, 1));
     }
     // The lab's frames alone, compact (operator, 2026-11-28: small enough to send). 0.2.35: every one kept, packed with
     // gzip where the browser can. 2026-12-04: read from the record a batch at a time and handed to the browser as
