@@ -761,3 +761,17 @@ if (capture) {
     assert.equal(e.session.firstWave, 1); assert.equal(e.session.waves, 1);
     console.log("monster HP cost and a repeated wave start: ok");
 }
+
+// 0.2.85: a wave that fails its check hands over the messages the game sent for it; a wave that checks out hands over none.
+{
+    const got = [];
+    const m5 = createMeter({ ability: h => info[h] || null, onUnchecked: (i, log) => got.push({ i, types: log.map(f => f.type) }) });
+    m5.newBattle(wave(21, 1, [monster("Imp", 500)]), 0);
+    m5.update(upd(21, { 0: { cHP: 1000, atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 0, dmgCounter: 1 } }), 1000);
+    m5.newBattle(wave(21, 2, [monster("Imp", 500)]), 2000); // wave 1 checked out
+    assert.equal(got.length, 0);
+    m5.update(upd(21, { 0: { cHP: 1000, atkCounter: 2, isAutoAtk: true } }, { 0: { cHP: 300, dmgCounter: 1 } }), 3000);
+    m5.newBattle(wave(21, 3, [monster("Imp", 500)]), 4000); // wave 2 ended with the imp still at 300
+    assert.equal(got.length, 1); assert.equal(got[0].i.wave, 2); assert.equal(got[0].i.left, 300);
+    assert.deepEqual(got[0].types, ["new_battle", "battle_updated"]);
+}

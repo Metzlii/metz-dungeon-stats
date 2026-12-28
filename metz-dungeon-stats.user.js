@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.84
+// @version      0.2.85
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.84";
+    const VERSION = "0.2.85";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-28.1";
+    const BUILD = "2026-12-28.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1393,14 +1393,22 @@
         // seen going to 0 HP and every point it lost was credited to a player. A missed message leaves HP standing.
         // Time in combat runs without a break (operator, 2026-11-23: it paused between waves): a wave counts from its
         // start to the next wave's start, the last wave to its last message.
+        // The current wave's messages as the game sent them, kept only until the wave has been checked (see closeWave).
+        const WAVE_LOG_MAX = 3000;
+        let waveLog = null;
         function closeWave(complete, endAt) {
             if (!battle || !cur) return;
             if (complete) {
                 const left = battle.m.reduce((s, u) => s + (u ? Math.max(0, u.hp) : 0), 0);
-                cur.check.waves++; if (left === 0 && battle.unassigned === 0) cur.check.balanced++; else cur.check.gap += left + battle.unassigned;
+                cur.check.waves++; if (left === 0 && battle.unassigned === 0) cur.check.balanced++; else {
+                    cur.check.gap += left + battle.unassigned;
+                    // 0.2.85 (operator, 2026-12-28, after a run showed "4 not credited" with nothing kept to find it from):
+                    // the game's own messages for a wave that failed its check are handed over to be kept.
+                    if (cfg.onUnchecked && waveLog && waveLog.length) { try { cfg.onUnchecked({ battleId: cur.battleId, wave: battle.wave, left, unassigned: battle.unassigned, cut: waveLog.cut || 0 }, waveLog); } catch (_e) { /* keeping it is optional */ } }
+                }
             }
             const end = endAt != null ? endAt : battle.lastAt, ms = Math.max(0, end - battle.startAt);
-            cur.combatMs += ms;
+            cur.combatMs += ms; waveLog = null;
             for (const u of battle.p) { oomMark(u, end); oomSince[u.name] = null; }
             if (complete && battle.wave > 0) { const w = cur.waveT || (cur.waveT = {}); if (w[battle.wave] || Object.keys(w).length < 300) { const r = w[battle.wave] || (w[battle.wave] = { ms: 0, n: 0 }); r.ms += ms; r.n++; r.mon = battle.mon;
                 // 0.2.31: the fighting (wave start to its last kill) and the transition (last kill to the next wave), for
@@ -1551,6 +1559,7 @@
         }
         function update(m, at) {
             if (!battle || !cur || m.battleId !== (cur.stretch ? cur.fight : cur.battleId)) return false;
+            if (waveLog) { if (waveLog.length < WAVE_LOG_MAX) waveLog.push({ type: "battle_updated", at, body: m }); else waveLog.cut = (waveLog.cut || 0) + 1; }
             const prevAt = battle.lastAt;
             battle.lastAt = at; cur.lastAt = at;
             // 0.2.35: every monster of the wave was already dead before this message, so what the players do in it is
@@ -1902,7 +1911,8 @@
         // Our own food, from the game's consumable messages (only our own are sent): the item and how long it heals.
         const foods = {};
         function food(name, item, at, overMs) { const l = foods[name] || (foods[name] = []); l.push({ item, at, overMs: Number(overMs) || 0 }); if (l.length > 6) l.shift(); }
-        return { newBattle, update, close, snapshot, addLive, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; }, get tasks() { return taskOf; },
+        const newBattleLogged = (m, at) => { const r = newBattle(m, at); waveLog = battle ? [{ type: "new_battle", at, body: m }] : null; return r; };
+        return { newBattle: newBattleLogged, update, close, snapshot, addLive, restore, stitch, food, get session() { return cur; }, get inWave() { return !!battle; }, get tasks() { return taskOf; },
             pendingTiming: () => (tlog && tlog.rows.length ? { battleId: tlog.battleId, startAt: tlog.startAt, part: tlog.part, players: tlog.players.slice(), kinds: tlog.kinds.slice(), rows: tlog.rows.slice() } : null) };
     }
     // What the meter's table and header read (2026-11-28, operator: the run total on every redraw): every total and
@@ -1976,6 +1986,16 @@
         buffItem: (u, cons) => ((ref.buffItems && ref.buffItems[u]) || []).find(h => (cons || []).includes(h)) || null,
         // 0.2.31: the action log for Export timing, a chunk at a time.
         onTiming: chunk => { if (state.record) state.record.queue("frames", { id: newId(), type: "timing", rule: "timing", direction: "in", at: serverNow(), body: chunk }); },
+        // 0.2.85: a wave that failed its check, as the game sent it, into the frames "Export frames" writes. 20 waves a
+        // page load (a wave is one 22 KB start and a few hundred 0.4 KB updates); the login trim keeps the newest.
+        onUnchecked: (info, log) => {
+            if (!state.record) return;
+            const k = "unchecked-wave:waves", n = state.frameCounts.get(k) || 0;
+            if (n >= UNCHECKED_WAVES) return;
+            state.frameCounts.set(k, n + 1);
+            state.record.queue("frames", { id: newId(), type: "unchecked_wave", rule: "unchecked-wave", direction: "in", at: serverNow(), body: { ...info, messages: log.length } });
+            for (const f of log) state.record.queue("frames", { id: newId(), type: f.type, rule: "unchecked-wave", direction: "in", at: f.at, body: clone(f.body) });
+        },
         buffSource: u => { if (!buffSources) { if (!ref.abilities || !Object.keys(ref.abilities).length) return null; buffSources = {}; for (const [h, a] of Object.entries(ref.abilities)) for (const b of (a.meter && a.meter.buffs) || []) buffSources[b.u] = h; } return buffSources[u] || null; } });
     // A session is one battle id: a dungeon run, or a stretch on a planet, however long. It ends with the next battle
     // id or the run's end (a few seconds later, so the last wave's final hits are in). The session in progress is kept
@@ -2242,6 +2262,7 @@
             buffs: Object.values(u.combatBuffMap || {}).filter(b => b && b.uniqueHrid && b.duration > 0).map(b => [String(b.uniqueHrid).split("/").pop(), String(b.typeHrid || "").split("/").pop(), b.ratioBoost || 0, b.flatBoost || 0, Date.parse(b.startTime) || 0, Math.round(b.duration / 1e6)]) });
         return { type, compact: true, battleId: m.battleId, wave: m.wave, players: (m.players || []).map(u => unit(u || {}, true)), monsters: (m.monsters || []).map(u => unit(u || {}, false)) };
     }
+    const UNCHECKED_WAVES = 20;
     const FRAME_RULES = [
         ...TEST_SERVER_RULES,
         // While the combat lab records under a label (operator, 2026-11-28: the crit counter's timing), the raw battle
@@ -3449,7 +3470,7 @@
             const db = await openDb(id);
             state.record = createRecord(db);
             // Old raw frames: trimmed to each rule's cap a minute after login, off the busy start.
-            { const rec = state.record; setTimeout(() => { if (state.record !== rec) return; rec.pruneFrames((rule, type) => { const r = FRAME_RULES.find(x => x.name === rule); return r ? frameCap(r, type) : rule === "test-lab" && type === "lab_mark" ? 500 : rule === "timing" ? 400 : 50; }).then(n => { if (n) console.info(`[Metz Dungeon Stats] pruned ${n} old frames`); }); }, 60000); }
+            { const rec = state.record; setTimeout(() => { if (state.record !== rec) return; rec.pruneFrames((rule, type) => { const r = FRAME_RULES.find(x => x.name === rule); return r ? frameCap(r, type) : rule === "unchecked-wave" ? (type === "battle_updated" ? UNCHECKED_WAVES * 3000 : UNCHECKED_WAVES) : rule === "test-lab" && type === "lab_mark" ? 500 : rule === "timing" ? 400 : 50; }).then(n => { if (n) console.info(`[Metz Dungeon Stats] pruned ${n} old frames`); }); }, 60000); }
             const metaRows = await state.record.getAll("meta");
             perfTime("load: record settings, ledger, market history and loot log", () => {
             state.meta = {}; for (const r of metaRows) state.meta[r.key] = r.value !== undefined ? r.value : r;
