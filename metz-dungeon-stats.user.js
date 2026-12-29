@@ -59,10 +59,99 @@
         try { if (typeof GM_setValue === "function") return GM_setValue(key, value); if (typeof GM !== "undefined" && GM && typeof GM.setValue === "function") return GM.setValue(key, value); } catch (_e) { /* no storage */ }
         return undefined;
     };
+    // BEGIN talismanTables carrier (the same text in metz-dungeon-stats.user.js and metz-combat-sim-helper.user.js; change both)
+    // The simulator's solver answers "what next" from tables too large to solve in the game tab (operator, 2026-12-29:
+    // "send the tables from the site to the game. That way we keep the heavy load on the site"). The simulator's page
+    // hands them over one price step at a time through #zone-talisman-tables (a megabyte or so each, packed); on that page
+    // each piece goes into this script's storage, the one store both pages reach. In the game tab each piece is moved
+    // into the game tab's own IndexedDB and blanked here, so the script's storage only ever holds what is in flight.
+    function talismanTablesCarrier({ gmGet, gmSet, prefix, log }) {
+        const HEAD = prefix + ".head", ACK = prefix + ".ack", pieceKey = (id, i) => `${prefix}.p.${id}.${i}`;
+        const listen = (key, f) => { try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(key, () => { f(); }); } catch (_e) { /* not offered */ } };
+        // On the simulator's page. `yieldTo`: another script of ours leads there (Metz Dungeon Stats over the Helper).
+        const site = ({ yieldTo = () => false } = {}) => {
+            document.addEventListener("zone-talisman-tables", async () => {
+                const node = document.getElementById("zone-talisman-tables");
+                if (!node || yieldTo()) return;
+                let p = null; try { p = JSON.parse(node.textContent || "null"); } catch (_e) { p = null; }
+                if (!p || p.schema !== "metz-talisman-tables/1" || typeof p.id !== "string" || !/^[a-z0-9]{6,24}$/.test(p.id) || !(p.n > 0 && p.n <= 64) || !(p.i >= 0 && p.i < p.n) || typeof p.data !== "string" || !p.meta) {
+                    node.dataset.stored = `${p && p.id}:${p && p.i}:error`; return; }
+                try {
+                    // A send the game never took is cleared when the next one starts.
+                    if (p.i === 0) { const old = await gmGet(HEAD); if (old && old.id && old.id !== p.id) for (let i = 0; i < (old.n || 0); i++) await gmSet(pieceKey(old.id, i), ""); }
+                    await gmSet(pieceKey(p.id, p.i), { m: p.meta, d: p.data });
+                    await gmSet(HEAD, { id: p.id, n: p.n, have: p.i + 1, at: Date.now() });
+                    node.dataset.stored = `${p.id}:${p.i}:ok`;
+                } catch (e) { log("talisman tables: a piece was not stored", e); node.dataset.stored = `${p.id}:${p.i}:error`; }
+            });
+            // How far the game tab has got, for the page's progress bar.
+            const ack = () => gmGet(ACK).then(a => { if (a && a.id) document.documentElement.dataset.talismanTablesInGame = `${a.id}:${a.got}:${a.n}`; }, () => {});
+            ack(); listen(ACK, ack); setInterval(ack, 1500);
+        };
+        // In the game tab: the store, and the pull that fills it.
+        const DB = "metz-talisman-tables", KEEP = 4;
+        const open = () => new Promise((res, rej) => { const q = indexedDB.open(DB, 1);
+            q.onupgradeneeded = () => { q.result.createObjectStore("pieces"); q.result.createObjectStore("sets"); };
+            q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+        const tx = (db, store, mode, f) => new Promise((res, rej) => { const t = db.transaction(store, mode), r = f(t.objectStore(store));
+            t.oncomplete = () => res(r ? r.result : undefined); t.onerror = t.onabort = () => rej(t.error); });
+        const unpack = async text => { const bin = atob(text), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer(); };
+        const game = ({ yieldTo = () => false, onSet = () => {} } = {}) => {
+            let busy = false, again = false;
+            const pull = async () => {
+                if (yieldTo()) return;
+                if (busy) { again = true; return; }
+                busy = true;
+                try {
+                    const head = await gmGet(HEAD);
+                    if (head && head.id && head.n > 0) {
+                        const db = await open();
+                        try {
+                            const set = (await tx(db, "sets", "readonly", s => s.get(head.id))) || { id: head.id, n: head.n, have: [], at: Date.now() };
+                            const have = new Set(set.have), before = have.size;
+                            for (let i = 0; i < head.n; i++) {
+                                if (have.has(i)) continue;
+                                const v = await gmGet(pieceKey(head.id, i));
+                                if (!v || !v.d || !v.m) continue;
+                                const value = v.m.kind === "manifest" ? JSON.parse(v.d) : await unpack(v.d);
+                                await tx(db, "pieces", "readwrite", s => s.put(value, `${head.id}:${i}`));
+                                have.add(i); set.have = [...have]; set.at = Date.now();
+                                await tx(db, "sets", "readwrite", s => s.put(set, head.id));
+                                await gmSet(pieceKey(head.id, i), "");
+                                await gmSet(ACK, { id: head.id, got: have.size, n: head.n, at: Date.now() });
+                            }
+                            if (have.size === head.n && before < head.n) {
+                                // The newest few sets stay; an older one goes with its pieces.
+                                const all = (await tx(db, "sets", "readonly", s => s.getAll())) || [];
+                                for (const old of all.sort((a, b) => b.at - a.at).slice(KEEP)) {
+                                    await tx(db, "pieces", "readwrite", s => s.delete(IDBKeyRange.bound(`${old.id}:`, `${old.id}:\uffff`)));
+                                    await tx(db, "sets", "readwrite", s => s.delete(old.id)); }
+                                onSet(head.id);
+                            }
+                        } finally { db.close(); }
+                    }
+                } catch (e) { log("talisman tables: not taken from the script's storage", e); }
+                busy = false;
+                if (again) { again = false; pull(); }
+            };
+            pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); }, 3000);
+            return {
+                // The complete sets, newest first, each with its manifest; and one table of a set (step q of the manifest's steps).
+                sets: async () => { const db = await open(); try { const all = ((await tx(db, "sets", "readonly", s => s.getAll())) || []).filter(x => x.have.length === x.n).sort((a, b) => b.at - a.at), out = [];
+                    for (const x of all) { const manifest = await tx(db, "pieces", "readonly", s => s.get(`${x.id}:0`)); if (manifest) out.push({ id: x.id, at: x.at, manifest }); } return out; } finally { db.close(); } },
+                table: async (id, q) => { const db = await open(); try { const b = await tx(db, "pieces", "readonly", s => s.get(`${id}:${q + 1}`)); return b ? new Float32Array(b) : null; } finally { db.close(); } },
+            };
+        };
+        return { site, game };
+    }
+    // END talismanTables carrier
+    const talismanTablesCarry = talismanTablesCarrier({ gmGet, gmSet, prefix: "mds.talTables", log: (what, error) => console.warn(LOG, what, error) });
     const TALISMAN_GM_KEY = "mds.talismanAdvice", GAME_TALISMAN_KEY = "mds.gameTalisman";
     // The simulator's Send to game: the page writes the package into #zone-talisman-to-game and fires the event; the
     // answer is an attribute on that node. Nothing else of this script runs on the simulator's page.
     if (location.hostname === "metzlii.github.io") {
+        talismanTablesCarry.site();
         try { document.documentElement.dataset.mdsTalisman = VERSION; } catch (_e) { /* fine */ }
         document.addEventListener("zone-talisman-to-game", () => {
             const node = document.getElementById("zone-talisman-to-game");
@@ -85,6 +174,8 @@
 
         return;
     }
+    // In the game: the tables the simulator sent are taken into this tab's own store as they arrive.
+    const talismanTables = talismanTablesCarry.game();
     const DEVICE_KEY = "mds-device-v1";
     const PANEL_KEY = "mds-panel-v1";
 
