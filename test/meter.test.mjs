@@ -399,6 +399,30 @@ console.log("meter: rules ok");
     assert.ok(!s2.players.Bow.abilities.mayhem && !s2.players.Flail.abilities.pierce);
     console.log("mayhem and pierce rows: ok");
 }
+// 0.2.87: Mayhem's carried swing. A flail's auto misses the first enemy and lands on the next in the same message:
+// that hit exists only because of Mayhem, so with nothing else on the hit the whole of it is Mayhem's. A plain hit on
+// the second enemy with no miss before it is not, and neither is another player's auto in the same shape.
+{
+    const mm = createMeter({ ability: h => info[h] || null });
+    const plain = (name, hp) => ({ ...monster(name, hp), combatDetails: { totalArmor: 0, combatStats: {} } });
+    mm.newBattle({ type: "new_battle", battleId: 52, wave: 1, players: [player("Flail", 1, 1000, "", { mayhem: 0.8 }), player("Sword", 2, 1000, "")], monsters: [plain("Rat", 1000), plain("Crab", 1000), plain("Bat", 1000)] }, 0);
+    mm.update(upd(52, { 0: { atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 1000, dmgCounter: 1 }, 1: { cHP: 800, dmgCounter: 1 } }), 1000);
+    let s3 = mm.snapshot(1000);
+    assert.equal(s3.players.Flail.dealt, 200); assert.equal(s3.players.Flail.misses, 1);
+    assert.ok(Math.abs(s3.players.Flail.abilities.mayhem.added - 200) < 1e-9, "the carried hit is Mayhem's");
+    // A miss that carries and misses again, then a plain hit on the first enemy: nothing more for Mayhem.
+    mm.update(upd(52, { 0: { atkCounter: 2, isAutoAtk: true } }, { 0: { cHP: 1000, dmgCounter: 2 }, 1: { cHP: 800, dmgCounter: 2 } }), 2000);
+    mm.update(upd(52, { 0: { atkCounter: 3, isAutoAtk: true } }, { 0: { cHP: 900, dmgCounter: 3 } }), 3000);
+    // A chain: miss, carried miss, carried hit on the third.
+    mm.update(upd(52, { 0: { atkCounter: 4, isAutoAtk: true } }, { 0: { cHP: 900, dmgCounter: 4 }, 1: { cHP: 800, dmgCounter: 3 }, 2: { cHP: 700, dmgCounter: 1 } }), 4000);
+    s3 = mm.snapshot(4000);
+    assert.ok(Math.abs(s3.players.Flail.abilities.mayhem.added - 500) < 1e-9, "200 + the chained 300, and nothing from the plain hit");
+    // The same shape from a player without Mayhem is not credited.
+    mm.update(upd(52, { 1: { atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 900, dmgCounter: 5 }, 1: { cHP: 700, dmgCounter: 4 } }), 5000);
+    s3 = mm.snapshot(5000);
+    assert.ok(!s3.players.Sword.abilities.mayhem && Math.abs(s3.players.Flail.abilities.mayhem.added - 500) < 1e-9);
+    console.log("mayhem carried swing: ok");
+}
 
 const capture = arg("--capture");
 if (capture) {

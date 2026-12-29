@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.86
+// @version      0.2.87
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.86";
+    const VERSION = "0.2.87";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-28.3";
+    const BUILD = "2026-12-28.4";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1080,6 +1080,15 @@
                 if (Number(src.cs.mayhem) > 0) mine.push({ type: "mayhemLast", flat: 0.05, ratio: 0, until: Infinity, src: "mayhem", by: src.name });
                 if (Number(src.cs.pierce) > 0 && rk0[0] === "armor") mine.push({ type: "pierceLast", flat: 0.1, ratio: 0, until: Infinity, src: "pierce", by: src.name });
             }
+            // 0.2.87: Mayhem's carried swing (operator, 2026-12-28). A missed auto attack carries to the next enemy at
+            // the flail's chance, and the hit it lands there exists only because of Mayhem: without it the swing was a
+            // miss and nothing else. So Mayhem is a gate on that hit -- the hit is worth nothing without it -- and
+            // shares it with the buffs that sized it, like every other factor here. The row used to hold only the 5%
+            // on the last enemy while the carried hits sat in Auto attack: on the party recording of 12-27 they
+            // were 6.3% of the flail's auto damage, and no other player's auto ever reached a second enemy in 21,700
+            // swings.
+            const carried = key === "auto" && !!tgt.carriedNow && Number(src.cs.mayhem) > 0;
+            if (carried) mine.push({ type: "mayhemCarry", flat: 1, ratio: 0, until: Infinity, src: "mayhem", by: src.name });
             const tf = task ? 1 + (Number(src.cs.taskDamage) || 0) : 1, badge = frac => ({ by: src.name, src: "taskDamage", frac });
             const ids = [], seen = new Map();
             for (const x of mine.concat(theirs)) { x.bit = -1; if (!x.src || !x.by) continue; const k = x.src + "|" + x.by; if (!seen.has(k)) { if (ids.length >= 14) continue; seen.set(k, ids.length); ids.push(x); } x.bit = seen.get(k); }
@@ -1088,7 +1097,7 @@
             const rk = RES[d] || RES.physical, lvKey = st === "magic" ? "magicLevel" : st === "ranged" ? "rangedLevel" : "meleeLevel", pen = Number(src.cs[rk[2]]) || 0, baseRes = Number(tgt.res[rk[1]]) || 0;
             const C = [[mine, AMP[d], "flat"], [mine, "damage", "ratio"], [mine, lvKey, "ratio"], [mine, lvKey, "flat"], [mine, "attackLevel", "ratio"], [mine, "attackLevel", "flat"], [mine, "accuracy", "ratio"],
                 [mine, "criticalRate", "flat"], [mine, "criticalDamage", "flat"], [mine, "smite", "flat"], [mine, "shatter", "flat"], [mine, "consistency", "flat"],
-                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"], [mine, "finisher", "flat"], [mine, "mayhemLast", "flat"], [mine, "pierceLast", "flat"], [mine, "echoRep", "flat"]];
+                [theirs, "evasion", "ratio"], [theirs, "evasion", "flat"], [theirs, rk[0], "ratio"], [theirs, rk[0], "flat"], [theirs, "damageTaken", "flat"], [mine, "finisher", "flat"], [mine, "mayhemLast", "flat"], [mine, "pierceLast", "flat"], [mine, "echoRep", "flat"], [mine, "mayhemCarry", "flat"]];
             const nc = C.length, base = new Float64Array(nc), coef = new Float64Array(nc * n);
             for (let c = 0; c < nc; c++) { const l = C[c][0], type = C[c][1], f = C[c][2]; for (const x of l) if (x.type === type) { if (x.bit < 0) base[c] += x[f]; else coef[c * n + x.bit] += x[f]; } }
             const lvBase = src.fx.lvBase, fb = src.fx.base, accSt = src.acc[st] || 0, accDen = (10 + (src.lv.attackLevel || 0)) * (1 + src.fx.acc0), evaSt = tgt.eva[st] || 0;
@@ -1098,7 +1107,7 @@
                 const h = hitChance(acc, evaSt * (1 + S[12]) + S[13]);
                 let pc = crB + S[7]; if (st === "ranged") pc += 0.3 * h;
                 const r = baseRes * (1 + S[14]) + S[15];
-                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]) * (1 + S[17]) * (1 + S[18]) * (1 + S[20]);
+                const v0 = (ampBase + S[0]) * (1 + S[1]) * (10 + lvB * (1 + S[2]) + S[3]) * h * (1 + S[16]) * (1 + S[9]) * (1 + S[17]) * (1 + S[18]) * (1 + S[20]) * (carried ? Math.min(1, S[21]) : 1);
                 return { v: v0 * resistRatio(r, pen + S[19]), vc: v0 * resistRatio(r, pen + S[19] + S[10]), roll: 1 + S[11], pc: Math.max(0, Math.min(1, pc)), cd: cdB + S[8] };
             };
             const all = (1 << n) - 1, Sall = base.slice(); for (let c = 0; c < nc; c++) for (let i = 0; i < n; i++) Sall[c] += coef[c * n + i];
@@ -1667,6 +1676,10 @@
             // Mayhem and Pierce read "the last enemy": how many monsters stood before this message's damage.
             const mDhp = new Map(ch.filter(x => x.side === "m").map(x => [x.s, x.dhp]));
             const aliveBefore = battle.m.reduce((a, u) => a + (u && u.hp - (mDhp.get(u) || 0) > 0 ? 1 : 0), 0);
+            // Mayhem's carried swing (0.2.87): the enemies standing before this message, in line order, and the ones
+            // this message shows a miss on. A hit on the enemy next in line after a missed one is the carried swing.
+            const lineBefore = battle.m.filter(u => u && u.hp - (mDhp.get(u) || 0) > 0);
+            const missedNow = new Set(ch.filter(x => x.side === "m" && x.dhp === 0 && x.ddmg > 0).map(x => x.s));
             // Damage to monsters.
             for (const e of ch) {
                 if (e.side !== "m") continue;
@@ -1761,6 +1774,7 @@
                     else if (tk && tk.own) { tk.own = false; if (kn === 0) taskSet(tk, 0, who.s.name); }
                     e.s.dhpNow = e.dhp;   // Finisher reads the target's HP before this message's damage
                     e.s.lastNow = aliveBefore === 1;
+                    e.s.carriedNow = key === "auto" && missedNow.size > 0 && (i => i > 0 && missedNow.has(lineBefore[i - 1]))(lineBefore.indexOf(e.s));
                     const shares = hitShares(who.s, e.s, key, at, e.dcrit > 0, !tk ? 0 : tk.v === 1 ? 1 : tk.v === -1 && tk.tries < TASK_TRIES ? 2 : 0, !!e.echoNow); payShares(shares, dmg, who.s.name, e.s.name);
                     // With no shares to be had (the hitter's stats not known), the repeat's own third as before.
                     if (e.echoNow && !shares.length && !shares.alt) payShares([{ by: who.s.name, src: "echo", frac: 1 / 3 }], dmg, who.s.name);
