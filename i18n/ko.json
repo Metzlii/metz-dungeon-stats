@@ -692,5 +692,8 @@
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "게임 {version}: 첫 구간 이후 {b}개 웨이브 중 {a}개에 이전 구간 테이블의 몬스터가 나왔습니다({p}%).",
  "The game's Collect All was not found; collect in the marketplace yourself.": "게임의 모두 수령 기능을 찾지 못했습니다. 마켓에서 직접 수령하세요.",
  "Highest hit": "최고 타격",
- "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "한 번의 타격으로 적 하나에게서 깎은 최대 HP. 처치하는 타격은 적에게 남아 있던 HP만 셉니다"
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "한 번의 타격으로 적 하나에게서 깎은 최대 HP. 처치하는 타격은 적에게 남아 있던 HP만 셉니다",
+ "Unattributed (offline)": "미귀속 (오프라인)",
+ "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "게임 메시지가 도착하지 않은 동안(연결 끊김) 몬스터가 잃은 HP입니다. 누구에게도 계산되지 않으며 합계에도 포함되지 않습니다.",
+ "{n} lost while offline.": "오프라인 중 손실 {n}."
 }

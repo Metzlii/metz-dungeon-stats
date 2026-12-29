@@ -692,5 +692,8 @@
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "ゲーム {version}： 最初の区間より後の {b} ウェーブのうち {a} ウェーブに前の区間のテーブルのモンスターが出ました（{p}%）。",
  "The game's Collect All was not found; collect in the marketplace yourself.": "ゲームの一括受け取りが見つかりませんでした。マーケットでご自身で受け取ってください。",
  "Highest hit": "最大の一撃",
- "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "一撃で敵 1 体から削った最大の HP。とどめの一撃は敵に残っていた HP までしか数えません"
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "一撃で敵 1 体から削った最大の HP。とどめの一撃は敵に残っていた HP までしか数えません",
+ "Unattributed (offline)": "未帰属（オフライン）",
+ "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "ゲームのメッセージが届かなかった間（接続切れ）に失われたモンスターのHP。誰にも計上されず、合計にも含まれません。",
+ "{n} lost while offline.": "オフライン中の損失 {n}。"
 }

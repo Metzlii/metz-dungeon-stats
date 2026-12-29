@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.87
+// @version      0.2.88
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.87";
+    const VERSION = "0.2.88";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-28.4";
+    const BUILD = "2026-12-29.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1484,7 +1484,7 @@
             if (again) {
                 const carry = (fresh, old) => { for (const [i, u] of fresh.entries()) { const o = old[i]; if (o && o.name === u.name) for (const k of Object.keys(o)) if (!(k in u)) u[k] = o[k]; } };
                 const missed = monsters.reduce((t, u, i) => t + Math.max(0, battle.m[i].hp - u.hp), 0);
-                if (missed > 0) { battle.lost += missed; cur.monsterHpLost += missed; battle.unassigned += missed; cur.unassigned += missed; }
+                if (missed > 0) { battle.lost += missed; cur.monsterHpLost += missed; cur.offline = (cur.offline || 0) + missed; }
                 carry(monsters, battle.m); carry(players, battle.p);
                 for (const [i, u] of monsters.entries()) { const o = battle.m[i]; u.debuffs = o.debuffs; }
                 battle.p = players; battle.m = monsters; battle.lastAt = at; cur.lastAt = at;
@@ -1631,9 +1631,21 @@
             }
             const pa = ch.filter(e => e.side === "p" && e.datk > 0), ma = ch.filter(e => e.side === "m" && e.datk > 0 && !e.newly);
             const listed = ch.filter(e => e.side === "p");
+            // 0.2.88 (operator's recording of 2026-12-29: a 3.7 s drop in the connection, then one message with 11,798 HP
+            // off a monster and one player in it, and a monster's death with no player at all). A unit whose attack
+            // counter rose by more than one in a message that took HP off a monster: messages in between never came,
+            // and who dealt what cannot be told. That HP is counted as lost while offline, credited to nobody and no
+            // gap in the wave's check. In 254,762 messages recorded without a drop (2026-12-04) a counter rose by two
+            // 144 times and never with a monster losing HP.
+            const skipped = ch.some(e => e.datk > 1) && ch.some(e => e.side === "m" && e.dhp < 0);
             if (!battle.clearAt && battle.m.length && battle.m.every(x => !x || !(x.hp > 0))) battle.clearAt = at;
             const P = e => cur.players[e.s.name] || (cur.players[e.s.name] = blankPlayer(e.s.name, e.s.id));
-            const actor = pa.length === 1 ? pa[0] : null;
+            // 0.2.88 (operator's recording of 2026-12-29: 1 HP of thorns off the Luna Empress uncredited). A player a
+            // monster's attack has just blinded, stunned or silenced shows a rise in their attack counter in that
+            // message without having attacked (26 such messages in the 2026-12-04 recording, none with a damage number
+            // on a monster). They are not the ones acting, so what the monster lost there is still a counter to it.
+            const struck = ma.length > 0 && pa.length > 0 && pa.every(x => x.newly);
+            const actor = pa.length === 1 && !struck ? pa[0] : null;
             // Every player who acted counts a use (0.2.31: only a lone actor did; a wave starts with everyone acting in one
             // message, which lost about 4% of auto attacks and most auras recast as a wave began).
             // 0.2.35: after the wave's last kill the use is also a between-waves one, by what it was. The counter's whole
@@ -1686,9 +1698,10 @@
                 if (e.dhp > 0) { battle.healed += e.dhp; cur.monsterHealed += e.dhp; continue; }
                 if (e.dhp === 0) { if (actor && e.ddmg > 0) { abilityRow(P(actor), actor.used).misses++; P(actor).misses++; furyAttack(actor.s, false, at); } continue; }
                 let dmg = -e.dhp; battle.lost += dmg; cur.monsterHpLost += dmg;
+                if (skipped) { cur.offline = (cur.offline || 0) + dmg; continue; }
                 let who = null, key = null;
                 if (actor) { who = actor; key = actor.used; const info = abilityOf(key); if (info && info.dot) e.s.dotBy[actor.s.name] = key; }
-                else if (!pa.length) {
+                else if (!pa.length || struck) {
                     // A monster acting: the listed player countered it (parry, or thorns when they took the hit).
                     // Nobody acting: the listed player's damage over time on it.
                     // 0.2.50 (operator's duo recording of 2026-12-24, a Parry holder and a player with thorns on a
@@ -1708,6 +1721,10 @@
                     // the parrier then carries a number and a small HP loss with no thorns on the monster's card.
                     // With nobody else to answer for the monster's loss, a listed Parry holder did it.
                     if (!cands.length && ma.length) cands = listed.filter(x => x.s.parries);
+                    // 0.2.88 (operator's recording of 2026-12-29: 1 HP off the Luna Empress uncredited). One thorns
+                    // holder, and Parry holders who took the hit and count only because the monster has thorns: a
+                    // parrier with a number and an HP loss was most likely simply hit, so the thorns answered.
+                    if (cands.length > 1 && ma.length && cands.every(x => x.ddmg > 0) && cands.filter(x => x.s.reflects).length === 1 && cands.every(x => x.s.reflects || x.dhp < 0)) cands = cands.filter(x => x.s.reflects);
                     // One parry and thorns in the same message (an attack on several players): the monster's HP is
                     // sent as one figure. Each thorns holder gets their own average thorns hit so far, the parry the
                     // rest, so the total stays what the monster lost.
@@ -1944,7 +1961,7 @@
         const sum = (a, b, keys) => { for (const k of keys) a[k] = (Number(a[k]) || 0) + (Number(b[k]) || 0); };
         dst.players = dst.players || {};
         if (src.monsters) dst.monsters = Object.assign(dst.monsters || {}, src.monsters);
-        sum(dst, src, ["waves", "combatMs", "monsterHpLost", "monsterHealed", "unassigned"]);
+        sum(dst, src, ["waves", "combatMs", "monsterHpLost", "monsterHealed", "unassigned"]); if (src.offline) sum(dst, src, ["offline"]);
         for (const [w, r] of Object.entries(src.waveT || {})) { const t = dst.waveT || (dst.waveT = {}); const q = t[w] || (t[w] = { ms: 0, n: 0 }); sum(q, r, ["ms", "n"]); if (r.nf) sum(q, r, ["fight", "gap", "nf"]); if (r.mon) q.mon = r.mon; }
         if (src.nSplit) sum(dst, src, ["fightMs", "gapMs", "nSplit"]);
         const srcEnd = Number(src.endAt || src.lastAt) || 0;
@@ -7220,7 +7237,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // the HP its monsters kept plus the points nobody was credited with, so the two lines named the same points
             // twice. "Unexplained" is now only the HP the monsters kept.
             const left = Math.max(0, (c.gap || 0) - (s.unassigned || 0));
-            const tip = `${span}. ${t("Checked {a} of {b} finished waves: every monster seen at 0 HP and every point credited to a player.", { a: c.balanced || 0, b: c.waves || 0 })}${left > 0 ? " " + t("{n} HP unexplained.", { n: fmtN(left) }) : ""}${s.unassigned ? " " + t("{n} not credited.", { n: fmtN(s.unassigned) }) : ""}`;
+            const tip = `${span}. ${t("Checked {a} of {b} finished waves: every monster seen at 0 HP and every point credited to a player.", { a: c.balanced || 0, b: c.waves || 0 })}${left > 0 ? " " + t("{n} HP unexplained.", { n: fmtN(left) }) : ""}${s.unassigned ? " " + t("{n} not credited.", { n: fmtN(s.unassigned) }) : ""}${s.offline ? " " + t("{n} lost while offline.", { n: fmtN(s.offline) }) : ""}`;
             const ok = !c.gap && !s.unassigned;
             return { total: fmtN(total), dps: fmtInt(Math.round(total / secs)), line: `${meterWhere(s)} · <span title="${esc(t("Time in combat the meter has counted"))}">${fmtDur(num(s.combatMs))}</span>${s.live || s.streak ? "" : ` · ${esc(meterResult(s))}`}`, badge: `<span class="mds-check${ok ? "" : " bad"}" title="${esc(tip)}">${ok ? "✓" : "!"} ${c.balanced || 0}/${c.waves || 0}</span>` };
         }
@@ -7441,7 +7458,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 const isOpen = expanded.has(p.name), me = p.name === state.characterName;
                 const main = `<tr class="mds-mrow${isOpen ? " open" : ""}${me ? " mds-me" : ""}" data-player="${esc(p.name)}" title="${esc(t("Click for {name}'s abilities", { name: p.name }))}"><td class="mds-mname${oomShown(p, secs) ? " mds-oom" : ""}" translate="no"${oomShown(p, secs) ? ` data-mds-tip="${esc(oomText(p, secs))}"` : ""}>${esc(p.name)}</td>${cols.map(c => c.cell(p, ctx)).join("")}</tr>`;
                 return isOpen ? `${main}<tr class="mds-mdetail"><td colspan="${cols.length + 1}">${meterDetail(p, secs, s, p.name)}</td></tr>` : main;
-            }).join("");
+            }).join("") + (num(s.offline) > 0 ? `<tr class="mds-moff" style="opacity:.7" title="${esc(t("Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total."))}"><td class="mds-mname">${esc(t("Unattributed (offline)"))}</td>${cols.map(c => `<td class="${c.left ? "" : "n"}">${c.k === "dealt" ? fmtN(num(s.offline)) : ""}</td>`).join("")}</tr>` : "");
             const wd = k => { const w = Number(meterCols.widths[k]); return w >= 30 ? ` style="width:${w}px;min-width:${w}px;max-width:${w}px"` : ""; }, grip = `<i class="mds-colrz" title="${esc(t("Drag to set this column's width; double-click for automatic"))}"></i>`;
             // The total line (operator, 2026-11-24). Ctrl+click one of its figures: that column for every player, highest
             // first, as one line in the party chat's input.

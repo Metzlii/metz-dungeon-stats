@@ -328,6 +328,33 @@ console.log("meter: rules ok");
     assert.equal(b.players.Big.abilities.thorns.dmg, 45); assert.equal(b.unassigned, 0);
     console.log("two thorns holders, one attack: ok");
 }
+// 0.2.88, the operator's recording of 2026-12-29. Messages missed in a dropped connection: a unit's attack counter up
+// by more than one in a message that takes HP off a monster. That HP is lost while offline, nobody's and no gap.
+{
+    const om = createMeter({ ability: h => info[h] || null });
+    om.newBattle(wave(88, 1, [monster("Dragon", 30000), monster("Colossus", 3000)]), 0);
+    om.update(upd(88, { 0: { atkCounter: 1, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 29000, dmgCounter: 1 } }), 1000);
+    om.update(upd(88, { 0: { atkCounter: 6, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 500, dmgCounter: 12 } }), 5000);
+    om.update(upd(88, {}, { 1: { cHP: 0, atkCounter: 2, dmgCounter: 2 } }), 6000);
+    om.update(upd(88, { 0: { atkCounter: 7, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 0, dmgCounter: 13 } }), 7000);
+    om.newBattle(wave(88, 2, [monster("Crab", 500)]), 8000);
+    const so = om.close();
+    assert.equal(so.players.Mage.dealt, 1500, "only what was seen dealt is credited"); assert.equal(so.offline, 31500); assert.equal(so.unassigned, 0);
+    assert.deepEqual([so.check.waves, so.check.balanced, so.check.gap], [1, 1, 0]);
+    // A player the monster's attack has just blinded shows a counter rise without attacking: the thorns still answer.
+    const tm = createMeter({ ability: h => info[h] || null });
+    tm.newBattle({ type: "new_battle", battleId: 89, wave: 1, players: [player("Thorny", 1, 2000, "", { physicalThorns: 0.012, elementalThorns: 0.012 }), player("Parrier", 2, 2000, "", { parry: 0.08 }), player("Other", 3, 2000, "")], monsters: [monster("Empress", 15000)] }, 0);
+    tm.update(upd(89, { 0: { cHP: 1901, dmgCounter: 1, atkCounter: 1, isBlinded: true }, 1: { cHP: 1962, dmgCounter: 1 }, 2: { cHP: 1954, dmgCounter: 1, atkCounter: 1, isBlinded: true } }, { 0: { cHP: 14999, atkCounter: 1, dmgCounter: 1 } }), 1000);
+    const st = tm.snapshot(1000);
+    assert.equal(st.unassigned, 0, "the thorns holder is credited"); assert.equal(st.players.Thorny.abilities.thorns.dmg, 1);
+    // One thorns holder and a Parry holder who took the hit, against a monster with thorns of its own: the thorns.
+    const pm = createMeter({ ability: h => info[h] || null });
+    pm.newBattle({ type: "new_battle", battleId: 90, wave: 1, players: [player("Thorny", 1, 2000, "", { physicalThorns: 0.012, elementalThorns: 0.012 }), player("Parrier", 2, 2000, "", { parry: 0.08 })], monsters: [{ ...monster("Empress", 15000), combatDetails: { combatStats: { physicalThorns: 0.1, elementalThorns: 0.1 } } }] }, 0);
+    pm.update(upd(90, { 0: { cHP: 1901, dmgCounter: 1 }, 1: { cHP: 1962, dmgCounter: 1 } }, { 0: { cHP: 14999, atkCounter: 1, dmgCounter: 1 } }), 1000);
+    const sp = pm.snapshot(1000);
+    assert.equal(sp.unassigned, 0, "one thorns holder beside a parrier who was hit"); assert.equal(sp.players.Thorny.abilities.thorns.dmg, 1);
+    console.log("offline HP and thorns under a blind: ok");
+}
 
 // 0.2.50, from the operator's duo recording of 2026-12-24 (a Parry holder and a player with thorns on a talisman).
 {
@@ -755,7 +782,7 @@ if (capture) {
     assert.equal(sc.waves, 2, "the repeat is not a wave of its own"); assert.deepEqual([sc.check.waves, sc.check.balanced, sc.check.gap], [1, 1, 0]);
     assert.equal(sc.players.Mage.dealt, 1000); assert.equal(sc.unassigned, 0);
     // 0.2.72: messages went missing before the repeat, so its monster has less HP than the meter holds. Still the same
-    // wave; only the HP that went in between is counted, as lost with nobody credited.
+    // wave; only the HP that went in between is counted, as lost while offline (0.2.88) with nobody credited.
     const lateWave = mk(); lateWave.newBattle(wave(124, 1, [monster("Crab", 1000)]), 0);
     lateWave.update(upd(124, { 0: { atkCounter: 1, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 600, dmgCounter: 1 } }), 1000);
     const late = wave(124, 1, [{ ...monster("Crab", 1000), currentHitpoints: 450, damageSplatCounter: 2 }]); late.players[0].attackAttemptCounter = 2;
@@ -763,8 +790,8 @@ if (capture) {
     lateWave.update(upd(124, { 0: { atkCounter: 3, abilityHrid: "/abilities/water_strike" } }, { 0: { cHP: 0, dmgCounter: 3 } }), 7000);
     lateWave.newBattle(wave(124, 2, [monster("Crab", 500)]), 8000);
     const sLate = lateWave.close();
-    assert.equal(sLate.waves, 2, "the late repeat is not a wave of its own"); assert.deepEqual([sLate.check.waves, sLate.check.balanced, sLate.check.gap], [1, 0, 150], "only the HP that went missing is the gap");
-    assert.equal(sLate.monsterHpLost, 1000); assert.equal(sLate.unassigned, 150); assert.equal(sLate.players.Mage.dealt, 850);
+    assert.equal(sLate.waves, 2, "the late repeat is not a wave of its own"); assert.deepEqual([sLate.check.waves, sLate.check.balanced, sLate.check.gap], [1, 1, 0], "HP lost while offline is no gap in the check");
+    assert.equal(sLate.monsterHpLost, 1000); assert.equal(sLate.unassigned, 0); assert.equal(sLate.offline, 150); assert.equal(sLate.players.Mage.dealt, 850);
     // A wave that really starts over (monsters back at full HP) is the run starting over under the same id (0.2.69: a
     // wipe, then wave 1 again): the run that was going closes with its last wave lost, not finished, so the HP its
     // monsters kept is no gap in the check, and a new session begins.

@@ -692,5 +692,8 @@
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Игра {version}: в {a} из {b} волн после первого отрезка был монстр из более ранней таблицы ({p}%).",
  "The game's Collect All was not found; collect in the marketplace yourself.": "Игровая кнопка «Собрать всё» не найдена; заберите сами на рынке.",
  "Highest hit": "Сильнейший удар",
- "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "Больше всего HP, снятых одним ударом с одного врага. Добивающий удар считает только HP, оставшиеся у врага"
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "Больше всего HP, снятых одним ударом с одного врага. Добивающий удар считает только HP, оставшиеся у врага",
+ "Unattributed (offline)": "Не отнесено (нет связи)",
+ "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "HP монстров, потерянные, пока сообщения игры не приходили (обрыв соединения). Никому не засчитаны и не входят в итоги.",
+ "{n} lost while offline.": "{n} потеряно без связи."
 }

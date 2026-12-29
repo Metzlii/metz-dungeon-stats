@@ -692,5 +692,8 @@
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "Jeu {version} : {a} des {b} vagues après la première tranche contenaient un monstre d'une table antérieure ({p} %).",
  "The game's Collect All was not found; collect in the marketplace yourself.": "Le « Collect All » du jeu est introuvable ; récupérez vous-même sur le marché.",
  "Highest hit": "Plus gros coup",
- "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "Le plus de PV qu'un seul coup a retirés à un ennemi. Un coup fatal ne compte que les PV qu'il restait à l'ennemi"
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "Le plus de PV qu'un seul coup a retirés à un ennemi. Un coup fatal ne compte que les PV qu'il restait à l'ennemi",
+ "Unattributed (offline)": "Non attribué (hors ligne)",
+ "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "PV de monstres perdus pendant que les messages du jeu n'arrivaient pas (connexion interrompue). Ils ne sont attribués à personne et n'entrent dans aucun total.",
+ "{n} lost while offline.": "{n} perdus hors ligne."
 }

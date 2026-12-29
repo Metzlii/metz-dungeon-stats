@@ -692,5 +692,8 @@
  "Not in this wave's own spawn table",
  "{place}: {n} runs since {date}.",
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).",
- "The game's Collect All was not found; collect in the marketplace yourself."
+ "The game's Collect All was not found; collect in the marketplace yourself.",
+ "Unattributed (offline)",
+ "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.",
+ "{n} lost while offline."
 ]

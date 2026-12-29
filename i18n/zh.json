@@ -692,5 +692,8 @@
  "Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).": "游戏 {version}：第一段之后的 {b} 波中有 {a} 波出现了更早的表中的怪物（{p}%）。",
  "The game's Collect All was not found; collect in the marketplace yourself.": "未找到游戏的全部收取功能；请自行在市场中收取。",
  "Highest hit": "最高伤害",
- "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "单次命中从一个敌人身上打掉的最多 HP。击杀的一击只算敌人剩余的 HP"
+ "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "单次命中从一个敌人身上打掉的最多 HP。击杀的一击只算敌人剩余的 HP",
+ "Unattributed (offline)": "未归属（离线）",
+ "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "游戏消息未送达期间（连接中断）怪物损失的生命值。不计入任何人，也不计入任何合计。",
+ "{n} lost while offline.": "离线期间损失 {n}。"
 }
