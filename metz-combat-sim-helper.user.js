@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.23
+// @version      0.8.24
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,8 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.24 (2026-12-29): on its own (without Metz Dungeon Stats) this script now also draws the talisman tooltip's worth,
+// the Talismans tab line with its buttons and the share on each talisman's icon.
 // 0.8.23 (2026-12-29): weights imported from a file through Metz Dungeon Stats are kept here too.
 // 0.8.22 (2026-12-29), the talisman window: Import weights shows in the panel (it was missing from the game's real window).
 // 0.8.21 (2026-12-29), the talisman window: Import weights loads a weights file saved from the simulator (Save weights
@@ -5207,7 +5209,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const TALISMAN_KEY = "mwi-party-export.talismanAdvice", GAME_TALISMAN_KEY = "mwi-party-export.gameTalisman";
     const talismanHelper = (() => {
         const fill = (text, vars) => String(text).replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null ? String(vars[k]) : m));
-        const advisor = talismanAdvisor({ t: fill, full: false, solver: talismanSolverHost, yield: () => document.documentElement.hasAttribute("data-mds-talisman"), log: (what, error) => console.warn(LOG, what, error),
+        // full (operator, 2026-12-29): the tooltip's worth, the Talismans tab line and the icons' shares here too.
+        const advisor = talismanAdvisor({ t: fill, full: true, solver: talismanSolverHost, yield: () => document.documentElement.hasAttribute("data-mds-talisman"), log: (what, error) => console.warn(LOG, what, error),
             clear: (kind) => (kind === "plan" ? clearPlan() : clearAll()),
             // Import weights: a file saved from the simulator, kept as a package the simulator sent is, with its solver file.
             importWeights: ({ advice, kernel }) => Promise.resolve(kernel && talismanTables ? talismanTables.keepKernel(kernel) : null).catch((error) => console.warn(LOG, "talisman kernel", error)).then(() => gmSet(TALISMAN_KEY, advice)).then(() => refresh()),
