@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.105
+// @version      0.2.106
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.105";
+    const VERSION = "0.2.106";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.6";
+    const BUILD = "2026-12-30.7";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6809,7 +6809,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 if (b.dataset.act === "goto") { setTab(b.dataset.tab); const el = els[b.dataset.target]; const tr = el && (el.querySelector("tr.review") || el); if (tr) tr.scrollIntoView({ block: "center" }); return; }
                 if (b.dataset.act === "keep") {
                     const cur = Number(b.dataset.kept) || 0;
-                    const v = W.prompt(t("Keep how many {item} for future runs? (now {n}; 0 clears it)", { item: itemName(item), n: cur }), String(cur || held(item, 0)));
+                    const v = W.prompt(t("Keep how many {item} for future runs? (now {n}; 0 clears it)", { item: itemName(item), n: cur }), String(Math.max(cur, held(item, 0))));
                     if (v == null) return; const q = Math.max(0, Math.floor(Number(v))); if (!isFinite(q)) return;
                     emit("keep", { item, qty: q - cur, total: q }, "panel");
                 } else if (b.dataset.act === "accept") {
