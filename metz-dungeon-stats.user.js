@@ -4556,8 +4556,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         }
         // The talisman these lines belong to: same grades in order (and the same pending grades when a roll waits), then
         // the names when that is not enough.
-        function findTalisman(rows, pendingRows) {
+        // By its id, off the game's component that draws the window or the hover (operator, 2026-12-30: "the scripts should be
+        // tracking talismans by ID"): two talismans with the same lines are two talismans. By its lines only when the id
+        // cannot be read, or the drawing still shows other lines than the talisman now has.
+        function findTalisman(rows, pendingRows, el) {
             const same = (mods, rs) => Array.isArray(mods) && mods.length === rs.length && mods.every((m, i) => Number(m.grade) === rs[i].grade);
+            const own = el ? talismanByFiber(el) : null;
+            if (own && isCombat(own) && same(own.modifiers, rows)) return own;
             let c = [...talismans.values()].filter(tl => isCombat(tl) && same(tl.modifiers, rows));
             if (pendingRows && pendingRows.length) { const p = c.filter(tl => same(tl.pendingModifiers, pendingRows)); if (p.length) c = p; }
             if (c.length > 1) { const byName = c.filter(tl => tl.modifiers.every((m, i) => nameOf(m.hrid || m.modifierHrid).toLowerCase() === rows[i].name.toLowerCase())); if (byName.length) c = byName; }
@@ -4817,7 +4822,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             // top and bottom (operator, 2026-11-26), in Appearance's own button look.
             const meta = (pkg && typeof host.clear === "function") || typeof host.toSite === "function" || typeof host.importWeights === "function"
                 ? (head ? [...head.querySelectorAll(":scope > button, :scope > * > button")].find(b => !b.closest(".mtal-meta") && b.textContent.trim()) || null : null) : null;
-            const tl = current.length ? findTalisman(current, pending) : null;
+            const tl = current.length ? findTalisman(current, pending, modal) : null;
             modalTalisman.set(modal, tl);
             for (const r of modal.querySelectorAll(".mtal-meta")) if (!meta || r.previousElementSibling !== meta) r.remove();
             for (const h of modal.querySelectorAll(".mtal-wrap")) h.classList.remove("mtal-wrap");
@@ -4840,12 +4845,14 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 if (lastHtml.get(row) !== bh) { row.innerHTML = bh; lastHtml.set(row, bh); }
             }
             const mm = tl ? model(tl.id) : null;
+            // What was used on this talisman shows with no weights held too (operator, 2026-12-30).
+            const spentText = tl && typeof host.spent === "function" ? host.spent(tl) : "", spentLine = spentText ? `<div class="mtal-muted">${esc(spentText)}</div>` : "";
             let html;
             if (!pkg || !tl || !mm) keepHeads(modal, []);
             // No header row to put our buttons in (the game's window as it is now): Import weights goes in the panel, on its
             // own when no weights are held.
-            if (!pkg) html = meta || !importButton() ? "" : `<div class="mtal-view">${importButton().trim()}</div>`;
-            else if (!tl || !mm) html = `<div class="mtal-muted">${esc(t("Talisman advice: this talisman was not found in the game's messages yet. Reload the game page once."))}</div>`;
+            if (!pkg) html = spentLine + (meta || !importButton() ? "" : `<div class="mtal-view">${importButton().trim()}</div>`);
+            else if (!tl || !mm) html = `<div class="mtal-muted">${esc(t("Talisman advice: this talisman was not found in the game's messages yet. Reload the game page once."))}</div>${spentLine}`;
             else {
                 const lines = linesOf(tl), value = mm.m.value(lines), share = mm.m.share(lines);
                 // dm: the model the window shows (the unit picked under the advice); mm stays the plan's.
@@ -4967,7 +4974,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     + ` · ${esc(t("{p} with every line at G6", { p: pct(dm.m.share(atSix(lines))) }))}</div>`
                     + (verdict ? `<div class="mtal-verdict">${esc(verdict)}</div>` : "")
                     + (rollLine ? `<div class="mtal-muted">${esc(rollLine)}</div>` : "")
-                    + (typeof host.spent === "function" && host.spent(tl) ? `<div class="mtal-muted">${esc(host.spent(tl))}</div>` : "")
+                    + spentLine
                     // With a roll waiting, the game takes no other action until it is decided, so Next says that first.
                     + (step ? `<div><b>${esc(t("Next"))}</b> ${esc(after ? t("Use New Roll, then: {step}", { step: after.text }) : verdict && !step.done ? t("Decide the new roll first, then: {step}", { step: step.text }) : step.text)}${step.why ? ` <span class="mtal-muted">— ${esc(step.why)}</span>` : ""}</div>` : "")
                     + ((after || step) && (after || step).focus && (after || step).focus.length ? `<div class="mtal-muted">${esc(t("Focus on: {mods}", { mods: (after || step).focus.join(", ") }))}</div>` : "")
@@ -5057,7 +5064,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         }
         function drawTooltip(tip) {
             const rows = readRows(tip, '[class*="Talisman_modifierLine"]', '[class*="Talisman_label"]', '[class*="Talisman_grade"]');
-            const tl = rows.length ? findTalisman(rows, null) : null, mm = tl ? model(tl.id) : null;
+            const tl = rows.length ? findTalisman(rows, null, tip) : null, mm = tl ? model(tl.id) : null;
             let box = tip.querySelector(":scope > .mtal-tip");
             if (!tl || !mm) { if (box) box.remove(); keepHeads(tip, []); return; }
             const lines = linesOf(tl);
@@ -5093,7 +5100,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // so the talisman is read off the game's component that draws it: its props carry `talisman` (the capture of
         // 2026-11-26: { talisman, talismanClickedHandler } with the id and lines). Firefox's script sandbox sees the page's
         // objects through wrappedJSObject.
-        function talismanOfIcon(el) {
+        function talismanByFiber(el) {
             try {
                 const page = el.wrappedJSObject || el;
                 const key = Object.keys(page).find(k => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
@@ -5102,6 +5109,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     if (tl && tl.id != null) return talismans.get(String(tl.id)) || null;
                 }
             } catch (_e) { /* not reachable */ }
+            return null;
+        }
+        function talismanOfIcon(el) {
+            const own = talismanByFiber(el); if (own) return own;
             // Fallback: walk the game's tree from the root (the way the capture found them) and note which element each
             // talisman's component draws; at most once a second.
             // The id is left on the icon as an attribute, which both sides of Firefox's sandbox see alike.
