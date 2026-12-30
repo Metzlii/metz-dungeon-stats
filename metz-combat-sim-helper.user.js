@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.22
+// @version      0.8.23
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,7 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.23 (2026-12-29): weights imported from a file through Metz Dungeon Stats are kept here too.
 // 0.8.22 (2026-12-29), the talisman window: Import weights shows in the panel (it was missing from the game's real window).
 // 0.8.21 (2026-12-29), the talisman window: Import weights loads a weights file saved from the simulator (Save weights
 // file on a Talisman Stat Weighting), so a player can use weights someone else made for them. A special line keeps its
@@ -5262,6 +5263,15 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             // Told at once when the simulator's page stores a package (the script manager's change listener, as in Stats);
             // the 3 s read below stays as the fallback.
             try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(TALISMAN_KEY, () => { refresh(); }); } catch (_e) { /* not offered */ }
+            // A weights file imported through Metz Dungeon Stats (it leads when both are installed): kept here too, so
+            // the weights and the solver are still held when this script runs on its own (operator, 2026-12-29).
+            document.addEventListener("metz-talisman-import", () => {
+                const node = document.getElementById("metz-talisman-import"); let file = null;
+                try { file = JSON.parse((node && node.textContent) || "null"); } catch (_e) { file = null; }
+                if (node) node.textContent = "";
+                if (!file || !valid(file.advice)) return;
+                Promise.resolve(file.kernel && talismanTables ? talismanTables.keepKernel(file.kernel) : null).catch((error) => console.warn(LOG, "talisman kernel", error)).then(() => gmSet(TALISMAN_KEY, file.advice)).then(() => refresh());
+            });
             timer = setInterval(() => { if (!document.hidden) advisor.scan(); }, 500);
             setInterval(() => { if (!document.hidden) refresh(); }, 3000);
         }

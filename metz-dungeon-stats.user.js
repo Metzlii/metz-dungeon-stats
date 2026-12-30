@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.95
+// @version      0.2.96
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.95";
+    const VERSION = "0.2.96";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-29.8";
+    const BUILD = "2026-12-29.9";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -4987,7 +4987,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const talismans = (() => {
         const advisor = talismanAdvisor({ t, full: true, yield: () => false, log: warn, clear: kind => clear(kind),
             // Import weights: a file saved from the simulator, kept as a package the simulator sent is, with its solver file.
-            importWeights: ({ advice, kernel }) => Promise.resolve(kernel ? talismanTables.keepKernel(kernel) : null).catch(error => warn("talisman kernel", error)).then(() => { gmSet(TALISMAN_GM_KEY, advice); use(advice, "own"); }),
+            importWeights: ({ advice, kernel }) => Promise.resolve(kernel ? talismanTables.keepKernel(kernel) : null).catch(error => warn("talisman kernel", error)).then(() => { gmSet(TALISMAN_GM_KEY, advice); use(advice, "own");
+                // The Helper, when it is installed too, keeps its own copy (operator, 2026-12-29): the file in a page node
+                // and an event, the way the Helper hands a package to this script.
+                try { let node = document.getElementById("metz-talisman-import");
+                    if (!node) { node = document.createElement("script"); node.type = "application/json"; node.id = "metz-talisman-import"; (document.body || document.documentElement).appendChild(node); }
+                    node.textContent = JSON.stringify({ advice, kernel: kernel || null }); document.dispatchEvent(new CustomEvent("metz-talisman-import")); } catch (error) { warn("talisman import to the Helper", error); } }),
             // Send to simulator: the talisman as the game's messages have it, for the simulator's Talisman Crafting.
             spent: tl => talismanSpendText(tl),
             solver: talismanSolver,
