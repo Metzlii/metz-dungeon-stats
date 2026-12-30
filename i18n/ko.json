@@ -720,5 +720,7 @@
  "Import weights": "가중치 가져오기",
  "Load a weights file saved from the simulator's Talisman Stat Weighting": "시뮬레이터의 탈리스만 스탯 가중치에서 저장한 가중치 파일을 불러옵니다",
  "This is not a weights file from the Metz Combat Simulator.": "Metz Combat Simulator의 가중치 파일이 아닙니다.",
- "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "이 플랜은 다른 최고의 호석을 기준으로 계산되었습니다. 여기서 플랜 계산을 눌러 새로 만드세요."
+ "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "이 플랜은 다른 최고의 호석을 기준으로 계산되었습니다. 여기서 플랜 계산을 눌러 새로 만드세요.",
+ "The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)": "최고의 호석 1%에 지불할 최대 금액 (예: 100M, 0은 한도 없음)",
+ "at most {coins} per 1%": "1%당 최대 {coins}"
 }

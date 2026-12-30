@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.97
+// @version      0.2.98
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.97";
+    const VERSION = "0.2.98";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-29.10";
+    const BUILD = "2026-12-29.11";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -183,7 +183,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const TALISMAN_GAME_ITEMS = { reforging: "/items/reforging_orb", reshaping: "/items/reshaping_orb", mutation: "/items/mutation_orb", focus: "/items/focus_orb", attunement: "/items/attunement_orb",
         exchange: "/items/exchange_orb", binding: "/items/binding_orb", basicCore: "/items/basic_talisman_core", advancedCore: "/items/advanced_talisman_core", expertCore: "/items/expert_talisman_core" };
     const TALISMAN_GAME_PRICES = ["reforging", "reshaping", "mutation", "focus", "attunement", "exchange", "binding", "expertCore"];
-    function talismanGameInput({ mods, model, start, budget, prices, seed = 1, tries = 1000, rules = {} }) {
+    function talismanGameInput({ mods, model, start, budget, prices, seed = 1, tries = 1000, rules = {}, perPoint = 0 }) {
         const r = { gradeWeights: [32, 16, 8, 4, 2, 1], shiftDown: 0.65, shiftUp: 0.15, maxGrade: 6, focusWeight: 5, exchangeShuffles: false, ...rules };
         const at = new Map(mods.map((m, i) => [m.hrid, i])), coin = k => (prices[k] == null ? NaN : Number(prices[k]));
         if (start.length > 4 || start.some(l => !at.has(l.hrid))) return null;
@@ -193,6 +193,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         for (let i = 0; i < 4; i++) { const l = start[i]; head.push(l ? at.get(l.hrid) : 0, l ? l.grade : 0, l && l.locked ? 1 : 0); }
         head.push(...r.gradeWeights, ...TALISMAN_GAME_PRICES.map(coin));
         for (const m of mods) head.push(Number(m.weight), m.group === "special" ? 1 : 0, ...[1, 2, 3, 4, 5, 6].map(g => model.line(m.hrid, g)));
+        // The most a 1% of the best talisman may cost, as a price of money (best talismans per 1e9 coins; 0: none).
+        head.push(Number(perPoint) > 0 ? 1e7 / Number(perPoint) : 0);
         return Float64Array.from(head);
     }
     // Runs it. `tick(done, total)` after each piece of work; `pause()` between pieces (a promise) keeps the page alive
@@ -200,6 +202,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     async function talismanGameRun(kernelBytes, input, mods, tick = () => {}, pause = () => null) {
         const { instance } = await WebAssembly.instantiate(kernelBytes, {}), ex = instance.exports;
         if (typeof ex.tg_new !== "function") throw new Error("old kernel");
+        // A price for a 1% was given: an engine from before it could read one would work the plan out without it.
+        if (input[input.length - 1] > 0 && typeof ex.tg_coin !== "function") throw new Error("old kernel");
         const p = ex.ts_alloc(input.length) >>> 0; new Float64Array(ex.memory.buffer).set(input, p / 8);
         const g = ex.tg_new(p, input.length) >>> 0; ex.ts_free(p, input.length);
         try {
@@ -269,10 +273,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (!sets.length) return null;
             const { set, offer } = setFor(tl, lines);
             if (!set) return { none: true, offer: offer ? offer.id : null };
-            const m = set.manifest, spent = Number((state()[set.id] || {}).spent) || 0, left = Math.max(0, m.budget - spent), base = { set: set.id, budget: m.budget, left, best: Number(m.best) || 0, madeHere: !!m.madeHere, ...(m.madeHere && m.mean > 0 && m.best > 0 ? { share: m.mean / m.best, spend: m.spend } : {}) };
+            const m = set.manifest, spent = Number((state()[set.id] || {}).spent) || 0, left = Math.max(0, m.budget - spent), base = { set: set.id, budget: m.budget, left, best: Number(m.best) || 0, madeHere: !!m.madeHere, perPoint: Number(m.perPoint) || 0, ...(m.madeHere && m.mean > 0 && m.best > 0 ? { share: m.mean / m.best, spend: m.spend } : {}) };
             if (lines.length < 3) return { ...base, act: "build" };
-            const want = (Number(m.k) || 0.12) * m.best / Math.max(left, 1e-9);
-            if (want > 6 * m.best / m.budget) return { ...base, act: "stop", why: "budget" };
+            const byBudget = (Number(m.k) || 0.12) * m.best / Math.max(left, 1e-9);
+            if (byBudget > 6 * m.best / m.budget) return { ...base, act: "stop", why: "budget" };
+            // The player's own price for a 1% of the best talisman: money is never held cheaper than it.
+            const want = Math.max(byBudget, Number(m.perPoint) > 0 ? 0.01 * m.best / Number(m.perPoint) : 0);
             let q = 0, near = Infinity; m.steps.forEach((s, i) => { const r = s.lambda / want, d = r > 1 ? r : 1 / r; if (d < near) { near = d; q = i; } });
             const e = open(set);
             if (e.failed) return { ...base, act: "error" };
@@ -311,19 +317,19 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             w.postMessage({ bytes, input, mods });
         });
         // { tl, lines, mods, model, budget, prices }: see talismanGameInput. Resolves true when the plan is kept.
-        const solve = async ({ tl, lines, mods, model, budget, prices }) => {
+        const solve = async ({ tl, lines, mods, model, budget, prices, perPoint = 0 }) => {
             if (working) return false;
             const tid = String(tl.id); failed = null; working = { tid, done: 0, total: 0 }; onChange();
             try {
                 const bytes = await carry.engine();
                 if (!bytes) throw Object.assign(new Error("no kernel"), { code: "kernel" });
-                const input = talismanGameInput({ mods, model, start: lines, budget, prices });
+                const input = talismanGameInput({ mods, model, start: lines, budget, prices, perPoint });
                 if (!input) throw new Error("a line of this talisman is not in the simulator's list");
                 const tick = (done, total) => { if (working) { working = { tid, done, total }; onChange(); } };
                 let out; try { out = await away(bytes.slice(0), input, mods, tick); }
                 catch (e) { if (!e.noWorker) throw e; out = await talismanGameRun(bytes, input, mods, tick, () => new Promise(r => setTimeout(r, 0))); }
                 const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-                await carry.store({ schema: "metz-talisman-tables/1", id, at: new Date().toISOString(), madeHere: true, states: out.states, steps: out.steps, best: model.best, budget, prices, k: out.k,
+                await carry.store({ schema: "metz-talisman-tables/1", id, at: new Date().toISOString(), madeHere: true, states: out.states, steps: out.steps, best: model.best, budget, prices, k: out.k, perPoint: Number(perPoint) > 0 ? Number(perPoint) : 0,
                     mean: out.mean, spend: out.spend, start: lines.map(l => ({ hrid: l.hrid, grade: l.grade })), talismanId: tid, kernel: out.kernel }, out.tables, bytes);
                 const st = state(); for (const key of Object.keys(st)) if (st[key] && st[key].tid === tid) delete st[key]; st[id] = { tid, spent: 0 }; save(st);
                 working = null; loaded = false; reload(); return true;
@@ -4495,7 +4501,14 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     try { if (pb.getAttribute("data-mtal-plan") === "solve") {
                             const tl = talismans.get(String(pb.getAttribute("data-tid"))), mm = tl && model(tl.id), prices = orbPrices();
                             const v = tl && mm && prices ? parseCoins(window.prompt(t("Coins to spend on this talisman (for example 1.5B or 800M)"), pb.getAttribute("data-left") || "")) : null;
-                            if (v > 0) host.solver.solve({ tl, lines: linesOf(tl), mods: pkg.modifiers || [], model: mm.m, budget: v, prices }).then(() => { lastHtml = new WeakMap(); draw(); }, () => {});
+                            // The most a 1% of the best talisman may cost (operator, 2026-12-29: "if it doesnt value coins spent, then
+                            // it's not a cost efficiency tool at all"); the last answer is offered again. 0: no price, the budget alone decides.
+                            let per = 0;
+                            if (v > 0) { let last = "100M"; try { last = window.localStorage.getItem("mtal.perPoint") || last; } catch (_e) { /* no storage */ }
+                                const asked = window.prompt(t("The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)"), last);
+                                if (asked == null) return; per = parseCoins(asked) || 0;
+                                try { window.localStorage.setItem("mtal.perPoint", per > 0 ? coinsText(per) : "0"); } catch (_e) { /* no storage */ } }
+                            if (v > 0) host.solver.solve({ tl, lines: linesOf(tl), mods: pkg.modifiers || [], model: mm.m, budget: v, prices, perPoint: per }).then(() => { lastHtml = new WeakMap(); draw(); }, () => {});
                         } else if (pb.getAttribute("data-mtal-plan") === "attach") host.solver.attach(pb.getAttribute("data-set"), pb.getAttribute("data-tid"));
                         else { const v = parseCoins(window.prompt(t("Coins left for this talisman (for example 1.5B or 800M)"), pb.getAttribute("data-left") || "")); if (v != null) host.solver.setLeft(pb.getAttribute("data-set"), v); }
                     } catch (error) { if (host.log) host.log("talisman plan", error); }
@@ -4753,7 +4766,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     // With a roll waiting, the game takes no other action until it is decided, so Next says that first.
                     + (step ? `<div><b>${esc(t("Next"))}</b> ${esc(verdict && !step.done ? t("Decide the new roll first, then: {step}", { step: step.text }) : step.text)}${step.why ? ` <span class="mtal-muted">— ${esc(step.why)}</span>` : ""}</div>` : "")
                     + (step && step.focus && step.focus.length ? `<div class="mtal-muted">${esc(t("Focus on: {mods}", { mods: step.focus.join(", ") }))}</div>` : "")
-                    + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}
+                    + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}${step.solver.perPoint > 0 ? " · " + esc(t("at most {coins} per 1%", { coins: coinsText(step.solver.perPoint) })) : ""}
                         <button type="button" class="mtal-btn" data-mtal-plan="left" data-set="${esc(step.solver.set)}" data-left="${esc(coinsText(step.solver.left))}" title="${esc(t("Correct the coins left for this talisman"))}">${esc(t("Set coins left"))}</button></div>`
                         + (step.solver.share != null ? `<div class="mtal-expect">${esc(t("On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
                         : step && step.solver && step.solver.offer ? `<div class="mtal-muted"><button type="button" class="mtal-btn" data-mtal-plan="attach" data-set="${esc(step.solver.offer)}" data-tid="${esc(tl.id)}" title="${esc(t("Follow the plan the simulator sent for a new talisman on this one"))}">${esc(t("Use the sent plan here"))}</button></div>` : "")

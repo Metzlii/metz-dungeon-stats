@@ -720,5 +720,7 @@
  "Import weights": "Importer les poids",
  "Load a weights file saved from the simulator's Talisman Stat Weighting": "Charger un fichier de poids enregistré depuis la Pondération des stats de talisman du simulateur",
  "This is not a weights file from the Metz Combat Simulator.": "Ce n'est pas un fichier de poids du Metz Combat Simulator.",
- "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "Ce plan a été calculé pour un autre meilleur talisman. Appuyez sur Calculer un plan ici pour en faire un nouveau."
+ "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "Ce plan a été calculé pour un autre meilleur talisman. Appuyez sur Calculer un plan ici pour en faire un nouveau.",
+ "The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)": "Le maximum à payer pour 1 % du meilleur talisman (par exemple 100M ; 0 pour aucune limite)",
+ "at most {coins} per 1%": "au plus {coins} par 1 %"
 }
