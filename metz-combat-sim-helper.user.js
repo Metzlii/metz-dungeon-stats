@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.29
+// @version      0.8.30
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,8 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.30 (2026-12-30), Next price: putting it away or finishing the list now lasts through a refresh, and the panel has
+// a Next price: on/off button. The tooltip says it is optional.
 // 0.8.29 (2026-12-30), talismans: opening a talisman with no weights loaded froze the game. Fixed.
 // 0.8.28 (2026-12-29), talismans: when the plan says Use New Roll, Next shows the step that follows from the new roll
 // (it still described the current lines).
@@ -2259,6 +2261,15 @@
             flash(on ? "Profile and Loadout buttons shown on the party cards and in the battle window" : "Profile and Loadout buttons hidden");
         });
         quickToggle.title = "Show or hide the one-click Profile and Loadout buttons under each party member and in the battle window";
+        // The Next price box the simulator's Get live prices brings up (0.8.30).
+        const priceLabel = () => `Next price: ${livePrices.isOn() ? "on" : "off"}`;
+        const priceToggle = button(priceLabel(), () => {
+            const on = !livePrices.isOn();
+            try { localStorage.setItem("mwi.partyExport.nextPrice", on ? "on" : "off"); } catch (_e) { flash("This browser would not save the setting"); return; }
+            priceToggle.textContent = priceLabel(); livePrices.redraw();
+            flash(on ? "Next price shown after Get live prices on the simulator" : "Next price hidden");
+        });
+        priceToggle.title = "Show or hide the Next price buttons that come up after you press Get live prices on the simulator. They are optional: the price feed updates every hour on its own.";
         // Floating (0.7.2, a solo player's only way to see the panel), the button puts the panel away instead.
         minimizeBtn = button("Minimize", () => { if (floating) pin(); else setMinimized(true); });
         actions.append(
@@ -2268,6 +2279,7 @@
             xpToggle,
             outToggle,
             quickToggle,
+            priceToggle,
             minimizeBtn,
         );
         head.append(left, actions);
@@ -5419,7 +5431,15 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const KEEP_MS = 3600e3, FRESH_MS = 20 * 60e3;
         // Only the live game the simulator prices from: the test server and the Chinese server have markets of their own.
         const OTHER_MARKET = !/^(www\.)?milkywayidle\.com$/.test(location.hostname);
-        let seen = {}, list = null, box = null, saveTimer = null, closedAt = 0;
+        let seen = {}, list = null, box = null, saveTimer = null, finished = 0;
+        // 0.8.30 (a player, 2026-12-30: "like this keeps popping up after i f5, and after i next priced all of it"): a list put
+        // away with the x, or gone through once, stays away over a refresh, until Get live prices sends a new one. And the
+        // whole thing can be switched off (Next price: on/off in the helper's panel); prices seen are still taken then.
+        const PUT_AWAY_KEY = "mwi.partyExport.priceListPutAway";
+        const isOn = () => { try { return localStorage.getItem("mwi.partyExport.nextPrice") !== "off"; } catch (_e) { return true; } };
+        let closedAt = 0; // for a browser that keeps nothing
+        const putAway = () => { try { return Math.max(closedAt, Number(localStorage.getItem(PUT_AWAY_KEY)) || 0); } catch (_e) { return closedAt; } };
+        const keepAway = (at) => { try { localStorage.setItem(PUT_AWAY_KEY, String(at)); } catch (_e) { /* this page only */ } };
         const skipped = new Set();
         const validList = (p) => !!p && p.schema === "metz-price-list/1" && Array.isArray(p.items) && p.items.length > 0 && p.items.length <= 200 && p.items.every(i => i && typeof i.itemHrid === "string" && /^\/items\/[a-z0-9_]+$/.test(i.itemHrid));
         const save = () => { saveTimer = null;
@@ -5470,9 +5490,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             else { box.style.top = "6px"; box.style.right = "auto"; box.style.left = "50%"; box.style.transform = "translateX(-50%)"; }
         }
         function render() {
-            const show = !OTHER_MARKET && list && Number(list.at) > closedAt && document.body && !document.documentElement.hasAttribute("data-mds-liveprice");
+            const show = !OTHER_MARKET && isOn() && list && (Number(list.at) > putAway() || (finished === Number(list.at) && finished > closedAt)) && document.body && !document.documentElement.hasAttribute("data-mds-liveprice");
             if (!show) { if (box) { box.remove(); box = null; } if (placeTimer) { clearInterval(placeTimer); placeTimer = null; } return; }
             const q = priceQueue(list.items, seen, Date.now(), skipped, FRESH_MS);
+            // Gone through once: the note stays on this page, and the list does not start over as its prices get older.
+            if (!q.next && finished !== Number(list.at)) { finished = Number(list.at); keepAway(finished); }
+            if (finished === Number(list.at)) { q.next = null; q.done = q.total - q.skipped; }
             const want = `${list.at}|${q.done}|${q.next ? q.next.itemHrid : ""}|${q.skipped}`;
             if (box && box.dataset.for === want && box.isConnected) return;
             if (box) box.remove();
@@ -5482,7 +5505,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (q.next) {
                 const next = document.createElement("button"); next.type = "button"; next.style.cssText = btnCss;
                 next.textContent = `Next price (${q.done + q.skipped + 1} of ${q.total}): ${q.next.name || q.next.itemHrid.split("/").pop().replace(/_/g, " ")}`;
-                next.title = `${about} Opens this one item in the game's marketplace. The price is taken when the game shows its order book, and the button moves on to the next item. Nothing is bought or sold.`;
+                next.title = `Optional: the price feed updates every hour on its own. This is for prices accurate to the second. ${about} Opens this one item in the game's marketplace. The price is taken when the game shows its order book, and the button moves on to the next item. Nothing is bought or sold. To never see this, turn Next price off in the Combat sim helper panel.`;
                 next.addEventListener("click", openNext);
                 const skip = document.createElement("button"); skip.type = "button"; skip.textContent = "Skip"; skip.title = "Leave this item at the price feed's price and move on";
                 skip.style.cssText = plainCss;
@@ -5494,9 +5517,9 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 done.title = "Back on the simulator, revalue or run again to use them.";
                 box.appendChild(done);
             }
-            const close = document.createElement("button"); close.type = "button"; close.textContent = "×"; close.title = "Put this away. The prices already seen are kept; Get live prices on the simulator brings the list back.";
+            const close = document.createElement("button"); close.type = "button"; close.textContent = "×"; close.title = "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.";
             close.style.cssText = plainCss;
-            close.addEventListener("click", () => { closedAt = Number(list.at) || Date.now(); render(); });
+            close.addEventListener("click", () => { closedAt = Number(list.at) || Date.now(); keepAway(closedAt); render(); });
             box.appendChild(close);
             document.body.appendChild(box);
             place();
@@ -5532,7 +5555,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     .then(() => { if (node) node.dataset.stored = "ok"; }, () => { if (node) node.dataset.stored = "error"; });
             });
         }
-        return { heard, startGame, startSite, seen: () => seen, list: () => list };
+        return { heard, startGame, startSite, isOn, redraw: () => render(), seen: () => seen, list: () => list };
     })();
     // On the simulator's page (0.8.6): hand it the news that the patch is live, once, through the key its own check
     // sets. A value already there (the page saw it first, or the switch is held back by hand) is left alone.
