@@ -739,5 +739,9 @@
  "Leave this item at the price feed's price and move on": "Оставить для этого предмета цену из ленты и идти дальше",
  "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "Просмотрено цен: {done} из {n}, пропущено: {skipped}. Симулятор обновится сам.",
  "All {n} prices seen. The simulator updates by itself.": "Просмотрены все цены: {n}. Симулятор обновится сам.",
- "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "Убрать насовсем. Уже просмотренные цены сохраняются, и вернётся это только после нажатия Получить живые цены в симуляторе."
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "Убрать насовсем. Уже просмотренные цены сохраняются, и вернётся это только после нажатия Получить живые цены в симуляторе.",
+ "{a} of it from the clears themselves": "из них {a} — награды за прохождения",
+ "Your own orbs and cores are used on top of that: {items}": "Ваши собственные сферы и ядра используются сверх этого: {items}",
+ "your own left: {items}": "своих осталось: {items}",
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "В среднем этот план заканчивается на {p} от лучшего талисмана и тратит {coins}, считая ваши собственные сферы по их цене."
 }

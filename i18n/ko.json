@@ -739,5 +739,9 @@
  "Leave this item at the price feed's price and move on": "이 아이템은 피드 가격으로 두고 넘어가기",
  "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "가격 {n}개 중 {done}개 확인, {skipped}개 건너뜀. 시뮬레이터는 자동으로 업데이트됩니다.",
  "All {n} prices seen. The simulator updates by itself.": "가격 {n}개를 모두 확인했습니다. 시뮬레이터는 자동으로 업데이트됩니다.",
- "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "완전히 닫습니다. 이미 확인한 가격은 유지되며, 시뮬레이터에서 실시간 가격 가져오기를 눌러야만 다시 나타납니다."
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "완전히 닫습니다. 이미 확인한 가격은 유지되며, 시뮬레이터에서 실시간 가격 가져오기를 눌러야만 다시 나타납니다.",
+ "{a} of it from the clears themselves": "그중 클리어 보상 {a}",
+ "Your own orbs and cores are used on top of that: {items}": "보유한 오브와 코어는 여기에 더해 사용됩니다: {items}",
+ "your own left: {items}": "보유분 남음: {items}",
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "이 플랜은 평균적으로 최고 탈리스만의 {p}에 도달하고 {coins}을 씁니다(보유한 오브도 가격으로 계산)."
 }

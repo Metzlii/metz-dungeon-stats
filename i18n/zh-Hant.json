@@ -739,5 +739,9 @@
  "Leave this item at the price feed's price and move on": "此物品沿用價格資料來源的價格，繼續下一個",
  "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "已查看 {n} 個價格中的 {done} 個，略過 {skipped} 個。模擬器會自動更新。",
  "All {n} prices seen. The simulator updates by itself.": "全部 {n} 個價格已查看。模擬器會自動更新。",
- "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "徹底收起。已查看的價格會保留，只有在模擬器上點擊 取得即時價格 才會再次出現。"
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "徹底收起。已查看的價格會保留，只有在模擬器上點擊 取得即時價格 才會再次出現。",
+ "{a} of it from the clears themselves": "其中通關獎勵 {a}",
+ "Your own orbs and cores are used on top of that: {items}": "你自己的寶珠和核心會在此之外使用：{items}",
+ "your own left: {items}": "自有剩餘：{items}",
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "此方案平均達到最佳護符的 {p}，花費 {coins}（自有寶珠按價格計入）。"
 }

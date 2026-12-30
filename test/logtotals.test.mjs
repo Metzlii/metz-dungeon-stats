@@ -45,14 +45,14 @@ assert.equal(T.read, true);
 assert.equal(T.sessions, 2);
 assert.equal(T.uncovered, 1);
 assert.equal(T.lastEnd, 6500);
-assert.deepEqual(T.log, { clears: 13, chests: { [CHEST]: 17, [REFINE]: 13 }, crafted: { [ENTRY]: 100 }, xp: { "/skills/magic": 540 } });
-assert.deepEqual(T.own, { clears: 2, chests: { [CHEST]: 6 }, crafted: { [ENTRY]: 5 }, xp: { "/skills/magic": 7 } });
-assert.deepEqual(T.total, { clears: 15, chests: { [CHEST]: 23, [REFINE]: 13 }, crafted: { [ENTRY]: 105 }, xp: { "/skills/magic": 547 } });
+assert.deepEqual(T.log, { clears: 13, chests: { [CHEST]: 17, [REFINE]: 13 }, rewards: {}, crafted: { [ENTRY]: 100 }, xp: { "/skills/magic": 540 } });
+assert.deepEqual(T.own, { clears: 2, chests: { [CHEST]: 6 }, rewards: {}, crafted: { [ENTRY]: 5 }, xp: { "/skills/magic": 7 } });
+assert.deepEqual(T.total, { clears: 15, chests: { [CHEST]: 23, [REFINE]: 13 }, rewards: {}, crafted: { [ENTRY]: 105 }, xp: { "/skills/magic": 547 } });
 
 // With no log at all, the record's own events are the count, and it says the log was not read.
 const none = logTotals([], d, { ...C, crafts });
 assert.equal(none.read, false);
-assert.deepEqual(none.total, { clears: 3, chests: { [CHEST]: 16 }, crafted: { [ENTRY]: 12 }, xp: { "/skills/magic": 7 } });
+assert.deepEqual(none.total, { clears: 3, chests: { [CHEST]: 16 }, rewards: {}, crafted: { [ENTRY]: 12 }, xp: { "/skills/magic": 7 } });
 
 // One dungeon at one tier (the Overview since 0.2.68): only the chosen sessions count, while a session of another tier
 // still covers its time, so a run or an offline block inside it is never added as "not in the log yet".
@@ -71,8 +71,8 @@ assert.deepEqual(none.total, { clears: 3, chests: { [CHEST]: 16 }, crafted: { [E
     };
     const S = logTotals(ss, dd, { isDungeon: a => a === DUNGEON || a === OTHER, isKeyCraft: () => false, isChest: h => h === CHEST, isKey: () => false, crafts: [], only: e => e.action === DUNGEON && e.tier === 2, isCombatSkill: k => k === "/skills/magic" });
     assert.equal(S.sessions, 1);
-    assert.deepEqual(S.log, { clears: 3, chests: { [CHEST]: 3 }, crafted: {}, xp: { "/skills/magic": 60 } });
-    assert.deepEqual(S.own, { clears: 2, chests: { [CHEST]: 3 }, crafted: {}, xp: { "/skills/magic": 9 } }, "the block with one of our runs in it counts, our chest only");
+    assert.deepEqual(S.log, { clears: 3, chests: { [CHEST]: 3 }, rewards: {}, crafted: {}, xp: { "/skills/magic": 60 } });
+    assert.deepEqual(S.own, { clears: 2, chests: { [CHEST]: 3 }, rewards: {}, crafted: {}, xp: { "/skills/magic": 9 } }, "the block with one of our runs in it counts, our chest only");
     assert.equal(S.total.clears, 5);
     assert.equal(S.xpMs, 900 + 50, "the chosen session's time plus the one run counted for XP");
 }

@@ -739,5 +739,9 @@
  "Leave this item at the price feed's price and move on",
  "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.",
  "All {n} prices seen. The simulator updates by itself.",
- "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator."
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.",
+ "{a} of it from the clears themselves",
+ "Your own orbs and cores are used on top of that: {items}",
+ "your own left: {items}",
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price."
 ]

@@ -739,5 +739,9 @@
  "Leave this item at the price feed's price and move on": "Deixar este item com o preço do feed e seguir",
  "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "{done} de {n} preços vistos, {skipped} pulados. O simulador se atualiza sozinho.",
  "All {n} prices seen. The simulator updates by itself.": "Todos os {n} preços vistos. O simulador se atualiza sozinho.",
- "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "Fechar de vez. Os preços já vistos são mantidos, e só volta se você clicar em Obter preços ao vivo no simulador."
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "Fechar de vez. Os preços já vistos são mantidos, e só volta se você clicar em Obter preços ao vivo no simulador.",
+ "{a} of it from the clears themselves": "{a} disso das próprias conclusões",
+ "Your own orbs and cores are used on top of that: {items}": "Seus próprios orbes e núcleos são usados além disso: {items}",
+ "your own left: {items}": "seus restantes: {items}",
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "Em média este plano termina em {p} do melhor talismã e gasta {coins}, contando seus próprios orbes pelo preço."
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.106
+// @version      0.2.107
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.106";
+    const VERSION = "0.2.107";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.7";
+    const BUILD = "2026-12-30.8";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -183,18 +183,22 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const TALISMAN_GAME_ITEMS = { reforging: "/items/reforging_orb", reshaping: "/items/reshaping_orb", mutation: "/items/mutation_orb", focus: "/items/focus_orb", attunement: "/items/attunement_orb",
         exchange: "/items/exchange_orb", binding: "/items/binding_orb", basicCore: "/items/basic_talisman_core", advancedCore: "/items/advanced_talisman_core", expertCore: "/items/expert_talisman_core" };
     const TALISMAN_GAME_PRICES = ["reforging", "reshaping", "mutation", "focus", "attunement", "exchange", "binding", "expertCore"];
-    function talismanGameInput({ mods, model, start, budget, prices, seed = 1, tries = 1000, rules = {}, perPoint = 0 }) {
+    function talismanGameInput({ mods, model, start, budget, prices, seed = 1, tries = 1000, rules = {}, perPoint = 0, owned = {} }) {
         const r = { gradeWeights: [32, 16, 8, 4, 2, 1], shiftDown: 0.65, shiftUp: 0.15, maxGrade: 6, focusWeight: 5, exchangeShuffles: false, ...rules };
         const at = new Map(mods.map((m, i) => [m.hrid, i])), coin = k => (prices[k] == null ? NaN : Number(prices[k]));
         if (start.length > 4 || start.some(l => !at.has(l.hrid))) return null;
         // Built to three lines before anything is rolled: a first line is one Basic Talisman Core, the second five, the third one Advanced.
-        const build = (start.length ? 0 : coin("basicCore")) + (start.length < 2 ? 5 * coin("basicCore") : 0) + (start.length < 3 ? coin("advancedCore") : 0);
+        // Cores already owned are not bought (owned: counts by the same keys as the prices; operator, 2026-12-30).
+        const have = k => Math.max(0, Number(owned[k]) || 0), buy = (k, n) => { const q = Math.max(0, n - have(k)); return q ? q * coin(k) : 0; };
+        const build = buy("basicCore", (start.length ? 0 : 1) + (start.length < 2 ? 5 : 0)) + buy("advancedCore", start.length < 3 ? 1 : 0);
         const head = [budget, model.best, model.specialCap, seed, tries, r.exchangeShuffles ? 1 : 0, start.length < 3 ? build : NaN, r.shiftDown, r.shiftUp, r.maxGrade, r.focusWeight, mods.length, start.length];
         for (let i = 0; i < 4; i++) { const l = start[i]; head.push(l ? at.get(l.hrid) : 0, l ? l.grade : 0, l && l.locked ? 1 : 0); }
         head.push(...r.gradeWeights, ...TALISMAN_GAME_PRICES.map(coin));
         for (const m of mods) head.push(Number(m.weight), m.group === "special" ? 1 : 0, ...[1, 2, 3, 4, 5, 6].map(g => model.line(m.hrid, g)));
         // The most a 1% of the best talisman may cost, as a price of money (best talismans per 1e9 coins; 0: none).
         head.push(Number(perPoint) > 0 ? 1e7 / Number(perPoint) : 0);
+        // The orbs and cores already owned, on top of the coins.
+        head.push(...TALISMAN_GAME_PRICES.map(have));
         return Float64Array.from(head);
     }
     // Runs it. `tick(done, total)` after each piece of work; `pause()` between pieces (a promise) keeps the page alive
@@ -203,7 +207,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const { instance } = await WebAssembly.instantiate(kernelBytes, {}), ex = instance.exports;
         if (typeof ex.tg_new !== "function") throw new Error("old kernel");
         // A price for a 1% was given: an engine from before it could read one would work the plan out without it.
-        if (input[input.length - 1] > 0 && typeof ex.tg_coin !== "function") throw new Error("old kernel");
+        const more = 39 + 8 * input[11];
+        if (input[more] > 0 && typeof ex.tg_coin !== "function") throw new Error("old kernel");
+        // The same for orbs already owned.
+        if (input.subarray(more + 1).some(q => q > 0) && typeof ex.tg_owned !== "function") throw new Error("old kernel");
         const p = ex.ts_alloc(input.length) >>> 0; new Float64Array(ex.memory.buffer).set(input, p / 8);
         const g = ex.tg_new(p, input.length) >>> 0; ex.ts_free(p, input.length);
         try {
@@ -227,7 +234,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // worth more to carry on from. Each sent set is tied to one talisman (operator: "Yes tie to 1 talisman"): by the
     // game's id when the simulator knew it, else by its lines as sent, else by hand (attach). What was spent on it is
     // counted here (used) and can be corrected (setLeft). Kept in the game page's own storage.
-    function talismanSolverGame({ carry, log, onChange }) {
+    function talismanSolverGame({ carry, log, onChange, have = () => 0 }) {
         const STATE_KEY = "metz-talisman-plans", PRICE_OF = ["reforging", "reshaping", "mutation", "focus", "attunement", "exchange", "binding", "expertCore"];
         // Between two actions of the same worth: the kernel's own order (lib.rs options), but Unlock last. Unlocking and then
         // locking another line (or adding the line) is worth exactly what doing that directly is, and is one click more.
@@ -244,6 +251,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 for (const id of Object.keys(st)) if (!live.has(id)) { delete st[id]; changed = true; }
                 if (changed) save(st); onChange(); }, e => { reading = false; log("talisman plan: the sent sets were not read", e); }); };
         carry.onSet(() => reload());
+        // The orbs and cores in the bag now, by price key. A plan worked out here counts them on top of its coins (operator,
+        // 2026-12-30: "account for owned orbs in the budget"): one of them takes no coins, and is still valued at its price.
+        const inBag = () => Object.fromEntries(Object.entries(TALISMAN_GAME_ITEMS).map(([k, h]) => [k, Number(have(h)) || 0]).filter(([, q]) => q > 0));
+        // What is left of a plan's own: those it began with less those used since, and never more than the bag holds.
+        const ownLeft = (m, st) => { const bag = inBag(), out = {}; for (const [k, q] of Object.entries(m.owned || {})) { const n = Math.min(q - (Number(((st || {}).own || {})[k]) || 0), bag[k] || 0); if (n > 0) out[k] = n; } return out; };
+        // Their worth to the rolls (Basic and Advanced cores only build the first three lines, before any roll).
+        const worthOf = (m, own) => PRICE_OF.reduce((a, k) => a + (Number(own[k]) || 0) * (Number(m.prices && m.prices[k]) || 0), 0);
         // One kernel at a time: the set whose talisman is being looked at, holding one price step's table.
         let kern = null;
         const fail = (e, error) => { e.failed = true; e.busy = false; log("talisman plan: not read", error); onChange(); };
@@ -273,10 +287,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (!sets.length) return null;
             const { set, offer } = setFor(tl, lines);
             if (!set) return { none: true, offer: offer ? offer.id : null };
-            const m = set.manifest, spent = Number((state()[set.id] || {}).spent) || 0, left = Math.max(0, m.budget - spent), base = { set: set.id, budget: m.budget, left, best: Number(m.best) || 0, madeHere: !!m.madeHere, perPoint: Number(m.perPoint) || 0, ...(m.madeHere && m.mean > 0 && m.best > 0 ? { share: m.mean / m.best, spend: m.spend } : {}) };
+            const m = set.manifest, st = state()[set.id] || {}, spent = Number(st.spent) || 0, left = Math.max(0, m.budget - spent), own = ownLeft(m, st);
+            // Coins and own orbs together price the money; the coins alone say what can be bought.
+            const pool = left + worthOf(m, own), whole = m.budget + worthOf(m, m.owned || {});
+            const base = { set: set.id, budget: m.budget, left, own, owned: Object.keys(m.owned || {}).length > 0, best: Number(m.best) || 0, madeHere: !!m.madeHere, perPoint: Number(m.perPoint) || 0, ...(m.madeHere && m.mean > 0 && m.best > 0 ? { share: m.mean / m.best, spend: m.spend } : {}) };
             if (lines.length < 3) return { ...base, act: "build" };
-            const byBudget = (Number(m.k) || 0.12) * m.best / Math.max(left, 1e-9);
-            if (byBudget > 6 * m.best / m.budget) return { ...base, act: "stop", why: "budget" };
+            const byBudget = (Number(m.k) || 0.12) * m.best / Math.max(pool, 1e-9);
+            if (byBudget > 6 * m.best / whole) return { ...base, act: "stop", why: "budget" };
             // The player's own price for a 1% of the best talisman: money is never held cheaper than it.
             const want = Math.max(byBudget, Number(m.perPoint) > 0 ? 0.01 * m.best / Number(m.perPoint) : 0);
             let q = 0, near = Infinity; m.steps.forEach((s, i) => { const r = s.lambda / want, d = r > 1 ? r : 1 / r; if (d < near) { near = d; q = i; } });
@@ -293,7 +310,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             // here (7 of 400 random talismans). Within a millionth they are treated as equal, as the simulator has them:
             // nothing a hair over stopping is taken, and between equals ORDER decides.
             const cost = a => (a === 8 ? 0 : Number(m.prices[PRICE_OF[a]]) || 0), tol = 1e-6 * Math.max(Math.abs(o[1]), 1e-12);
-            const can = list.filter(a => cost(a.act) <= left && a.v > o[1] + tol);
+            const can = list.filter(a => (cost(a.act) <= left || own[PRICE_OF[a.act]] >= 1) && a.v > o[1] + tol);
             const pick = can.length ? can.filter(a => a.v >= can[0].v - tol).reduce((x, y) => (ORDER[y.act] < ORDER[x.act] ? y : x)) : null;
             // A new roll is kept when it is worth more to carry on from (the same line count: a roll never adds a line).
             // Worth the same to carry on from (the plan rolls again whatever is kept): the one worth more as it stands is kept
@@ -322,26 +339,26 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             w.onerror = e => { if (e && e.preventDefault) e.preventDefault(); end(rej, heard ? new Error((e && e.message) || "worker") : none()); };
             w.postMessage({ bytes, input, mods });
         });
-        // { tl, lines, mods, model, budget, prices }: see talismanGameInput. Resolves true when the plan is kept.
-        const solve = async ({ tl, lines, mods, model, budget, prices, perPoint = 0 }) => {
+        // { tl, lines, mods, model, budget, prices, owned }: see talismanGameInput. Resolves true when the plan is kept.
+        const solve = async ({ tl, lines, mods, model, budget, prices, perPoint = 0, owned = {} }) => {
             if (working) return false;
             const tid = String(tl.id); failed = null; working = { tid, done: 0, total: 0 }; onChange();
             try {
                 const bytes = await carry.engine();
                 if (!bytes) throw Object.assign(new Error("no kernel"), { code: "kernel" });
-                const input = talismanGameInput({ mods, model, start: lines, budget, prices, perPoint });
+                const input = talismanGameInput({ mods, model, start: lines, budget, prices, perPoint, owned });
                 if (!input) throw new Error("a line of this talisman is not in the simulator's list");
                 const tick = (done, total) => { if (working) { working = { tid, done, total }; onChange(); } };
                 let out; try { out = await away(bytes.slice(0), input, mods, tick); }
                 catch (e) { if (!e.noWorker) throw e; out = await talismanGameRun(bytes, input, mods, tick, () => new Promise(r => setTimeout(r, 0))); }
                 const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-                await carry.store({ schema: "metz-talisman-tables/1", id, at: new Date().toISOString(), madeHere: true, states: out.states, steps: out.steps, best: model.best, budget, prices, k: out.k, perPoint: Number(perPoint) > 0 ? Number(perPoint) : 0,
+                await carry.store({ schema: "metz-talisman-tables/1", id, at: new Date().toISOString(), madeHere: true, states: out.states, steps: out.steps, best: model.best, budget, prices, owned, k: out.k, perPoint: Number(perPoint) > 0 ? Number(perPoint) : 0,
                     mean: out.mean, spend: out.spend, start: lines.map(l => ({ hrid: l.hrid, grade: l.grade })), talismanId: tid, kernel: out.kernel }, out.tables, bytes);
                 const st = state(); for (const key of Object.keys(st)) if (st[key] && st[key].tid === tid) delete st[key]; st[id] = { tid, spent: 0 }; save(st);
                 working = null; loaded = false; reload(); return true;
             } catch (e) { log("talisman plan: not worked out here", e); working = null; failed = { tid, code: e && e.code === "kernel" ? "kernel" : /old kernel/.test(String(e && e.message)) ? "kernel" : "failed" }; onChange(); return false; }
         };
-        return { step, reload, solve,
+        return { step, reload, solve, inBag,
             // How far a plan being worked out here has got ({ done, total }), and why the last one failed ("kernel": none was sent).
             working: tid => (working && working.tid === String(tid) ? working : null), busy: () => !!working,
             failed: tid => (failed && failed.tid === String(tid) ? failed.code : null),
@@ -349,8 +366,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             attach: (setId, tid) => { const st = state(); st[setId] = { tid: String(tid), spent: 0 }; save(st); onChange(); },
             // Orbs and cores used on a talisman, { item hrid: count }: their cost at the sent prices comes off its coins left.
             used: (tid, items) => { const st = state(), set = sets.find(x => st[x.id] && st[x.id].tid === String(tid)); if (!set) return;
-                let coins = 0; for (const [hrid, qty] of Object.entries(items || {})) { const key = ITEM_PRICE[String(hrid).split("/").pop()]; coins += (Number(set.manifest.prices[key]) || 0) * (Number(qty) || 0); }
-                if (coins > 0) { st[set.id].spent = (Number(st[set.id].spent) || 0) + coins; save(st); onChange(); } },
+                // The plan's own go first and take no coins.
+                const s = st[set.id], own = s.own || (s.own = {}); let coins = 0, any = false;
+                for (const [hrid, qty] of Object.entries(items || {})) { const key = ITEM_PRICE[String(hrid).split("/").pop()], q = Number(qty) || 0; if (!key || !(q > 0)) continue;
+                    const free = Math.min(q, Math.max(0, (Number((set.manifest.owned || {})[key]) || 0) - (Number(own[key]) || 0)));
+                    if (free) { own[key] = (Number(own[key]) || 0) + free; any = true; } coins += (Number(set.manifest.prices[key]) || 0) * (q - free); }
+                if (coins > 0 || any) { s.spent = (Number(s.spent) || 0) + coins; save(st); onChange(); } },
             setLeft: (setId, coins) => { const st = state(), set = sets.find(x => x.id === setId); if (!set || !st[setId] || !(coins >= 0)) return; st[setId].spent = Math.max(0, set.manifest.budget - coins); save(st); onChange(); },
             drop: setId => { const st = state(); delete st[setId]; save(st); onChange(); } };
     }
@@ -541,7 +562,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const talismanTables = talismanTablesCarry.game();
     // What to do next with a talisman, from those tables; the talisman window is drawn again when an answer is ready.
     let talismanSolverRedraw = () => {};
-    const talismanSolver = talismanSolverGame({ carry: talismanTables, log: (what, error) => console.warn(LOG, what, error), onChange: () => talismanSolverRedraw() });
+    const talismanSolver = talismanSolverGame({ carry: talismanTables, have: h => held(h, 0), log: (what, error) => console.warn(LOG, what, error), onChange: () => talismanSolverRedraw() });
     const DEVICE_KEY = "mds-device-v1";
     const PANEL_KEY = "mds-panel-v1";
 
@@ -857,14 +878,14 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // ---------------------------------------------------------------------------------------------------------------
     // Static reference: dungeons, key recipes, openables, item facts. From init_client_data (message or cache).
     // ---------------------------------------------------------------------------------------------------------------
-    const ref = { ready: false, dungeons: {}, keyActions: {}, keyItems: new Set(), realKeys: new Set(), dungeonLoot: new Set(), chestItems: {}, opens: {}, items: {}, tokenShop: {}, skills: {}, abilities: {}, books: {}, levelTable: [], version: null, source: null };
+    const ref = { ready: false, dungeons: {}, keyActions: {}, keyItems: new Set(), realKeys: new Set(), dungeonLoot: new Set(), chestItems: {}, rewardItems: new Set(), opens: {}, items: {}, tokenShop: {}, skills: {}, abilities: {}, books: {}, levelTable: [], version: null, source: null };
 
     function buildRef(data) {
         if (!isObj(data) || !isObj(data.actionDetailMap) || !isObj(data.itemDetailMap)) return false;
         // Test server data marks bosses (isBoss); absent on live, where the set stays empty.
         ref.bosses = new Set(Object.entries(data.combatMonsterDetailMap || {}).filter(([, v]) => v && v.isBoss).map(([h]) => h));
         ref.monsterNames = Object.fromEntries(Object.entries(data.combatMonsterDetailMap || {}).map(([h, v]) => [h, (v && v.name) || h.split("/").pop()]));
-        ref.dungeons = {}; ref.keyActions = {}; ref.keyItems = new Set(); ref.realKeys = new Set(); ref.dungeonLoot = new Set(); ref.chestItems = {}; ref.items = {}; ref.buffItems = {};
+        ref.dungeons = {}; ref.keyActions = {}; ref.keyItems = new Set(); ref.realKeys = new Set(); ref.dungeonLoot = new Set(); ref.chestItems = {}; ref.rewardItems = new Set(); ref.items = {}; ref.buffItems = {};
         for (const [hrid, item] of Object.entries(data.itemDetailMap)) {
             ref.items[hrid] = { name: item.name, category: item.categoryHrid, openable: !!item.isOpenable, openKey: item.openKeyItemHrid || null, tradable: item.isTradable === true, sellPrice: num(item.sellPrice), hp: num(item.consumableDetail && item.consumableDetail.hitpointRestore), hpOverMs: num(item.consumableDetail && item.consumableDetail.recoveryDuration) / 1e6, cdMs: num(item.consumableDetail && item.consumableDetail.cooldownDuration) / 1e6 };
             if (item.categoryHrid === "/item_categories/dungeon_key") ref.keyItems.add(hrid);
@@ -874,7 +895,11 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const zone = action.combatZoneInfo;
             if (zone && zone.isDungeon && zone.dungeonInfo) {
                 const d = zone.dungeonInfo;
-                const chests = (d.rewardDropTable || []).map(r => r.itemHrid).filter(Boolean);
+                // A clear can also give an item that is no chest (the Purity Rune, from every dungeon since the December 2026
+                // patch): loot as it comes, never opened (operator, 2026-12-30: "doesnt seem to recognize all of the new items").
+                const given = (d.rewardDropTable || []).map(r => r.itemHrid).filter(Boolean), plain = h => !!data.itemDetailMap[h] && !data.itemDetailMap[h].isOpenable;
+                const chests = given.filter(h => !plain(h));
+                for (const h of given) if (plain(h)) ref.rewardItems.add(h);
                 // 0.2.75: each stretch of waves has its own spawn table (keyed by the wave before its first), some waves a fixed line-up.
                 const tail = h => String(h || "").split("/").pop();
                 const spawn = { keys: Object.keys(d.randomSpawnInfoMap || {}).map(Number).filter(Number.isFinite).sort((a, b) => a - b), own: {}, fixed: {} };
@@ -3100,7 +3125,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         saveRun(run); state.run = null;
         meterRunEnded(run, result);
         try { emitSpawns(run, result); } catch (error) { warn("spawns", error); }
-        emit(result, { runId: run.id, zone: run.zone, tier: run.tier, battleId: run.battleId, waves: run.waves, durationMs: run.durationMs, chests: run.chests, keysCharged: run.keysUsed, keyCost: run.keyCost || null, noBattleSeen: !run.battles, xpEnd: xpSnapshot(), xpBySkill: run.xpBySkill, deaths: run.deaths, deathsTotal: run.deathsTotal, partial: run.partial }, src, run.endAt);
+        emit(result, { runId: run.id, zone: run.zone, tier: run.tier, battleId: run.battleId, waves: run.waves, durationMs: run.durationMs, chests: run.chests, ...(run.rewards && run.rewards.length ? { rewards: run.rewards } : {}), keysCharged: run.keysUsed, keyCost: run.keyCost || null, noBattleSeen: !run.battles, xpEnd: xpSnapshot(), xpBySkill: run.xpBySkill, deaths: run.deaths, deathsTotal: run.deathsTotal, partial: run.partial }, src, run.endAt);
         return run;
     }
 
@@ -3202,13 +3227,14 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const cleared = wave >= d.maxWaves || chestDiffs.length > 0;
             if (cleared) {
                 const chests = chestDiffs.map(x => ({ item: x.item, qty: x.delta }));
+                const rewards = diffs.filter(x => x.delta > 0 && ref.rewardItems.has(x.item)).map(x => ({ item: x.item, qty: x.delta, bid: bidOf(x.item) }));
                 const keysCharged = keyDiffs.reduce((s, x) => s + -x.delta, 0) || null;
                 let keyCost = null;
                 if (keysCharged) { const k = keyLotTake(d.keyItem, keysCharged); keyCost = { unitCost: k.unitCost, basis: k.basis }; }
                 if (!state.run) openRun(a.actionHrid, a.difficultyTier, state.lastBattle && state.lastBattle.battleId, at, [], true, "action_completed");
                 // A clear means every wave was fought, whether or not the script saw them (it may have started mid-run).
                 state.run.waves = Math.max(state.run.waves, wave, num(d.maxWaves));
-                closeRun("clear", { chests, keysUsed: keysCharged, keyCost, serverEnd: parseServerTime(a.updatedAt) ? at : null }, "action_completed", at);
+                closeRun("clear", { chests, rewards, keysUsed: keysCharged, keyCost, serverEnd: parseServerTime(a.updatedAt) ? at : null }, "action_completed", at);
                 if (chestDiffs.length === 0) review("clear seen by wave count but no chest row in the message", { zone: a.actionHrid, wave, diffs }, "action_completed");
             } else if (a.isDone && state.run) {
                 closeRun("stop", { reason: "action done before the last wave", waveReached: wave }, "action_completed", at);
@@ -4574,6 +4600,9 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             return !lines.length ? "" : `<div class="mtal-best"><b>${esc(t("Best for this talisman"))}</b>`
                 + lines.map(h => `<span class="mtal-best-row"><span class="${dm.m.special && dm.m.special.has(h) ? "mtal-best-special" : ""}">${esc(t(nameOf(h)))}</span> <span class="mtal-g6">[G${top}]</span></span>`).join("") + `</div>`; };
         const canSolve = () => !!(pkg && host.solver && typeof host.solver.solve === "function");
+        const OWN_NAMES = { basicCore: "Basic Talisman Core", advancedCore: "Advanced Talisman Core", expertCore: "Expert Talisman Core" };
+        // The player's own orbs and cores as text: "9 Reforging Orb, 2 Focus Orb".
+        const ownText = own => Object.entries(own || {}).filter(([, q]) => q > 0).map(([k, q]) => `${q} ${t(OWN_NAMES[k] || ORB_NAMES[k] || k)}`).join(", ");
         const solveButton = (tl, step) => (!canSolve() || host.solver.working(tl.id) ? "" : `<button type="button" class="mtal-btn" data-mtal-plan="solve" data-tid="${esc(tl.id)}" data-left="${esc(step && step.solver && step.solver.set ? coinsText(step.solver.left) : "")}"${host.solver.busy() || !orbPrices() ? " disabled" : ""} title="${esc(t("Work out the best use of a coin budget on this talisman, here in the game"))}">${esc(t("Work out a plan here"))}</button>`);
         const solveLine = tl => { if (!canSolve()) return "";
             const w = host.solver.working(tl.id);
@@ -4660,7 +4689,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 if (pb && host.solver) { e.preventDefault(); e.stopPropagation();
                     try { if (pb.getAttribute("data-mtal-plan") === "solve") {
                             const tl = talismans.get(String(pb.getAttribute("data-tid"))), mm = tl && model(tl.id), prices = orbPrices();
-                            const v = tl && mm && prices ? parseCoins(window.prompt(t("Coins to spend on this talisman (for example 1.5B or 800M)"), pb.getAttribute("data-left") || "")) : null;
+                            const owned = tl && typeof host.solver.inBag === "function" ? host.solver.inBag() : {}, mine = ownText(owned);
+                            const v = tl && mm && prices ? parseCoins(window.prompt(t("Coins to spend on this talisman (for example 1.5B or 800M)") + (mine ? "\n" + t("Your own orbs and cores are used on top of that: {items}", { items: mine }) : ""), pb.getAttribute("data-left") || "")) : null;
                             // The most a 1% of the best talisman may cost (operator, 2026-12-29: "if it doesnt value coins spent, then
                             // it's not a cost efficiency tool at all"); the last answer is offered again. 0: no price, the budget alone decides.
                             let per = 0;
@@ -4668,7 +4698,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                                 const asked = window.prompt(t("The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)"), last);
                                 if (asked == null) return; per = parseCoins(asked) || 0;
                                 try { window.localStorage.setItem("mtal.perPoint", per > 0 ? coinsText(per) : "0"); } catch (_e) { /* no storage */ } }
-                            if (v > 0) host.solver.solve({ tl, lines: linesOf(tl), mods: pkg.modifiers || [], model: mm.m, budget: v, prices, perPoint: per }).then(() => { lastHtml = new WeakMap(); draw(); }, () => {});
+                            if (v > 0) host.solver.solve({ tl, lines: linesOf(tl), mods: pkg.modifiers || [], model: mm.m, budget: v, prices, perPoint: per, owned }).then(() => { lastHtml = new WeakMap(); draw(); }, () => {});
                         } else if (pb.getAttribute("data-mtal-plan") === "attach") host.solver.attach(pb.getAttribute("data-set"), pb.getAttribute("data-tid"));
                         else { const v = parseCoins(window.prompt(t("Coins left for this talisman (for example 1.5B or 800M)"), pb.getAttribute("data-left") || "")); if (v != null) host.solver.setLeft(pb.getAttribute("data-set"), v); }
                     } catch (error) { if (host.log) host.log("talisman plan", error); }
@@ -4930,9 +4960,9 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     // With a roll waiting, the game takes no other action until it is decided, so Next says that first.
                     + (step ? `<div><b>${esc(t("Next"))}</b> ${esc(after ? t("Use New Roll, then: {step}", { step: after.text }) : verdict && !step.done ? t("Decide the new roll first, then: {step}", { step: step.text }) : step.text)}${step.why ? ` <span class="mtal-muted">— ${esc(step.why)}</span>` : ""}</div>` : "")
                     + ((after || step) && (after || step).focus && (after || step).focus.length ? `<div class="mtal-muted">${esc(t("Focus on: {mods}", { mods: (after || step).focus.join(", ") }))}</div>` : "")
-                    + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}${step.solver.perPoint > 0 ? " · " + esc(t("at most {coins} per 1%", { coins: coinsText(step.solver.perPoint) })) : ""}
+                    + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}${step.solver.perPoint > 0 ? " · " + esc(t("at most {coins} per 1%", { coins: coinsText(step.solver.perPoint) })) : ""}${step.solver.owned ? " · " + esc(t("your own left: {items}", { items: ownText(step.solver.own) || "0" })) : ""}
                         <button type="button" class="mtal-btn" data-mtal-plan="left" data-set="${esc(step.solver.set)}" data-left="${esc(coinsText(step.solver.left))}" title="${esc(t("Correct the coins left for this talisman"))}">${esc(t("Set coins left"))}</button></div>`
-                        + (step.solver.share != null && !after ? `<div class="mtal-expect">${esc(t("On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
+                        + (step.solver.share != null && !after ? `<div class="mtal-expect">${esc(t(step.solver.owned ? "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price." : "On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
                         : step && step.solver && step.solver.offer ? `<div class="mtal-muted"><button type="button" class="mtal-btn" data-mtal-plan="attach" data-set="${esc(step.solver.offer)}" data-tid="${esc(tl.id)}" title="${esc(t("Follow the plan the simulator sent for a new talisman on this one"))}">${esc(t("Use the sent plan here"))}</button></div>` : "")
                     + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</div>` + solveLine(tl) + ((meta || !clearButtons(true)) && !solveButton(tl, step) ? "" : `<div class="mtal-view">${solveButton(tl, step)}${meta ? "" : (clearButtons(true) + importButton()).trim()}</div>`) + legend() + viewSwitch();
             }
@@ -5498,6 +5528,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // for the ledger when there is none (solo, or chat history lost).
     // <derive>
     function derive(events, nowMs, cfg) {
+        // What a clear gave: its chests, and the items that are no chest (up to 0.2.106 one dungeon's clears held the Purity
+        // Rune among the chests).
+        const givenBy = e => { const got = e && Array.isArray(e.chests) ? e.chests : null, isReward = C.isReward || (() => false);
+            return { chests: got && got.filter(c => !isReward(c.item)), rewards: [...(got || []).filter(c => isReward(c.item)), ...((e && e.rewards) || [])] }; };
         const C = Object.assign({ selfName: null, recordStart: 0, maxRunMs: 60 * 60e3, craftBurstMs: 90e3, offlineMinMs: 60e3, isChest: () => false, isKey: () => false, keyOf: () => null }, cfg || {});
         const n = v => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
         const evs = events.filter(e => e && e.kind !== "consume").sort((a, b) => a.at - b.at);
@@ -5583,7 +5617,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 // see are unknown, not zero.
                 if (liveEnd.waves > 0) run.waves = liveEnd.waves; else if (liveEnd.kind === "clear" && C.maxWavesOf) run.waves = C.maxWavesOf(run.zone) || null;
                 const blind = !!liveEnd.noBattleSeen || (liveEnd.kind === "clear" && !(liveEnd.waves > 0));
-                run.chests = Array.isArray(liveEnd.chests) ? liveEnd.chests : null; run.deaths = blind ? null : (deathsOf.get(liveEnd.id) ?? null); run.xpBySkill = blind || !liveEnd.xpBySkill || !Object.keys(liveEnd.xpBySkill).length ? null : liveEnd.xpBySkill; run.keyCost = liveEnd.keyCost || null; run.xpEnd = liveEnd.xpEnd || null;
+                Object.assign(run, givenBy(liveEnd)); run.deaths = blind ? null : (deathsOf.get(liveEnd.id) ?? null); run.xpBySkill = blind || !liveEnd.xpBySkill || !Object.keys(liveEnd.xpBySkill).length ? null : liveEnd.xpBySkill; run.keyCost = liveEnd.keyCost || null; run.xpEnd = liveEnd.xpEnd || null;
                 if (blind) run.note = "script was not running for the battles of this run: waves, deaths and XP not seen";
                 if (liveEnd.keysCharged != null) { run.keysCharged = n(liveEnd.keysCharged); run.keysSrc = "clear message"; }
             }
@@ -5604,12 +5638,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (inside(ls.at, 0)) continue;
             const le = ls.runId ? (endsByRun.get(ls.runId) || []).find(e => !usedLive.has(e.id)) || null : null; if (le) usedLive.add(le.id);
             const result = le ? (le.kind === "stop" ? "cancelled" : le.kind) : (nowMs - ls.at <= C.maxRunMs ? "open" : "unknown");
-            runs.push({ zone: ls.zone, tier: ls.tier != null ? ls.tier : (le ? le.tier : null), startAt: ls.at, endAt: le ? le.at : null, durationMs: le ? le.at - ls.at : null, result, waves: le ? le.waves : null, chests: le && Array.isArray(le.chests) ? le.chests : null, keysCharged: le && le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le && le.keysCharged != null ? "clear message" : null, deaths: le ? deathsOf.get(le.id) ?? null : null, xpBySkill: le ? le.xpBySkill || null : null, xpPartial: !!ls.partial, battleId: ls.battleId, source: "live", partial: !!ls.partial, clearAt: le && le.kind === "clear" ? le.at : null, note: ls.partial ? "seen from a join, start time is the join" : null });
+            runs.push({ zone: ls.zone, tier: ls.tier != null ? ls.tier : (le ? le.tier : null), startAt: ls.at, endAt: le ? le.at : null, durationMs: le ? le.at - ls.at : null, result, waves: le ? le.waves : null, ...givenBy(le), keysCharged: le && le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le && le.keysCharged != null ? "clear message" : null, deaths: le ? deathsOf.get(le.id) ?? null : null, xpBySkill: le ? le.xpBySkill || null : null, xpPartial: !!ls.partial, battleId: ls.battleId, source: "live", partial: !!ls.partial, clearAt: le && le.kind === "clear" ? le.at : null, note: ls.partial ? "seen from a join, start time is the join" : null });
         }
         for (const le of liveEnds) {
             if (usedLive.has(le.id) || inside(le.at, 5e3)) continue; usedLive.add(le.id);
             const startAt = le.at - (n(le.durationMs) || 0);
-            runs.push({ zone: le.zone, tier: le.tier != null ? le.tier : null, startAt, endAt: le.at, durationMs: n(le.durationMs) || null, result: le.kind === "stop" ? "cancelled" : le.kind, waves: le.waves, chests: Array.isArray(le.chests) ? le.chests : null, keysCharged: le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le.keysCharged != null ? "clear message" : null, deaths: deathsOf.get(le.id) ?? null, xpBySkill: le.xpBySkill || null, xpPartial: true, battleId: le.battleId, source: "live", clearAt: le.kind === "clear" ? le.at : null, note: "end seen without its start" });
+            runs.push({ zone: le.zone, tier: le.tier != null ? le.tier : null, startAt, endAt: le.at, durationMs: n(le.durationMs) || null, result: le.kind === "stop" ? "cancelled" : le.kind, waves: le.waves, ...givenBy(le), keysCharged: le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le.keysCharged != null ? "clear message" : null, deaths: deathsOf.get(le.id) ?? null, xpBySkill: le.xpBySkill || null, xpPartial: true, battleId: le.battleId, source: "live", clearAt: le.kind === "clear" ? le.at : null, note: "end seen without its start" });
         }
         runs.sort((a, b) => a.startAt - b.startAt);
         // The record window. Runs that began before it count only if they were still going when it began.
@@ -5674,7 +5708,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const mean = a => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
         S.avgClearMs = mean(S.clearMs); S.avgRunMs = mean(S.runMs); S.fastestMs = S.clearMs.length ? Math.min(...S.clearMs) : null; S.slowestMs = S.clearMs.length ? Math.max(...S.clearMs) : null;
         S.failRate = S.clears + S.fails ? S.fails / (S.clears + S.fails) : null;
-        const blocks = offline.map(o => { const b = { from: o.from, to: o.to, ms: o.to - o.from, chests: {}, chestTotal: 0, keys: {}, xp: combatXp(o.xp), runsInLedger: kept.filter(r => r.startAt >= o.from && r.startAt <= o.to).length }; for (const it of o.items) { if (C.isChest(it.item)) { b.chests[it.item] = (b.chests[it.item] || 0) + n(it.delta); b.chestTotal += n(it.delta); } else if (C.isKey(it.item)) b.keys[it.item] = (b.keys[it.item] || 0) + n(it.delta); } return b; }).filter(b => b.ms >= C.offlineMinMs && b.from >= windowStart); // a block that ended at the record's first login is before the record: its chests were in the baseline stock
+        const blocks = offline.map(o => { const b = { from: o.from, to: o.to, ms: o.to - o.from, chests: {}, chestTotal: 0, rewards: {}, keys: {}, xp: combatXp(o.xp), runsInLedger: kept.filter(r => r.startAt >= o.from && r.startAt <= o.to).length }; for (const it of o.items) { if (C.isChest(it.item)) { b.chests[it.item] = (b.chests[it.item] || 0) + n(it.delta); b.chestTotal += n(it.delta); } else if (C.isReward && C.isReward(it.item)) { if (n(it.delta) > 0) b.rewards[it.item] = (b.rewards[it.item] || 0) + n(it.delta); } else if (C.isKey(it.item)) b.keys[it.item] = (b.keys[it.item] || 0) + n(it.delta); } return b; }).filter(b => b.ms >= C.offlineMinMs && b.from >= windowStart); // a block that ended at the record's first login is before the record: its chests were in the baseline stock
         return { runs: kept, summary: S, offline: blocks, markers: markers.length };
     }
     // The game's own count over the record (design 4.7: "The game's count is the reference; the record adds what the
@@ -5695,7 +5729,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     function logTotals(sessions, d, C) {
         const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
         const ws = d.summary.windowStart;
-        const T = { read: false, sessions: 0, uncovered: 0, lastEnd: 0, xpMs: 0, log: { clears: 0, chests: {}, crafted: {}, xp: {} }, own: { clears: 0, chests: {}, crafted: {}, xp: {} }, total: { clears: 0, chests: {}, crafted: {}, xp: {} } };
+        const T = { read: false, sessions: 0, uncovered: 0, lastEnd: 0, xpMs: 0, log: { clears: 0, chests: {}, rewards: {}, crafted: {}, xp: {} }, own: { clears: 0, chests: {}, rewards: {}, crafted: {}, xp: {} }, total: { clears: 0, chests: {}, rewards: {}, crafted: {}, xp: {} } };
+        const isReward = C.isReward || (() => false);
         const addXp = (map, xp, sign) => { for (const [k, v] of Object.entries(xp || {})) if (k !== "/skills/total_level" && n(v)) map[k] = (map[k] || 0) + sign * n(v); };
         const add = (map, drops, sign, pick) => { for (const [k, q] of Object.entries(drops || {})) { const h = String(k).split("::")[0]; if (pick(h)) map[h] = (map[h] || 0) + sign * n(q); } };
         const dungeonCover = [], craftCover = [];
@@ -5712,6 +5747,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 if (C.only && !C.only(e)) continue;
                 T.sessions++; T.log.clears += n(e.count) - (base ? n(base.count) : 0);
                 add(T.log.chests, e.drops, 1, C.isChest); if (base) add(T.log.chests, base.drops, -1, C.isChest);
+                add(T.log.rewards, e.drops, 1, isReward); if (base) add(T.log.rewards, base.drops, -1, isReward);
                 addXp(T.log.xp, e.xp, 1); if (base) addXp(T.log.xp, base.xp, -1); T.xpMs += Math.max(0, n(e.end) - from);
             } else {
                 add(T.log.crafted, e.drops, 1, C.isKey); if (base) add(T.log.crafted, base.drops, -1, C.isKey);
@@ -5721,6 +5757,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const inside = (t, cover) => cover.some(([a, b]) => t >= a && t <= b);
         for (const r of d.runs || []) if (r.result === "clear" && r.endAt != null && r.endAt >= ws && !inside(r.endAt, dungeonCover)) {
             T.own.clears++; for (const c of r.chests || []) T.own.chests[c.item] = (T.own.chests[c.item] || 0) + n(c.qty);
+            for (const c of r.rewards || []) T.own.rewards[c.item] = (T.own.rewards[c.item] || 0) + n(c.qty);
         }
         // XP the log does not have yet: runs wholly outside every session it holds, combat skills only. A run's XP is read
         // from the lifetime totals at two run ends, so it also holds whatever was crafted in between (keys between runs put
@@ -5733,9 +5770,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             addXp(T.own.xp, x, 1); T.xpMs += Math.max(0, n(r.endAt) - n(r.startAt));
         }
         for (const b of d.offline || []) if (b.to >= ws && !inside(b.to, dungeonCover) && (!C.only || b.runsInLedger > 0)) for (const [h, q] of Object.entries(b.chests || {})) if (n(q) > 0 && (!C.only || C.isChest(h))) T.own.chests[h] = (T.own.chests[h] || 0) + n(q);
+        for (const b of d.offline || []) if (b.to >= ws && !inside(b.to, dungeonCover) && b.runsInLedger > 0) for (const [h, q] of Object.entries(b.rewards || {})) T.own.rewards[h] = (T.own.rewards[h] || 0) + n(q);
         for (const c of C.crafts || []) if (n(c.at) >= ws && !inside(n(c.at), craftCover)) for (const o of c.outputs || []) if (C.isKey(o.item)) T.own.crafted[o.item] = (T.own.crafted[o.item] || 0) + n(o.qty);
         T.total.clears = T.log.clears + T.own.clears;
-        for (const part of ["chests", "crafted", "xp"]) for (const src of [T.log, T.own]) for (const [h, q] of Object.entries(src[part])) T.total[part][h] = (T.total[part][h] || 0) + q;
+        for (const part of ["chests", "rewards", "crafted", "xp"]) for (const src of [T.log, T.own]) for (const [h, q] of Object.entries(src[part])) T.total[part][h] = (T.total[part][h] || 0) + q;
         return T;
     }
     // </derive>
@@ -5857,8 +5895,20 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // own bid as well: whatever bid it carried when gained comes off the total once it is opened.
         let revalued = 0;
         for (const [chest, cb] of Object.entries(chestBy)) { const gi = gained[chest]; if (!gi) continue; const avgBid = gi.priced ? gi.value / gi.priced : 0; const opened = Math.min(cb.opened, gi.qty); gi.opened = cb.opened; revalued += avgBid * opened; }
+        // Items a clear gives outright (the Purity Rune): loot like a chest's, under the dungeon it came from. How many is
+        // the game's own count once its log was read (clearRewards), never fewer than this record saw; the ones it did not
+        // see have no bid of their time and are valued at today's.
+        const rewards = {};
+        for (const c of clears) for (const g of [...(c.rewards || []), ...(c.chests || []).filter(x => X.isReward && X.isReward(x.item))]) {
+            const r = bump(bump(rewards, c.zone, () => ({ items: {}, value: 0 })).items, g.item, () => ({ seen: 0, value: 0, priced: 0, qty: 0 })); r.seen += n(g.qty); if (n(g.bid) > 0) { r.value += g.bid * n(g.qty); r.priced += n(g.qty); } }
+        for (const [zone, items] of Object.entries((X.clearRewards && X.clearRewards()) || {})) for (const [h, q] of Object.entries(items)) if (n(q) > 0) bump(bump(rewards, zone, () => ({ items: {}, value: 0 })).items, h, () => ({ seen: 0, value: 0, priced: 0, qty: 0 })).qty = n(q);
+        let rewardValue = 0;
+        for (const [zone, z] of Object.entries(rewards)) for (const [h, r] of Object.entries(z.items)) {
+            r.qty = Math.max(r.qty, r.seen); const gi = bump(gained, h, () => ({ qty: 0, value: 0, priced: 0, chests: {} }));
+            gi.qty += r.qty; gi.chests[zone] = (gi.chests[zone] || 0) + r.qty; gi.value += r.value; gi.priced += r.priced;
+            const v = r.value + (r.qty - r.priced) * n(X.bidOf(h)); z.value += v; rewardValue += v; }
         const chestValue = Object.values(chestBy).reduce((s, c) => s + c.value, 0), chestCoins = Object.values(chestBy).reduce((s, c) => s + c.coins, 0);
-        const loot = { atOpen: chestValue - revalued, atOpenRaw: chestValue, revalued, coins: chestCoins, opened: Object.values(chestBy).filter(c => c.dungeon).reduce((s, c) => s + c.opened, 0), nestedOpened: Object.values(chestBy).filter(c => !c.dungeon).reduce((s, c) => s + c.opened, 0), other, otherIds, tokens: tokenLoot, tokenRates, droppedKeys };
+        const loot = { atOpen: chestValue - revalued + rewardValue, rewards: rewardValue, atOpenRaw: chestValue, revalued, coins: chestCoins, opened: Object.values(chestBy).filter(c => c.dungeon).reduce((s, c) => s + c.opened, 0), nestedOpened: Object.values(chestBy).filter(c => !c.dungeon).reduce((s, c) => s + c.opened, 0), other, otherIds, tokens: tokenLoot, tokenRates, droppedKeys };
         // Redemptions: tokens out, items in. What came in is dungeon loot too.
         const tokens = {};
         for (const [item, gi] of Object.entries(gained)) if (X.isToken(item)) { const t = bump(tokens, item, () => ({ gained: 0, redeemed: 0, received: {} })); t.gained += gi.qty; }
@@ -5893,9 +5943,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const lots = {};
             const put = (item, src, qty, bid) => { if (qty > 0) (lots[item] = lots[item] || []).push({ src, qty, bid }); };
             const take = (item, qty) => { const out = [], q = lots[item] || []; while (qty > 1e-9 && q.length) { const l = q[0], t = Math.min(l.qty, qty); out.push({ src: l.src, qty: t, bid: l.bid }); l.qty -= t; qty -= t; if (l.qty <= 1e-9) q.shift(); } if (qty > 1e-9) out.push({ src: null, qty, bid: null }); return out; };
-            const evs = [...opens.map(o => [n(o.at), 0, o]), ...redeems.map(r => [n(r.at), 1, r]), ...sells.map(x => [n(x.at), 2, x])].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+            // Rewards of clears this record did not see have no time of their own: in stock from the start.
+            for (const [zone, z] of Object.entries(rewards)) for (const [h, r] of Object.entries(z.items)) put(h, zone, r.qty - r.seen, null);
+            const evs = [...clears.filter(c => rewards[c.zone]).map(c => [n(c.at), 0, { reward: c.zone, gains: [...(c.rewards || []), ...(c.chests || []).filter(x => X.isReward && X.isReward(x.item))] }]), ...opens.map(o => [n(o.at), 0, o]), ...redeems.map(r => [n(r.at), 1, r]), ...sells.map(x => [n(x.at), 2, x])].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
             for (const [, k, e] of evs) {
-                if (k === 0) {
+                if (e.reward) for (const g of e.gains) put(g.item, e.reward, n(g.qty), n(g.bid) > 0 ? g.bid : null);
+                else if (k === 0) {
                     const cnt = n(e.count) || 1, dungeon = X.isDungeonChest ? X.isDungeonChest(e.chest) : X.isChest(e.chest);
                     if (!dungeon && !(X.isDungeonLoot && X.isDungeonLoot(e.chest))) continue;
                     const srcs = dungeon ? [{ src: e.chest, qty: cnt }] : take(e.chest, cnt);
@@ -6023,7 +6076,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         for (const item of consNames) { const u = consUsed[item] || { qty: 0, cost: 0, unknown: 0, offline: 0 }; consumables[item] = { used: u.qty, usedCost: u.cost + (u.craftCost || 0), unknown: u.unknown, offline: u.offline, crafting: u.craftQty || 0, held: X.held(item), avg: X.avgOf(item), bought: buyBy[item] ? buyBy[item].qty : 0 }; }
         const keptRows = Object.entries(keptBy).filter(([, q]) => q > 0).map(([item, qty]) => ({ item, qty, held: X.held(item), bidNow: X.bidOf(item) }));
         const net = sold.loot.net + loot.coins - used.total;
-        return { tax, spent, loot, sold, sellBy, soldByChest, used, net, heldLoot, holdoverLoot, missingLoot, reviewRows, belowBid, rows, tokens, chests: chestBy, keys, materials, consumables, kept: keptRows, counts: { buys: buys.length, sells: sells.length, crafts: crafts.length, opens: opens.length, redeems: redeems.length, dropped: events.filter(dup).length } };
+        return { tax, spent, loot, sold, sellBy, soldByChest, used, net, heldLoot, holdoverLoot, missingLoot, reviewRows, belowBid, rows, tokens, chests: chestBy, rewards, keys, materials, consumables, kept: keptRows, counts: { buys: buys.length, sells: sells.length, crafts: crafts.length, opens: opens.length, redeems: redeems.length, dropped: events.filter(dup).length } };
     }
     // One dungeon's share of the money (the Overview follows the dungeon in progress since 0.2.68). A key and a chest
     // belong to one dungeon by item, so keys used and loot at open are exact for the dungeon; neither records a tier,
@@ -6042,6 +6095,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         let consumables = n(D.offlineCost); for (const u of (D.consumed ? D.consumed.values() : [])) consumables += n(u.cost);
         let value = 0, coins = 0, opened = 0, tokens = 0, nestedOpened = 0;
         for (const c of chests) { const cb = M.chests[c]; if (!cb) continue; value += n(cb.value); coins += n(cb.coins); opened += n(cb.opened); tokens += n(cb.tokenValue); }
+        // What the clears themselves gave stands under the dungeon (D.zone) as if it were one more chest.
+        const given = D.zone && (M.rewards || {})[D.zone] ? n(M.rewards[D.zone].value) : 0; value += given; if (D.zone) chests.add(D.zone);
         const gained = {};
         for (const r of M.rows) {
             const from = Object.entries(r.byChest || {}).filter(([c]) => chests.has(c)).reduce((s, [, q]) => s + n(q), 0);
@@ -6061,7 +6116,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (r.kind === "loot" || r.kind === "container") missingLoot += sh * n(r.missingValue); }
         for (const c of chests) { const b = (M.soldByChest || {})[c]; if (!b) continue; sold.qty += n(b.qty); sold.gross += n(b.gross); sold.tax += n(b.tax); sold.net += n(b.net); belowBid.value += n(b.below); belowBid.unpriced += n(b.unpriced); }
         const spent = { entryKeys, chestKeys, consumables, total: entryKeys + chestKeys + consumables, unsplit: n(D.unsplit) };
-        return { spent, loot: { atOpen: value, coins, opened, nestedOpened: Math.round(nestedOpened), tokens: { value: tokens }, droppedKeys: {} }, gained, share, sold, belowBid, heldLoot, missingLoot, net: sold.net + coins - spent.total };
+        return { spent, loot: { atOpen: value, rewards: given, coins, opened, nestedOpened: Math.round(nestedOpened), tokens: { value: tokens }, droppedKeys: {} }, gained, share, sold, belowBid, heldLoot, missingLoot, net: sold.net + coins - spent.total };
     }
     // </money>
 
@@ -6429,6 +6484,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // What a cell sorts by: its own text without sub-lines, buttons and icons, as a number when it reads as one.
         function sortValue(td) {
             if (!td) return { n: null, s: "" };
+            // A cell with a sub-line that counts (held plus holdover) says what it sorts by.
+            if (td.dataset.sort != null && td.dataset.sort !== "") return { n: Number(td.dataset.sort), s: td.textContent };
             let text = "";
             for (const nd of td.childNodes) { if (nd.nodeType === 3) text += nd.data; else if (nd.nodeType === 1 && !/^(small|button|svg)$/i.test(nd.tagName)) text += nd.textContent; }
             text = text.replace(/\s+/g, " ").trim();
@@ -6579,7 +6636,18 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             for (const dgn of Object.values(ref.dungeons)) { if (!dgn.keyItem) continue; const q = Math.max(0, ...dgn.chests.map(c => T.total.chests[c] || 0)); if (q > 0) out[dgn.keyItem] = (out[dgn.keyItem] || 0) + q; }
             return out;
         }
+        // What the clears gave outright, by dungeon, by the same count (logTotals): the game's log, then this record's own.
+        let rewardsT = null, rewardsKey = "";
+        function clearRewards() {
+            if (!ref.rewardItems.size) return {};
+            const out = {}, d = getDerived(), isReward = h => ref.rewardItems.has(h), key = `${state.lootLogRev}|${state.timelineRev}|${d.summary.windowEnd}`; if (rewardsT && rewardsKey === key) return rewardsT;
+            for (const zone of Object.keys(ref.dungeons)) {
+                const runs = d.runs.filter(r => r.zone === zone), T = logTotals([...state.lootLog.values()], { ...d, runs, offline: [] }, { isDungeon: a => !!ref.dungeons[a], isKeyCraft: () => false, isChest: () => false, isReward, isKey: () => false, only: e => e.action === zone });
+                if (Object.keys(T.total.rewards).length) out[zone] = T.total.rewards; }
+            rewardsKey = key; return (rewardsT = out);
+        }
         const moneyCtx = () => ({
+            clearRewards, isReward: h => ref.rewardItems.has(h),
             logKeys: logEntryKeys, logCrafted: () => { const T = gameTotals(); return T.read ? T.total.crafted : null; },
             recordStart: state.meta.recordStart || 0, reviewPct: 0.5,
             isCounted, isKey: h => ref.keyItems.has(h), isChest: h => !!ref.chestItems[h], isDungeonChest: h => !!(ref.chestItems[h] && ref.chestItems[h].zone), isDungeonLoot: h => ref.dungeonLoot.has(h), isConsumable, isToken, tokenShop: h => ref.tokenShop[h] || [], isEntryKey: h => Object.values(ref.dungeons).some(d => d.keyItem === h),
@@ -6594,7 +6662,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             return money;
         }
         const deriveCfg = () => ({ selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null,
-            logSessions: [...state.lootLog.values()], isDungeon: a => !!ref.dungeons[a], isKeyCraft: a => !!ref.keyActions[a], isCombatSkill: k => !ref.skills[k] || ref.skills[k].combat });
+            isReward: h => ref.rewardItems.has(h), logSessions: [...state.lootLog.values()], isDungeon: a => !!ref.dungeons[a], isKeyCraft: a => !!ref.keyActions[a], isCombatSkill: k => !ref.skills[k] || ref.skills[k].combat });
         function getDerived() {
             if (!derived || derivedRev !== `${state.timelineRev}|${state.lootLogRev}` || Date.now() - derivedAt > 30000) { derived = perfTime("run summary (derive)", () => derive(state.timeline, serverNow(), deriveCfg())); derivedAt = Date.now(); derivedRev = `${state.timelineRev}|${state.lootLogRev}`; }
             return derived;
@@ -7207,7 +7275,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (G.read) { for (const h of Object.keys(perType)) if (ref.chestItems[h] && ref.chestItems[h].zone) delete perType[h]; for (const [h, q] of Object.entries(G.total.chests)) perType[h] = q; }
             for (const h of Object.keys(perType)) if (!ours(h)) delete perType[h];
             const M = getMoney();
-            const DM = scope ? (() => { const dg = ref.dungeons[scope.zone], off = offlineSpendFor(scope.zone, getDerived().runs); return dungeonMoney(M, { entryKey: dg.keyItem, chests: dg.chests, chestKeys: dg.chests.map(c => ref.chestItems[c] && ref.chestItems[c].key), consumed: state.consumeByZone.get(shortAction(scope.zone)), offlineCost: off.cost, unsplit: off.unsplit }); })() : null;
+            const DM = scope ? (() => { const dg = ref.dungeons[scope.zone], off = offlineSpendFor(scope.zone, getDerived().runs); return dungeonMoney(M, { zone: scope.zone, entryKey: dg.keyItem, chests: dg.chests, chestKeys: dg.chests.map(c => ref.chestItems[c] && ref.chestItems[c].key), consumed: state.consumeByZone.get(shortAction(scope.zone)), offlineCost: off.cost, unsplit: off.unsplit }); })() : null;
             const SP = DM ? DM.spent : M.spent, LT = DM ? DM.loot : M.loot, SO = DM ? DM.sold : M.sold.loot, BB = DM ? DM.belowBid : M.belowBid, NET = DM ? DM.net : M.net;
             const Mc = M.chests; const baseRows = holdover().rows.filter(c => ours(c.item)); const earnedNow = {}, holdNow = {};
             for (const h of new Set([...Object.keys(perType), ...baseRows.map(c => c.item)])) { const base = (baseRows.find(c => c.item === h) || {}).qty || 0; const opened = Mc[h] ? Mc[h].opened : 0; holdNow[h] = Math.max(0, base - opened); earnedNow[h] = perType[h] || 0; } // earned since the record began, opened or not (operator 2026-11-01: it has to line up with Loot at open, Spent, Sold and Net)
@@ -7236,7 +7304,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             else { const XS = xpSummary(serverNow()); if (XS && XS.total > 0) cards.push(card("XP", fmtCoins(XS.total), [XS.perHour != null ? `${fmtCoins(XS.perHour)} / h` : "", XS.today ? `Today ${fmtCoins(XS.today.total)}` : "", `Active ${fmtHm(XS.activeMs)}`])); }
             cards.push(
                 card("Spent", fmtCoins(SP.total), [`Entry keys ${fmtCoins(SP.entryKeys)}`, `Chest keys ${fmtCoins(SP.chestKeys)}`, `Consumables ${fmtCoins(SP.consumables)}`, DM ? (SP.unsplit > 0 ? t("{a} used offline, not split by dungeon", { a: fmtCoins(SP.unsplit) }) : "") : `Bought ${fmtCoins(M.spent.buys + M.spent.craftCoins)} as stock, charged as used`]),
-                card("Loot at open", fmtCoins(LT.atOpen), [`${LT.opened} Dungeon chest${LT.opened === 1 ? "" : "s"} opened, at bid`, LT.nestedOpened ? `${LT.nestedOpened} Chest${LT.nestedOpened === 1 ? "" : "s"} from inside them` : "", LT.tokens.value ? `${fmtCoins(LT.tokens.value)} of it Tokens` : "", ...Object.entries(LT.droppedKeys).map(([k, q]) => `${fmtQ(q)} ${it(k)}${q === 1 ? "" : "s"} dropped, used as chest keys at no cost`), `+ ${fmtCoins(LT.coins)} Coins`]),
+                card("Loot at open", fmtCoins(LT.atOpen), [`${LT.opened} Dungeon chest${LT.opened === 1 ? "" : "s"} opened, at bid`, LT.nestedOpened ? `${LT.nestedOpened} Chest${LT.nestedOpened === 1 ? "" : "s"} from inside them` : "", LT.tokens.value ? `${fmtCoins(LT.tokens.value)} of it Tokens` : "", LT.rewards > 0 ? t("{a} of it from the clears themselves", { a: fmtCoins(LT.rewards) }) : "", ...Object.entries(LT.droppedKeys).map(([k, q]) => `${fmtQ(q)} ${it(k)}${q === 1 ? "" : "s"} dropped, used as chest keys at no cost`), `+ ${fmtCoins(LT.coins)} Coins`]),
                 card("Sold", fmtCoins(SO.net), [`${fmtQ(Math.round(SO.qty))} Items, after tax`, DM ? "" : M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
                 card("Tax paid", fmtCoins(SO.tax), [`${(M.tax.rate * 100).toFixed(1)}% of ${fmtCoins(SO.gross)} loot sold${assumed}`, BB.value >= 0 ? `Sold ${fmtCoins(BB.value)} below the bid at open` : `Sold ${fmtCoins(-BB.value)} above the bid at open`, Math.round(BB.unpriced) ? `${fmtQ(Math.round(BB.unpriced))} sold with no bid at open, left out` : ""]),
                 card("Net", fmtCoins(NET), [`Sold before tax ${fmtCoins(SO.gross)}`, `− Tax ${fmtCoins(SO.tax)}`, `+ Chest coins ${fmtCoins(LT.coins)}`, `− Spent ${fmtCoins(SP.total)}`, DM ? (S.dungeonMs >= 36e5 ? t("{a} / day of time in this dungeon", { a: fmtCoins(NET / (S.dungeonMs / 864e5)) }) : "") : S.totalMs >= 864e5 ? `${fmtCoins(M.net / (S.totalMs / 864e5))} / day over ${(S.totalMs / 864e5).toFixed(1)} days` : "", `Held loot ${fmtCoins(DM ? DM.heldLoot : M.heldLoot)} at bid`, !DM && M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(DM ? DM.missingLoot : M.missingLoot)}`, M.reviewRows ? `<button class="mds-act" data-act="goto" data-tab="loot" data-target="mds-missing" title="Loot no longer held whose bid moved more than 50% since the open, or has no bid: left out of Net until you accept a value for it on the Loot tab">${M.reviewRows} to value on the Loot tab</button>` : ""]),
@@ -7466,9 +7534,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             els["mds-keysnote"].textContent = "Cost per key = the average of the key crafts this record has seen (materials at their purchase price, plus the recipe's coins); until one is seen, the recipe at the materials' purchase prices (asks for materials never bought) with every input cut by the game's artisan rate (tea × Guzzling Pouch, as the game reports it) plus the tea's share of the craft time, and the key's own ask only when a material has no price at all. Keys held before the record began are priced the same way. Used at cost charges each live clear the exact lot it took; offline and older clears use the craft average. At start = held when the record began, priced at ask then.";
         }
         function renderLoot() {
-            const M = getMoney();
+            const M = getMoney(), n0 = v => Number(v) || 0;
             const lootRows = M.rows.filter(r => r.kind === "loot" || r.kind === "container");
-            put(els["mds-loot"], lootRows.map(r => `<tr><td class="k">${itemLink(r.item)}${r.kind === "container" ? `<small> opened ${r.opened}</small>` : ""}</td><td>${fmtQ(r.gained)}${r.redeemed ? `<small> ${r.redeemed} redeemed</small>` : ""}</td><td>${r.sold ? fmtQ(r.sold) : "–"}</td><td>${r.sold ? `${fmtCoins(r.soldNet)}${r.soldTax || r.belowBid ? `<small> ${[r.soldTax ? `after ${fmtCoins(r.soldTax)} tax` : "", r.belowBid ? `${fmtCoins(Math.abs(r.belowBid))} ${r.belowBid > 0 ? "below" : "above"} the bid at open` : ""].filter(Boolean).join(", ")}</small>` : ""}` : "–"}</td><td>${fmtQ(r.held)}</td><td>${r.holdover ? fmtQ(r.holdover) : "–"}</td><td>${r.listed || "–"}</td><td>${r.kept || "–"}</td><td>${coinsOr(r.heldValue, "no bid")}</td><td class="mds-acts">${r.bag > 0 && !(ref.items[r.item] && ref.items[r.item].tradable === false) ? `<button class="mds-act" data-act="market" data-item="${esc(r.item)}" title="Open this item in the marketplace">Sell</button>` : ""}${r.bag > 0 || r.kept > 0 ? `<button class="mds-act" data-act="keep" data-item="${esc(r.item)}" data-kept="${r.kept}">Keep…</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="10" class="t">No loot opened yet.</td></tr>`);
+            put(els["mds-loot"], lootRows.map(r => `<tr><td class="k">${itemLink(r.item)}${r.kind === "container" ? `<small> opened ${r.opened}</small>` : ""}</td><td>${fmtQ(r.gained)}${r.redeemed ? `<small> ${r.redeemed} redeemed</small>` : ""}</td><td>${r.sold ? fmtQ(r.sold) : "–"}</td><td>${r.sold ? `${fmtCoins(r.soldNet)}${r.soldTax || r.belowBid ? `<small> ${[r.soldTax ? `after ${fmtCoins(r.soldTax)} tax` : "", r.belowBid ? `${fmtCoins(Math.abs(r.belowBid))} ${r.belowBid > 0 ? "below" : "above"} the bid at open` : ""].filter(Boolean).join(", ")}</small>` : ""}` : "–"}</td><td>${fmtQ(r.held)}</td><td>${r.holdover ? fmtQ(r.holdover) : "–"}</td><td>${r.listed || "–"}</td><td>${r.kept || "–"}</td><td${r.holdoverValue ? ` data-sort="${n0(r.heldValue) + r.holdoverValue}"` : ""}>${coinsOr(r.heldValue, "no bid")}${r.holdoverValue ? `<small> + holdover ${fmtCoins(r.holdoverValue)}</small>` : ""}</td><td class="mds-acts">${r.bag > 0 && !(ref.items[r.item] && ref.items[r.item].tradable === false) ? `<button class="mds-act" data-act="market" data-item="${esc(r.item)}" title="Open this item in the marketplace">Sell</button>` : ""}${r.bag > 0 || r.kept > 0 ? `<button class="mds-act" data-act="keep" data-item="${esc(r.item)}" data-kept="${r.kept}">Keep…</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="10" class="t">No loot opened yet.</td></tr>`);
             const tok = Object.entries(M.tokens);
             put(els["mds-tokens"], tok.map(([h, t]) => `<tr><td class="k">${itIcon(h)}</td><td>${fmtQ(t.gained)}</td><td>${t.redeemed ? fmtQ(t.redeemed) : "–"}</td><td>${Object.entries(t.received).map(([i, q]) => `${q} ${it(i)}`).join(", ") || "–"}</td><td>${fmtQ(t.held)}</td><td>${t.holdover ? fmtQ(t.holdover) : "–"}</td><td>${t.perToken != null ? `${fmtCoins(t.perToken)}<small> via ${esc(it(t.via))}, ${fmtQ(t.viaTokens)} tokens</small>` : "<small>no shop item with a bid</small>"}</td><td>${t.heldValue != null ? `${fmtCoins(t.heldValue)}${t.holdover ? `<small> + holdover ${fmtCoins(t.holdoverValue)}</small>` : ""}` : "–"}</td><td class="mds-acts">${t.bag > 0 ? `<button class="mds-act" data-act="shop" data-item="${esc(h)}" title="Open the game's shop">Shop</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="9" class="t">No tokens yet.</td></tr>`);
             const sup = [];

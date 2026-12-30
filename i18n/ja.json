@@ -739,5 +739,9 @@
  "Leave this item at the price feed's price and move on": "このアイテムは配信価格のままにして次へ進む",
  "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "{n} 件中 {done} 件の価格を確認、{skipped} 件をスキップ。シミュレーターは自動で更新されます。",
  "All {n} prices seen. The simulator updates by itself.": "{n} 件すべての価格を確認しました。シミュレーターは自動で更新されます。",
- "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "これを完全に閉じます。確認済みの価格は残り、シミュレーターで ライブ価格を取得 を押したときだけ戻ります。"
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "これを完全に閉じます。確認済みの価格は残り、シミュレーターで ライブ価格を取得 を押したときだけ戻ります。",
+ "{a} of it from the clears themselves": "うちクリア報酬 {a}",
+ "Your own orbs and cores are used on top of that: {items}": "手持ちのオーブとコアはこれとは別に使われます: {items}",
+ "your own left: {items}": "手持ちの残り: {items}",
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "このプランは平均で最良のタリスマンの {p} に達し、{coins} を使います（手持ちのオーブも価格で計算）。"
 }

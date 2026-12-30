@@ -739,5 +739,9 @@
  "Leave this item at the price feed's price and move on": "此物品沿用价格数据源的价格，继续下一个",
  "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "已查看 {n} 个价格中的 {done} 个，跳过 {skipped} 个。模拟器会自动更新。",
  "All {n} prices seen. The simulator updates by itself.": "全部 {n} 个价格已查看。模拟器会自动更新。",
- "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "彻底收起。已查看的价格会保留，只有在模拟器上点击 获取实时价格 才会再次出现。"
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "彻底收起。已查看的价格会保留，只有在模拟器上点击 获取实时价格 才会再次出现。",
+ "{a} of it from the clears themselves": "其中通关奖励 {a}",
+ "Your own orbs and cores are used on top of that: {items}": "你自己的宝珠和核心会在此之外使用：{items}",
+ "your own left: {items}": "自有剩余：{items}",
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "此方案平均达到最佳护符的 {p}，花费 {coins}（自有宝珠按价格计入）。"
 }
