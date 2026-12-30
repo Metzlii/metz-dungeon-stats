@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.103
+// @version      0.2.104
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.103";
+    const VERSION = "0.2.104";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.3";
+    const BUILD = "2026-12-30.4";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5049,10 +5049,11 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // The game redraws its windows and takes out what was added to them; drawn again the moment that happens, before
         // the screen is painted, so nothing blinks (operator, 2026-11-26: the Talismans tab line was cycling). The
         // interval below stays as the fallback; a draw that changes nothing writes nothing, so this settles at once.
-        let observer = null, queued = false;
+        // Never without end: past 20 draws in one turn of the page it waits for the interval, whatever keeps changing the page.
+        let observer = null, queued = false, turns = 0;
         const watch = () => {
             if (observer || typeof MutationObserver !== "function" || !document.body) return;
-            observer = new MutationObserver(() => { if (queued) return; queued = true; Promise.resolve().then(() => { queued = false; draw(); }); });
+            observer = new MutationObserver(() => { if (queued || turns > 20) return; if (!turns++) setTimeout(() => { turns = 0; }, 0); queued = true; Promise.resolve().then(() => { queued = false; draw(); }); });
             observer.observe(document.body, { childList: true, subtree: true });
         };
         function scan() { watch(); listenClicks(); listenGuard(); listenTicks(); draw(); }
@@ -5065,7 +5066,11 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             drawWeights();
             const on = !!pkg;
             if (!document.getElementById("mtal-css")) { const st = document.createElement("style"); st.id = "mtal-css"; st.textContent = CSS; (document.head || document.documentElement).appendChild(st); }
-            if (!on) { for (const el of document.querySelectorAll(".mtal-panel,.mtal-line,.mtal-tip,.mtal-icon" + (host.full && typeof host.importWeights === "function" ? "" : ",.mtal-tab"))) el.remove(); for (const el of document.querySelectorAll(".mtal-pick")) el.classList.remove("mtal-pick"); for (const c of [...Q_CLASSES, ...G_CLASSES]) for (const el of document.querySelectorAll("." + c)) el.classList.remove(c); for (const el of document.querySelectorAll(".mtal-head")) el.remove(); for (const el of document.querySelectorAll(".mtal-untick")) el.classList.remove("mtal-untick"); for (const [m, d] of docks) { d.remove(); docks.delete(m); } if (typeof host.toSite === "function" || typeof host.importWeights === "function") { try { for (const modal of document.querySelectorAll('[class*="TalismanModal_talismanModal"]')) drawModal(modal);
+            // No weights held. The windows are still drawn when there is a button to show in them, and drawModal keeps or takes out
+            // their panel itself: taking it out here and having it put back was a page change on every draw, so a draw without
+            // end, and the game froze (a player, 2026-12-30: "freezes my game and memory usage goes up constantly").
+            const windows = typeof host.toSite === "function" || typeof host.importWeights === "function";
+            if (!on) { for (const el of document.querySelectorAll(".mtal-line,.mtal-tip,.mtal-icon" + (windows ? "" : ",.mtal-panel") + (host.full && typeof host.importWeights === "function" ? "" : ",.mtal-tab"))) el.remove(); for (const el of document.querySelectorAll(".mtal-pick")) el.classList.remove("mtal-pick"); for (const c of [...Q_CLASSES, ...G_CLASSES]) for (const el of document.querySelectorAll("." + c)) el.classList.remove(c); for (const el of document.querySelectorAll(".mtal-head")) el.remove(); for (const el of document.querySelectorAll(".mtal-untick")) el.classList.remove("mtal-untick"); if (!windows) for (const [m, d] of docks) { d.remove(); docks.delete(m); } if (windows) { try { for (const modal of document.querySelectorAll('[class*="TalismanModal_talismanModal"]')) drawModal(modal);
                     if (host.full && typeof host.importWeights === "function") for (const sec of document.querySelectorAll('[class*="TalismansPanel_slotsSection"]')) drawTab(sec); } catch (error) { if (host.log) host.log("talisman advisor", error); } } return; }
             try {
                 for (const modal of document.querySelectorAll('[class*="TalismanModal_talismanModal"]')) drawModal(modal);
