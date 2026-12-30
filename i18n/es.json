@@ -743,5 +743,5 @@
  "{a} of it from the clears themselves": "{a} de ello de las propias victorias",
  "Your own orbs and cores are used on top of that: {items}": "Tus propios orbes y núcleos se usan además de eso: {items}",
  "your own left: {items}": "te quedan propios: {items}",
- "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "De media este plan termina en {p} del mejor talismán y gasta {coins}, contando tus propios orbes a su precio."
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price after tax.": "De media este plan termina en {p} del mejor talismán y gasta {coins}, contando tus propios orbes a su precio tras impuestos."
 }

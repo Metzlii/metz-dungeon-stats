@@ -4712,7 +4712,7 @@
                     + ((after || step) && (after || step).focus && (after || step).focus.length ? `<div class="mtal-muted">${esc(t("Focus on: {mods}", { mods: (after || step).focus.join(", ") }))}</div>` : "")
                     + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}${step.solver.perPoint > 0 ? " · " + esc(t("at most {coins} per 1%", { coins: coinsText(step.solver.perPoint) })) : ""}${step.solver.owned ? " · " + esc(t("your own left: {items}", { items: ownText(step.solver.own) || "0" })) : ""}
                         <button type="button" class="mtal-btn" data-mtal-plan="left" data-set="${esc(step.solver.set)}" data-left="${esc(coinsText(step.solver.left))}" title="${esc(t("Correct the coins left for this talisman"))}">${esc(t("Set coins left"))}</button></div>`
-                        + (step.solver.share != null && !after ? `<div class="mtal-expect">${esc(t(step.solver.owned ? "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price." : "On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
+                        + (step.solver.share != null && !after ? `<div class="mtal-expect">${esc(t(step.solver.owned ? "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price after tax." : "On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
                         : step && step.solver && step.solver.offer ? `<div class="mtal-muted"><button type="button" class="mtal-btn" data-mtal-plan="attach" data-set="${esc(step.solver.offer)}" data-tid="${esc(tl.id)}" title="${esc(t("Follow the plan the simulator sent for a new talisman on this one"))}">${esc(t("Use the sent plan here"))}</button></div>` : "")
                     + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</div>` + solveLine(tl) + ((meta || !clearButtons(true)) && !solveButton(tl, step) ? "" : `<div class="mtal-view">${solveButton(tl, step)}${meta ? "" : (clearButtons(true) + importButton()).trim()}</div>`) + legend() + viewSwitch();
             }
@@ -5082,6 +5082,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const TALISMAN_GAME_ITEMS = { reforging: "/items/reforging_orb", reshaping: "/items/reshaping_orb", mutation: "/items/mutation_orb", focus: "/items/focus_orb", attunement: "/items/attunement_orb",
         exchange: "/items/exchange_orb", binding: "/items/binding_orb", basicCore: "/items/basic_talisman_core", advancedCore: "/items/advanced_talisman_core", expertCore: "/items/expert_talisman_core" };
     const TALISMAN_GAME_PRICES = ["reforging", "reshaping", "mutation", "focus", "attunement", "exchange", "binding", "expertCore"];
+    // An owned orb is worth what selling it would bring: its price less the market's 4% (operator, 2026-12-30).
+    const TALISMAN_OWN_KEEP = 0.96;
     function talismanGameInput({ mods, model, start, budget, prices, seed = 1, tries = 1000, rules = {}, perPoint = 0, owned = {} }) {
         const r = { gradeWeights: [32, 16, 8, 4, 2, 1], shiftDown: 0.65, shiftUp: 0.15, maxGrade: 6, focusWeight: 5, exchangeShuffles: false, ...rules };
         const at = new Map(mods.map((m, i) => [m.hrid, i])), coin = k => (prices[k] == null ? NaN : Number(prices[k]));
@@ -5097,7 +5099,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // The most a 1% of the best talisman may cost, as a price of money (best talismans per 1e9 coins; 0: none).
         head.push(Number(perPoint) > 0 ? 1e7 / Number(perPoint) : 0);
         // The orbs and cores already owned, on top of the coins.
-        head.push(...TALISMAN_GAME_PRICES.map(have));
+        head.push(...TALISMAN_GAME_PRICES.map(have), TALISMAN_OWN_KEEP);
         return Float64Array.from(head);
     }
     // Runs it. `tick(done, total)` after each piece of work; `pause()` between pieces (a promise) keeps the page alive
@@ -5109,7 +5111,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const more = 39 + 8 * input[11];
         if (input[more] > 0 && typeof ex.tg_coin !== "function") throw new Error("old kernel");
         // The same for orbs already owned.
-        if (input.subarray(more + 1).some(q => q > 0) && typeof ex.tg_owned !== "function") throw new Error("old kernel");
+        if (input.subarray(more + 1, more + 9).some(q => q > 0) && typeof ex.tg_owned !== "function") throw new Error("old kernel");
         const p = ex.ts_alloc(input.length) >>> 0; new Float64Array(ex.memory.buffer).set(input, p / 8);
         const g = ex.tg_new(p, input.length) >>> 0; ex.ts_free(p, input.length);
         try {
@@ -5151,12 +5153,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 if (changed) save(st); onChange(); }, e => { reading = false; log("talisman plan: the sent sets were not read", e); }); };
         carry.onSet(() => reload());
         // The orbs and cores in the bag now, by price key. A plan worked out here counts them on top of its coins (operator,
-        // 2026-12-30: "account for owned orbs in the budget"): one of them takes no coins, and is still valued at its price.
+        // 2026-12-30: "account for owned orbs in the budget"): one of them takes no coins, and is still valued at its price after tax.
         const inBag = () => Object.fromEntries(Object.entries(TALISMAN_GAME_ITEMS).map(([k, h]) => [k, Number(have(h)) || 0]).filter(([, q]) => q > 0));
         // What is left of a plan's own: those it began with less those used since, and never more than the bag holds.
         const ownLeft = (m, st) => { const bag = inBag(), out = {}; for (const [k, q] of Object.entries(m.owned || {})) { const n = Math.min(q - (Number(((st || {}).own || {})[k]) || 0), bag[k] || 0); if (n > 0) out[k] = n; } return out; };
         // Their worth to the rolls (Basic and Advanced cores only build the first three lines, before any roll).
-        const worthOf = (m, own) => PRICE_OF.reduce((a, k) => a + (Number(own[k]) || 0) * (Number(m.prices && m.prices[k]) || 0), 0);
+        const worthOf = (m, own) => PRICE_OF.reduce((a, k) => a + (Number(own[k]) || 0) * (Number(m.prices && m.prices[k]) || 0) * TALISMAN_OWN_KEEP, 0);
         // One kernel at a time: the set whose talisman is being looked at, holding one price step's table.
         let kern = null;
         const fail = (e, error) => { e.failed = true; e.busy = false; log("talisman plan: not read", error); onChange(); };
@@ -5170,6 +5172,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const hold = (set, e, q) => { if (e.q === q) return true; if (e.busy || !e.k) return false; e.busy = true;
             carry.table(set.id, q).then(tab => { const { ex, h, n, f64, pp, wp } = e.k; if (!tab || tab.length !== n) throw new Error("a table is missing");
                 if (e.sid >= 0) ex.ts_forget(h, e.sid);
+                if (Object.keys(set.manifest.owned || {}).length) ex.ts_own(h, TALISMAN_OWN_KEEP);
                 f64().set(tab, wp / 8); f64().set(set.manifest.kernel.prices.map(v => (v == null ? NaN : v)), pp / 8);
                 e.sid = ex.ts_keep(h, set.manifest.steps[q].lambda, pp, wp) >>> 0; e.q = q; e.busy = false; onChange(); }).catch(error => fail(e, error));
             return false; };
@@ -5203,7 +5206,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const stateOf = ls => { const kk = ls.map(kindOf), li = ls.findIndex(l => l.locked); return li < 0 ? [NONE, kk] : [kk[li], kk.filter((_, i) => i !== li)]; };
             const { ex, h, f64, io } = e.k;
             const valueOf = ls => { const [L, us] = stateOf(ls); f64().set(us, io / 8); return ex.ts_value_of(h, e.sid, ls.length, L, io, us.length); };
-            const [L, us] = stateOf(lines); f64().set(us, io / 8); ex.ts_options(h, e.sid, lines.length, L, io, us.length, io + 32);
+            const [L, us] = stateOf(lines); f64().set(us, io / 8); const mask = PRICE_OF.reduce((a, k, i) => a + (own[k] >= 1 ? 1 << i : 0), 0);
+            if (mask) ex.ts_options_own(h, e.sid, lines.length, L, io, us.length, io + 32, mask); else ex.ts_options(h, e.sid, lines.length, L, io, us.length, io + 32);
             const o = new Float64Array(ex.memory.buffer, io + 32, 67).slice(), list = Array.from({ length: o[0] }, (_, i) => ({ act: o[3 + i * 4], extra: o[4 + i * 4], v: o[5 + i * 4] }));
             // The tables arrive as 32-bit numbers, so two actions the simulator holds exactly equal can come out a hair apart
             // here (7 of 400 random talismans). Within a millionth they are treated as equal, as the simulator has them:

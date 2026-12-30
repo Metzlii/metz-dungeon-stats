@@ -743,5 +743,5 @@
  "{a} of it from the clears themselves": "из них {a} — награды за прохождения",
  "Your own orbs and cores are used on top of that: {items}": "Ваши собственные сферы и ядра используются сверх этого: {items}",
  "your own left: {items}": "своих осталось: {items}",
- "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "В среднем этот план заканчивается на {p} от лучшего талисмана и тратит {coins}, считая ваши собственные сферы по их цене."
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price after tax.": "В среднем этот план заканчивается на {p} от лучшего талисмана и тратит {coins}, считая ваши собственные сферы по их цене после налога."
 }

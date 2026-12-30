@@ -743,5 +743,5 @@
  "{a} of it from the clears themselves": "dont {a} donnés par les donjons terminés",
  "Your own orbs and cores are used on top of that: {items}": "Vos propres orbes et noyaux s'y ajoutent : {items}",
  "your own left: {items}": "il vous reste : {items}",
- "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "En moyenne, ce plan finit à {p} du meilleur talisman et dépense {coins}, vos propres orbes comptés à leur prix."
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price after tax.": "En moyenne, ce plan finit à {p} du meilleur talisman et dépense {coins}, vos propres orbes comptés à leur prix après taxe."
 }

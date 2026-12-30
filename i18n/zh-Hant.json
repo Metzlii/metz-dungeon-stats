@@ -743,5 +743,5 @@
  "{a} of it from the clears themselves": "其中通關獎勵 {a}",
  "Your own orbs and cores are used on top of that: {items}": "你自己的寶珠和核心會在此之外使用：{items}",
  "your own left: {items}": "自有剩餘：{items}",
- "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "此方案平均達到最佳護符的 {p}，花費 {coins}（自有寶珠按價格計入）。"
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price after tax.": "此方案平均達到最佳護符的 {p}，花費 {coins}（自有寶珠按稅後價格計入）。"
 }

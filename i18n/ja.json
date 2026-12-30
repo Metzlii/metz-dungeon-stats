@@ -743,5 +743,5 @@
  "{a} of it from the clears themselves": "うちクリア報酬 {a}",
  "Your own orbs and cores are used on top of that: {items}": "手持ちのオーブとコアはこれとは別に使われます: {items}",
  "your own left: {items}": "手持ちの残り: {items}",
- "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "このプランは平均で最良のタリスマンの {p} に達し、{coins} を使います（手持ちのオーブも価格で計算）。"
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price after tax.": "このプランは平均で最良のタリスマンの {p} に達し、{coins} を使います（手持ちのオーブは税引き後の価格で計算）。"
 }

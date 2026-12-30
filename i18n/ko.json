@@ -743,5 +743,5 @@
  "{a} of it from the clears themselves": "그중 클리어 보상 {a}",
  "Your own orbs and cores are used on top of that: {items}": "보유한 오브와 코어는 여기에 더해 사용됩니다: {items}",
  "your own left: {items}": "보유분 남음: {items}",
- "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price.": "이 플랜은 평균적으로 최고 탈리스만의 {p}에 도달하고 {coins}을 씁니다(보유한 오브도 가격으로 계산)."
+ "On average this plan ends at {p} of the best talisman and spends {coins}, your own orbs counted at their price after tax.": "이 플랜은 평균적으로 최고 탈리스만의 {p}에 도달하고 {coins}을 씁니다(보유한 오브는 세후 가격으로 계산)."
 }
