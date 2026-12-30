@@ -719,5 +719,6 @@
  "Best for this talisman": "此护符的最佳",
  "Import weights": "导入权重",
  "Load a weights file saved from the simulator's Talisman Stat Weighting": "载入从模拟器的护符属性权重保存的权重文件",
- "This is not a weights file from the Metz Combat Simulator.": "这不是 Metz Combat Simulator 的权重文件。"
+ "This is not a weights file from the Metz Combat Simulator.": "这不是 Metz Combat Simulator 的权重文件。",
+ "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "此方案是按另一个最佳符石计算的。请按“在此计算方案”重新计算。"
 }

@@ -719,5 +719,6 @@
  "Best for this talisman": "Лучшее для этого талисмана",
  "Import weights": "Импорт весов",
  "Load a weights file saved from the simulator's Talisman Stat Weighting": "Загрузить файл весов, сохранённый в «Весах характеристик талисмана» симулятора",
- "This is not a weights file from the Metz Combat Simulator.": "Это не файл весов из Metz Combat Simulator."
+ "This is not a weights file from the Metz Combat Simulator.": "Это не файл весов из Metz Combat Simulator.",
+ "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "Этот план рассчитан для другого лучшего талисмана. Нажмите «Рассчитать план здесь», чтобы сделать новый."
 }

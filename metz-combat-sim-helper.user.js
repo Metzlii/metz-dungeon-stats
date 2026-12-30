@@ -21,7 +21,8 @@
 // @run-at       document-start
 // ==/UserScript==
 // 0.8.25 (2026-12-29), talismans: a special line on a talisman you own that is not on the belt counts as had, so no other
-// talisman is aimed at it.
+// talisman is aimed at it. A plan worked out in the game is not followed once the best talisman it was made
+// for has changed; the window asks for a new one.
 // 0.8.24 (2026-12-29): on its own (without Metz Dungeon Stats) this script now also draws the talisman tooltip's worth,
 // the Talismans tab line with its buttons and the share on each talisman's icon.
 // 0.8.23 (2026-12-29): weights imported from a file through Metz Dungeon Stats are kept here too.
@@ -4478,6 +4479,11 @@
         function nextStep(tl, mm) {
             // The simulator's roll-by-roll answer leads when one was sent for this talisman; a named plan shows otherwise.
             const sv = host.solver ? host.solver.step(tl, linesOf(tl), l => mm.m.line(l.hrid, l.grade)) : null;
+            // A plan worked out here was made for the best talisman of that moment (operator, 2026-12-29: with Smite equipped
+            // again the window "still wants reshaping orbs", from a plan made while Smite was this talisman's target). When
+            // the best talisman has changed since (other talismans, other weights), the plan is not followed.
+            if (sv && sv.madeHere && sv.best > 0 && Math.abs(sv.best - mm.m.best) > 1e-6 * sv.best)
+                return { solver: { set: sv.set, left: sv.left, budget: sv.budget }, kind: "wait", done: true, text: t("This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.") };
             if (sv && !(sv.none && pkg && pkg.plan)) return solverStep(sv, tl);
             if (!pkg || !pkg.plan) return null;
             const p = pkg.plan, price = k => { const v = (p.prices || {})[k]; return v == null ? Infinity : Number(v); };
@@ -5118,7 +5124,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (!sets.length) return null;
             const { set, offer } = setFor(tl, lines);
             if (!set) return { none: true, offer: offer ? offer.id : null };
-            const m = set.manifest, spent = Number((state()[set.id] || {}).spent) || 0, left = Math.max(0, m.budget - spent), base = { set: set.id, budget: m.budget, left, ...(m.madeHere && m.mean > 0 && m.best > 0 ? { share: m.mean / m.best, spend: m.spend } : {}) };
+            const m = set.manifest, spent = Number((state()[set.id] || {}).spent) || 0, left = Math.max(0, m.budget - spent), base = { set: set.id, budget: m.budget, left, best: Number(m.best) || 0, madeHere: !!m.madeHere, ...(m.madeHere && m.mean > 0 && m.best > 0 ? { share: m.mean / m.best, spend: m.spend } : {}) };
             if (lines.length < 3) return { ...base, act: "build" };
             const want = (Number(m.k) || 0.12) * m.best / Math.max(left, 1e-9);
             if (want > 6 * m.best / m.budget) return { ...base, act: "stop", why: "budget" };

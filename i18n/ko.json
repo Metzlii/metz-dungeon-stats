@@ -719,5 +719,6 @@
  "Best for this talisman": "이 탈리스만의 최선",
  "Import weights": "가중치 가져오기",
  "Load a weights file saved from the simulator's Talisman Stat Weighting": "시뮬레이터의 탈리스만 스탯 가중치에서 저장한 가중치 파일을 불러옵니다",
- "This is not a weights file from the Metz Combat Simulator.": "Metz Combat Simulator의 가중치 파일이 아닙니다."
+ "This is not a weights file from the Metz Combat Simulator.": "Metz Combat Simulator의 가중치 파일이 아닙니다.",
+ "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "이 플랜은 다른 최고의 호석을 기준으로 계산되었습니다. 여기서 플랜 계산을 눌러 새로 만드세요."
 }

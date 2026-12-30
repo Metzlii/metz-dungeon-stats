@@ -719,5 +719,6 @@
  "Best for this talisman": "このタリスマンの最良",
  "Import weights": "重みをインポート",
  "Load a weights file saved from the simulator's Talisman Stat Weighting": "シミュレーターのタリスマンステータス重み付けで保存した重みファイルを読み込みます",
- "This is not a weights file from the Metz Combat Simulator.": "これは Metz Combat Simulator の重みファイルではありません。"
+ "This is not a weights file from the Metz Combat Simulator.": "これは Metz Combat Simulator の重みファイルではありません。",
+ "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "このプランは別の最良の護石向けに計算されたものです。「ここでプランを計算」を押して新しく作ってください。"
 }

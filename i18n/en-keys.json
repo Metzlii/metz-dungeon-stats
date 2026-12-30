@@ -719,5 +719,6 @@
  "Best for this talisman",
  "Import weights",
  "Load a weights file saved from the simulator's Talisman Stat Weighting",
- "This is not a weights file from the Metz Combat Simulator."
+ "This is not a weights file from the Metz Combat Simulator.",
+ "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one."
 ]
