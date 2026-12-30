@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.109
+// @version      0.2.110
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.109";
+    const VERSION = "0.2.110";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.10";
+    const BUILD = "2026-12-30.11";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6121,6 +6121,26 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // Per-item loot rows: what came in, what left, what is still here, what is unaccounted for.
         const keptBy = {}; for (const k of keeps) keptBy[k.item] = (keptBy[k.item] || 0) + n(k.qty);
         const valuedBy = {}; for (const v of values) { const r = bump(valuedBy, v.item, () => ({ qty: 0, value: 0 })); r.qty += n(v.qty); r.value += n(v.qty) * n(v.unitValue); }
+        // What of each item is still this record's own loot, walked in time order (operator, 2026-12-30: "Gems from Large
+        // Treasure chests inside constellation chests keep getting added as holdover", "same for the runes"). A sale takes
+        // the loot in stock first; whatever it sold beyond that was bought (gems and runes for orbs) or held before the
+        // record, and is no debt: gained less sold over the whole record made every later drop pay it off as holdover.
+        const stockBy = {};
+        {
+            const moves = [], add = (item, at, order, qty) => { if (qty && gained[item]) moves.push({ item, at, order, qty }); };
+            for (const o of opens) { if (otherIds.has(o.id)) continue; add(o.chest, n(o.at), 1, -(n(o.count) || 1)); for (const g of (o.gains || [])) add(g.item, n(o.at), 0, n(g.qty)); }
+            for (const r of redeems) add(r.item, n(r.at), 0, n(r.itemQty));
+            for (const x of sells) add(x.item, n(x.at), 1, -n(x.qty));
+            const seen = [];
+            for (const c of clears) for (const g of [...(c.rewards || []), ...(c.chests || []).filter(x => X.isReward && X.isReward(x.item))]) { add(g.item, n(c.at), 0, n(g.qty)); seen.push({ zone: c.zone, item: g.item, at: n(c.at), qty: n(g.qty) }); }
+            // Rewards only the game's log knows of: in stock when their session ended, the rest from the start.
+            const lots = (X.rewardLots && X.rewardLots()) || [];
+            for (const [zone, z] of Object.entries(rewards)) for (const [h, r] of Object.entries(z.items)) { let left = r.qty - r.seen;
+                for (const l of lots.filter(x => x.zone === zone && x.item === h).sort((a, b) => b.end - a.end)) { const q = Math.min(left, Math.max(0, n(l.qty) - seen.filter(x => x.zone === zone && x.item === h && x.at >= l.start && x.at <= l.end).reduce((t, x) => t + x.qty, 0))); add(h, l.end, 0, q); left -= q; }
+                add(h, 0, 0, left); }
+            moves.sort((a, b) => a.at - b.at || a.order - b.order);
+            for (const m of moves) stockBy[m.item] = Math.max(0, n(stockBy[m.item]) + m.qty);
+        }
         const rows = [];
         for (const [item, gi] of Object.entries(gained)) {
             if (X.isToken(item)) continue;
@@ -6128,7 +6148,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const held = X.held(item), onMarket = X.listed(item), kept = keptBy[item] || 0, opened = gi.opened || 0;
             const gainedQty = gi.qty + (gi.redeemed || 0);
             const missing = Math.max(0, gainedQty - s.qty - opened - held - onMarket - kept);
-            const recordStock = Math.max(0, gainedQty - s.qty - opened - kept);
+            const recordStock = Math.max(0, n(stockBy[item]) - kept);
             const holdover = Math.max(0, held + onMarket - recordStock), heldRecord = Math.max(0, held - holdover);
             const bidNow = X.bidOf(item), bidAtOpen = gi.priced ? gi.value / gi.priced : null;
             // An accepted valuation covers at most what is still missing (a later Keep or sale shrinks it).
@@ -6760,6 +6780,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         }
         const moneyCtx = () => ({
             clearRewards, isReward: h => ref.rewardItems.has(h),
+            // The same rewards by the log session that gave them, for when they came in.
+            rewardLots: () => [...state.lootLog.values()].filter(e => ref.dungeons[e.action]).flatMap(e => Object.entries(e.drops || {}).map(([k, q]) => ({ zone: e.action, item: k.split("::")[0], qty: num(q), start: num(e.start), end: num(e.end) }))).filter(l => ref.rewardItems.has(l.item)),
             logKeys: logEntryKeys, logCrafted: () => { const T = gameTotals(); return T.read ? T.total.crafted : null; },
             recordStart: state.meta.recordStart || 0, reviewPct: 0.5,
             isCounted, isKey: h => ref.keyItems.has(h), isChest: h => !!ref.chestItems[h], isDungeonChest: h => !!(ref.chestItems[h] && ref.chestItems[h].zone), isDungeonLoot: h => ref.dungeonLoot.has(h), isConsumable, isToken, tokenShop: h => ref.tokenShop[h] || [], isEntryKey: h => Object.values(ref.dungeons).some(d => d.keyItem === h),
