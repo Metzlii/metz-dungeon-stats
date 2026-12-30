@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.98
+// @version      0.2.99
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.98";
+    const VERSION = "0.2.99";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-29.11";
+    const BUILD = "2026-12-29.12";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -296,7 +296,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const can = list.filter(a => cost(a.act) <= left && a.v > o[1] + tol);
             const pick = can.length ? can.filter(a => a.v >= can[0].v - tol).reduce((x, y) => (ORDER[y.act] < ORDER[x.act] ? y : x)) : null;
             // A new roll is kept when it is worth more to carry on from (the same line count: a roll never adds a line).
-            const accept = cand => cand.length === lines.length && valueOf(cand) > valueOf(lines) + 1e-13;
+            // Worth the same to carry on from (the plan rolls again whatever is kept): the one worth more as it stands is kept
+            // (operator, 2026-12-29: "it chooses not to keep clearly better rolls").
+            const sum = ls => ls.reduce((a, l) => a + (Number(worth(l)) || 0), 0);
+            // more: the caller's own word that the roll is worth more as it stands (it knows the whole belt); without it the
+            // lines' worths are added up. The tables are 32-bit, so equal is within a millionth, as above.
+            const accept = (cand, _lines, more) => { if (cand.length !== lines.length) return false; const was = valueOf(lines), now = valueOf(cand), eq = 1e-6 * Math.max(Math.abs(was), 1e-12);
+                return now > was + eq || (now >= was - eq && (typeof more === "boolean" ? more : sum(cand) > sum(lines) + 1e-13)); };
             if (!pick) return { ...base, act: "stop", why: "worth", accept };
             const out = { ...base, act: ACTS[pick.act], coins: cost(pick.act), accept };
             if (pick.act === 3) out.focus = (m.kernel.focusSets[pick.extra] || []).slice();
@@ -4557,7 +4563,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // The solver's answer (host.solver) in the shape of a plan's step. The roll decision is the solver's own (accept).
         const coinsText = v => { const a = Math.abs(v); return a >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : a >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : a >= 1e3 ? `${Math.round(v / 1e3)}k` : String(Math.round(v)); };
         function solverStep(sv, tl) {
-            const lines = linesOf(tl), base = { solver: sv, lines, act: sv.accept ? { accept: cand => sv.accept(cand) } : null };
+            const lines = linesOf(tl), base = { solver: sv, lines, act: sv.accept ? { accept: (cand, l, more) => sv.accept(cand, l, more) } : null };
             if (sv.none) return { solver: sv, kind: "none", done: true, text: t("No crafting plan was sent for this talisman.") };
             if (sv.loading) return { solver: sv, kind: "wait", done: true, text: t("Reading the plan…") };
             if (sv.act === "error") return { solver: sv, kind: "wait", done: true, text: t("The plan sent from the simulator could not be read. Send it again.") };
@@ -4679,7 +4685,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                         return out.map(x => x || rest.shift()); })();
                     const cv = mm.m.value(cand), planRule = step && step.act && step.act.accept;
                     const tie = !planRule && Math.abs(mm.m.share(cand) - share) < 0.0005;
-                    const take = tie ? null : planRule ? planRule(aligned, lines) : cv > value;
+                    const take = tie ? null : planRule ? planRule(aligned, lines, cv > value + 1e-13) : cv > value;
                     verdict = tie ? t("Either: the new roll is worth the same ({a} → {b}).", { a: fmt(value), b: fmt(cv) })
                         : take ? t("Use New Roll: it moves the plan on ({a} → {b}).", { a: fmt(value), b: fmt(cv) }) : t("Keep Current: the new roll does not move the plan on ({a} → {b}).", { a: fmt(value), b: fmt(cv) });
                     const buttons = [...pendingBox.querySelectorAll('[class*="TalismanModal_decisionActions"] button')];

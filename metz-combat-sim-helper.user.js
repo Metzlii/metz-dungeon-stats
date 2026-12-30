@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.26
+// @version      0.8.27
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,8 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.27 (2026-12-29), talismans: a new roll that is worth more is kept when the plan would roll again either way
+// (it said Keep Current on a plainly better roll).
 // 0.8.26 (2026-12-29), talismans: Work out a plan here also asks the most to pay for 1% of the best talisman. The plan
 // carries on only while the next 1% costs less, and keeps a roll that gets there cheaper. Needs the engine from simulator
 // 1.0.224 or later (Send to game, or a weights file saved there).
@@ -4472,7 +4474,7 @@
         // The solver's answer (host.solver) in the shape of a plan's step. The roll decision is the solver's own (accept).
         const coinsText = v => { const a = Math.abs(v); return a >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : a >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : a >= 1e3 ? `${Math.round(v / 1e3)}k` : String(Math.round(v)); };
         function solverStep(sv, tl) {
-            const lines = linesOf(tl), base = { solver: sv, lines, act: sv.accept ? { accept: cand => sv.accept(cand) } : null };
+            const lines = linesOf(tl), base = { solver: sv, lines, act: sv.accept ? { accept: (cand, l, more) => sv.accept(cand, l, more) } : null };
             if (sv.none) return { solver: sv, kind: "none", done: true, text: t("No crafting plan was sent for this talisman.") };
             if (sv.loading) return { solver: sv, kind: "wait", done: true, text: t("Reading the plan…") };
             if (sv.act === "error") return { solver: sv, kind: "wait", done: true, text: t("The plan sent from the simulator could not be read. Send it again.") };
@@ -4594,7 +4596,7 @@
                         return out.map(x => x || rest.shift()); })();
                     const cv = mm.m.value(cand), planRule = step && step.act && step.act.accept;
                     const tie = !planRule && Math.abs(mm.m.share(cand) - share) < 0.0005;
-                    const take = tie ? null : planRule ? planRule(aligned, lines) : cv > value;
+                    const take = tie ? null : planRule ? planRule(aligned, lines, cv > value + 1e-13) : cv > value;
                     verdict = tie ? t("Either: the new roll is worth the same ({a} → {b}).", { a: fmt(value), b: fmt(cv) })
                         : take ? t("Use New Roll: it moves the plan on ({a} → {b}).", { a: fmt(value), b: fmt(cv) }) : t("Keep Current: the new roll does not move the plan on ({a} → {b}).", { a: fmt(value), b: fmt(cv) });
                     const buttons = [...pendingBox.querySelectorAll('[class*="TalismanModal_decisionActions"] button')];
@@ -5161,7 +5163,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const can = list.filter(a => cost(a.act) <= left && a.v > o[1] + tol);
             const pick = can.length ? can.filter(a => a.v >= can[0].v - tol).reduce((x, y) => (ORDER[y.act] < ORDER[x.act] ? y : x)) : null;
             // A new roll is kept when it is worth more to carry on from (the same line count: a roll never adds a line).
-            const accept = cand => cand.length === lines.length && valueOf(cand) > valueOf(lines) + 1e-13;
+            // Worth the same to carry on from (the plan rolls again whatever is kept): the one worth more as it stands is kept
+            // (operator, 2026-12-29: "it chooses not to keep clearly better rolls").
+            const sum = ls => ls.reduce((a, l) => a + (Number(worth(l)) || 0), 0);
+            // more: the caller's own word that the roll is worth more as it stands (it knows the whole belt); without it the
+            // lines' worths are added up. The tables are 32-bit, so equal is within a millionth, as above.
+            const accept = (cand, _lines, more) => { if (cand.length !== lines.length) return false; const was = valueOf(lines), now = valueOf(cand), eq = 1e-6 * Math.max(Math.abs(was), 1e-12);
+                return now > was + eq || (now >= was - eq && (typeof more === "boolean" ? more : sum(cand) > sum(lines) + 1e-13)); };
             if (!pick) return { ...base, act: "stop", why: "worth", accept };
             const out = { ...base, act: ACTS[pick.act], coins: cost(pick.act), accept };
             if (pick.act === 3) out.focus = (m.kernel.focusSets[pick.extra] || []).slice();
