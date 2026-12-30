@@ -716,5 +716,8 @@
  "No orb prices to work a plan out with: use Send to game on the simulator once more.": "플랜 계산에 쓸 오브 가격이 없습니다. 시뮬레이터에서 게임으로 보내기를 한 번 더 사용하세요.",
  "Coins to spend on this talisman (for example 1.5B or 800M)": "이 탈리스만에 쓸 코인 (예: 1.5B 또는 800M)",
  "On average this plan ends at {p} of the best talisman and spends {coins}.": "이 플랜은 평균적으로 최고 탈리스만의 {p}에 도달하고 {coins}을 씁니다.",
- "Best for this talisman": "이 탈리스만의 최선"
+ "Best for this talisman": "이 탈리스만의 최선",
+ "Import weights": "가중치 가져오기",
+ "Load a weights file saved from the simulator's Talisman Stat Weighting": "시뮬레이터의 탈리스만 스탯 가중치에서 저장한 가중치 파일을 불러옵니다",
+ "This is not a weights file from the Metz Combat Simulator.": "Metz Combat Simulator의 가중치 파일이 아닙니다."
 }

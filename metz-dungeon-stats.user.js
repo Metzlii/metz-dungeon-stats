@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.92
+// @version      0.2.93
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.92";
+    const VERSION = "0.2.93";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-29.5";
+    const BUILD = "2026-12-29.6";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -150,6 +150,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     await tx(db, "sets", "readwrite", s => s.delete(old.id)); } };
             return {
                 onSet: f => { onSet = f; },
+                // The kernel file from an imported weights file, kept as the simulator's own send is.
+                keepKernel: k => (k && k.v && k.data ? gmSet(KERNEL, { v: String(k.v), d: String(k.data), at: Date.now() }) : Promise.resolve()),
                 // The kernel file the simulator sent with the weights; else the one that came with the newest sent set.
                 engine: async () => { const k = await gmGet(KERNEL); if (k && k.d) return unpack(k.d);
                     const db = await open(); try { const all = ((await tx(db, "sets", "readonly", s => s.getAll())) || []).filter(x => x.have.length === x.n).sort((a, b) => b.at - a.at);
@@ -4369,6 +4371,17 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         };
         // Clearing the advice in the game (operator, 2026-11-26): the plan alone, or everything until the next Send to game.
         // cls: the game's own button classes in the talisman window (they look like Appearance), ours elsewhere.
+        // Import weights (operator, 2026-12-29: "an import weights button in game ... someone can import weights someone
+        // else generated for them"): a file saved from the simulator's Talisman Stat Weighting, with or without weights held.
+        const importButton = (cls = "mtal-btn") => (typeof host.importWeights !== "function" ? "" : ` <button type="button" class="${cls}" data-mtal-import="1" title="${esc(t("Load a weights file saved from the simulator's Talisman Stat Weighting"))}">${esc(t("Import weights"))}</button>`);
+        const pickFile = () => { const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json"; inp.style.display = "none";
+            inp.addEventListener("change", () => { const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
+                f.text().then(text => { let file = null; try { file = JSON.parse(text); } catch (_e) { file = null; }
+                    const a = file && file.schema === "metz-talisman-weights-file/1" ? file.advice : null;
+                    if (!a || a.schema !== "metz-talisman-advice/1" || !a.weights || typeof a.weights !== "object") { window.alert(t("This is not a weights file from the Metz Combat Simulator.")); return; }
+                    return host.importWeights({ advice: { ...a, plan: null, at: new Date().toISOString() }, kernel: file.kernel && file.kernel.v && file.kernel.data ? file.kernel : null });
+                }).catch(error => { if (host.log) host.log("talisman weights import", error); }); });
+            (document.body || document.documentElement).appendChild(inp); inp.click(); };
         const clearButtons = (withPlan, cls = "mtal-btn") => (typeof host.clear !== "function" || !pkg ? "" : " "
             + (withPlan && pkg.plan ? `<button type="button" class="${cls}" data-mtal-clear="plan" title="${esc(t("Stop showing this crafting plan in the game; the weights stay"))}">${esc(t("Clear plan"))}</button>` : "")
             + `<button type="button" class="${cls}" data-mtal-weights="1" title="${esc(t("Every modifier's worth at each grade on these weights"))}">${esc(t("View weights"))}</button>`
@@ -4383,8 +4396,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // 2026-12-29: "an image of what the 'best' talisman ... is"; "a tooltip in the game's style"; "Above the green box
         // is probably a good place for it").
         const bestCard = dm => { const lines = (dm.m.bestLines || []), top = (pkg.info && pkg.info.maxGrade) || 6;
-            return !lines.length ? "" : `<div class="mtal-tip"><b>${esc(t("Best for this talisman"))}</b>`
-                + lines.map(h => `<span class="mtal-tip-row"><span class="${dm.m.special && dm.m.special.has(h) ? "mtal-tip-special" : ""}">${esc(t(nameOf(h)))}</span> <span class="mtal-g6">[G${top}]</span></span>`).join("") + `</div>`; };
+            return !lines.length ? "" : `<div class="mtal-best"><b>${esc(t("Best for this talisman"))}</b>`
+                + lines.map(h => `<span class="mtal-best-row"><span class="${dm.m.special && dm.m.special.has(h) ? "mtal-best-special" : ""}">${esc(t(nameOf(h)))}</span> <span class="mtal-g6">[G${top}]</span></span>`).join("") + `</div>`; };
         const canSolve = () => !!(pkg && host.solver && typeof host.solver.solve === "function");
         const solveButton = (tl, step) => (!canSolve() || host.solver.working(tl.id) ? "" : `<button type="button" class="mtal-btn" data-mtal-plan="solve" data-tid="${esc(tl.id)}" data-left="${esc(step && step.solver && step.solver.set ? coinsText(step.solver.left) : "")}"${host.solver.busy() || !orbPrices() ? " disabled" : ""} title="${esc(t("Work out the best use of a coin budget on this talisman, here in the game"))}">${esc(t("Work out a plan here"))}</button>`);
         const solveLine = tl => { if (!canSolve()) return "";
@@ -4444,7 +4457,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         }
         let clicks = false;
         const listenClicks = () => {
-            if (clicks || (typeof host.clear !== "function" && typeof host.toSite !== "function")) return;
+            if (clicks || (typeof host.clear !== "function" && typeof host.toSite !== "function" && typeof host.importWeights !== "function")) return;
             clicks = true;
             document.addEventListener("click", e => {
                 // With both scripts installed the panel's buttons are the leading script's: the other one answering too
@@ -4464,6 +4477,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     if (tl) { try { host.toSite(tl); sentAt.set(modal, Date.now()); setTimeout(draw, 4100); draw(); } catch (error) { if (host.log) host.log("talisman to simulator", error); } }
                     return;
                 }
+                const ib = e.target && e.target.closest && e.target.closest("button[data-mtal-import]");
+                if (ib && typeof host.importWeights === "function") { e.preventDefault(); e.stopPropagation(); pickFile(); return; }
                 const wb = e.target && e.target.closest && e.target.closest("button[data-mtal-weights]");
                 if (wb) { e.preventDefault(); e.stopPropagation(); showWeights = !showWeights; drawWeights(); return; }
                 const pb = e.target && e.target.closest && e.target.closest("button[data-mtal-plan]");
@@ -4572,7 +4587,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const head = modal.querySelector(":scope > header");
             // Our buttons: a second row beside the icon, under the title and Appearance, the two rows lined up with the icon's
             // top and bottom (operator, 2026-11-26), in Appearance's own button look.
-            const meta = (pkg && typeof host.clear === "function") || typeof host.toSite === "function"
+            const meta = (pkg && typeof host.clear === "function") || typeof host.toSite === "function" || typeof host.importWeights === "function"
                 ? (head ? [...head.querySelectorAll(":scope > button, :scope > * > button")].find(b => !b.closest(".mtal-meta") && b.textContent.trim()) || null : null) : null;
             const tl = current.length ? findTalisman(current, pending) : null;
             modalTalisman.set(modal, tl);
@@ -4593,7 +4608,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 }
                 const native = String(meta.className || "").split(/\s+/).filter(c => c && !/^mtal-|selected|active|disabled/i.test(c)).join(" ") || "mtal-btn";
                 const bh = (tl && typeof host.toSite === "function" ? `<button type="button" class="${native}" data-mtal-site="1" title="${esc(t("Send this talisman to the simulator's Talisman Crafting, to find the best way on from it"))}">${esc(sentAt.get(modal) && Date.now() - sentAt.get(modal) < 4000 ? t("Sent") : t("Send to simulator"))}</button>` : "")
-                    + clearButtons(true, native);
+                    + clearButtons(true, native) + importButton(native);
                 if (lastHtml.get(row) !== bh) { row.innerHTML = bh; lastHtml.set(row, bh); }
             }
             const mm = tl ? model(tl.id) : null;
@@ -4775,11 +4790,15 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             + ` &nbsp; ${esc(t("Grades:"))} <span class="mtal-g3">G3</span> <span class="mtal-g4">G4</span> <span class="mtal-g5">G5</span> <span class="mtal-g6">G6</span></div>`;
         let ranks = null, ranksFor = null, ranksView = null;
         function rankOf(mm, hrid) {
-            if (ranksFor !== pkg || ranksView !== viewKey()) {
-                const list = (pkg.modifiers || []).map(m => ({ h: m.hrid, v: mm.m.line(m.hrid, 6) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
-                ranks = { n: list.length, of: new Map(list.map((x, i) => [x.h, i + 1])) }; ranksFor = pkg; ranksView = viewKey();
-            }
-            return { r: ranks.of.get(hrid) || 0, n: ranks.n };
+            // Ranked on this talisman's own model: a special is worth nothing on a talisman it is not measured with, so one
+            // talisman's ranks drawn on another showed its Echo as worth nothing (operator, 2026-12-29: "they are very muted
+            // and look like a trash mod").
+            if (ranksFor !== pkg || ranksView !== viewKey()) { ranks = new Map(); ranksFor = pkg; ranksView = viewKey(); }
+            const sig = (pkg.modifiers || []).map(m => mm.m.line(m.hrid, 6)).join();
+            let own = ranks.get(sig);
+            if (!own) { const list = (pkg.modifiers || []).map(m => ({ h: m.hrid, v: mm.m.line(m.hrid, 6) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+                own = { n: list.length, of: new Map(list.map((x, i) => [x.h, i + 1])) }; if (ranks.size > 40) ranks.clear(); ranks.set(sig, own); }
+            return { r: own.of.get(hrid) || 0, n: own.n };
         }
         const Q_CLASSES = ["mtal-q-top", "mtal-q-good", "mtal-q-none"], G_CLASSES = ["mtal-g1", "mtal-g3", "mtal-g4", "mtal-g5", "mtal-g6"];
         function mark(row, v, best, line, mm) {
@@ -4819,15 +4838,15 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const worn = [...talismans.values()].filter(tl => isCombat(tl) && Number(tl.slotIndex) > 0);
             let box = section.querySelector(":scope > .mtal-tab");
             const mm = model(null);
-            if (!mm) { if (box) box.remove(); return; }
-            // Nothing equipped: nothing to say (operator, 2026-11-26: the line only added noise to the tab).
-            if (!worn.length) { if (box) box.remove(); return; }
+            // Nothing equipped: nothing to say (operator, 2026-11-26: the line only added noise to the tab). Import weights
+            // still shows, so a player with no weights yet can start here.
             let html;
-            {
+            if (!mm || !worn.length) { html = importButton().trim(); if (!html) { if (box) box.remove(); return; } }
+            else {
                 // Each equipped talisman against the others (a special counts once), the weakest named.
                 const rated = worn.map(tl => { const own = model(tl.id); return { tl, v: own.m.value(linesOf(tl)), s: own.m.share(linesOf(tl)) }; }).sort((a, b) => a.v - b.v);
                 const total = rated.reduce((s, r) => s + r.v, 0);
-                html = `${esc(t("Equipped combat talismans: {v} {u}", { v: fmt(total), u: t(unit()) }))} · ${esc(t("weakest: slot {n}, {p} of the best", { n: rated[0].tl.slotIndex, p: pct(rated[0].s) }))}${clearButtons(false)}`;
+                html = `${esc(t("Equipped combat talismans: {v} {u}", { v: fmt(total), u: t(unit()) }))} · ${esc(t("weakest: slot {n}, {p} of the best", { n: rated[0].tl.slotIndex, p: pct(rated[0].s) }))}${clearButtons(false)}${importButton()}`;
             }
             if (!box) { box = document.createElement("div"); box.className = "mtal-tab"; section.appendChild(box); }
             if (lastHtml.get(box) !== html) { box.innerHTML = html; lastHtml.set(box, html); }
@@ -4889,8 +4908,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // The game's reroll box keeps empty space below the orb picker (121 px for a 60 px picker, operator's capture
         // 2026-11-26); it shrinks to what it holds.
         const CSS = ".mtal-dock{position:fixed;z-index:1400;width:360px;box-sizing:border-box;margin:0!important;background:#1d2b2a!important;color:#e6eff3;box-shadow:0 10px 30px rgba(0,0,0,.55);font-family:Inter,system-ui,sans-serif}"
-            + ".mtal-tip{display:block;margin:0 0 6px;padding:8px 10px;border-radius:6px;border:1px solid #98a7e9;background:#131419;color:#e7e7e7;font-size:12.5px;line-height:1.5;font-weight:400;box-shadow:0 4px 14px rgba(0,0,0,.6)}"
-            + ".mtal-dock .mtal-tip{position:absolute;left:-1px;right:-1px;bottom:calc(100% + 6px);margin:0}.mtal-tip b{display:block;margin-bottom:3px;color:#98a7e9}.mtal-tip-row{display:flex;justify-content:space-between;gap:14px}.mtal-tip-special{color:#f0c36d}"
+            + ".mtal-best{display:block;margin:0 0 6px;padding:8px 10px;border-radius:6px;border:1px solid #98a7e9;background:#131419;color:#e7e7e7;font-size:12.5px;line-height:1.5;font-weight:400;box-shadow:0 4px 14px rgba(0,0,0,.6)}"
+            + ".mtal-dock .mtal-best{position:absolute;left:-1px;right:-1px;bottom:calc(100% + 6px);margin:0}.mtal-best b{display:block;margin-bottom:3px;color:#98a7e9}.mtal-best-row{display:flex;justify-content:space-between;gap:14px}.mtal-best-special{color:#f0c36d}"
             + ".mtal-bar{height:4px;margin-top:3px;border-radius:2px;background:rgba(255,255,255,.14);overflow:hidden}.mtal-bar i{display:block;height:100%;background:#8fe3b5}.mtal-btn[disabled]{opacity:.45;cursor:default}"
             + ".mtal-view{margin-top:6px;font-size:11.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.mtal-view .mtal-btn{margin-left:0}.mtal-btn.mtal-on{border-color:#8fe3b5;color:#8fe3b5}"
             + "label.mtal-untick{outline:2px solid #e26d6d!important;outline-offset:1px}"
@@ -4943,7 +4962,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             drawWeights();
             const on = !!pkg;
             if (!document.getElementById("mtal-css")) { const st = document.createElement("style"); st.id = "mtal-css"; st.textContent = CSS; (document.head || document.documentElement).appendChild(st); }
-            if (!on) { for (const el of document.querySelectorAll(".mtal-panel,.mtal-line,.mtal-tip,.mtal-tab,.mtal-icon")) el.remove(); for (const el of document.querySelectorAll(".mtal-pick")) el.classList.remove("mtal-pick"); for (const c of [...Q_CLASSES, ...G_CLASSES]) for (const el of document.querySelectorAll("." + c)) el.classList.remove(c); for (const el of document.querySelectorAll(".mtal-head")) el.remove(); for (const el of document.querySelectorAll(".mtal-untick")) el.classList.remove("mtal-untick"); for (const [m, d] of docks) { d.remove(); docks.delete(m); } if (typeof host.toSite === "function") { try { for (const modal of document.querySelectorAll('[class*="TalismanModal_talismanModal"]')) drawModal(modal); } catch (error) { if (host.log) host.log("talisman advisor", error); } } return; }
+            if (!on) { for (const el of document.querySelectorAll(".mtal-panel,.mtal-line,.mtal-tip,.mtal-icon" + (host.full && typeof host.importWeights === "function" ? "" : ",.mtal-tab"))) el.remove(); for (const el of document.querySelectorAll(".mtal-pick")) el.classList.remove("mtal-pick"); for (const c of [...Q_CLASSES, ...G_CLASSES]) for (const el of document.querySelectorAll("." + c)) el.classList.remove(c); for (const el of document.querySelectorAll(".mtal-head")) el.remove(); for (const el of document.querySelectorAll(".mtal-untick")) el.classList.remove("mtal-untick"); for (const [m, d] of docks) { d.remove(); docks.delete(m); } if (typeof host.toSite === "function" || typeof host.importWeights === "function") { try { for (const modal of document.querySelectorAll('[class*="TalismanModal_talismanModal"]')) drawModal(modal);
+                    if (host.full && typeof host.importWeights === "function") for (const sec of document.querySelectorAll('[class*="TalismansPanel_slotsSection"]')) drawTab(sec); } catch (error) { if (host.log) host.log("talisman advisor", error); } } return; }
             try {
                 for (const modal of document.querySelectorAll('[class*="TalismanModal_talismanModal"]')) drawModal(modal);
                 if (host.full) {
@@ -4961,6 +4981,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     let talismanStatus = () => null, talismanClear = () => null;
     const talismans = (() => {
         const advisor = talismanAdvisor({ t, full: true, yield: () => false, log: warn, clear: kind => clear(kind),
+            // Import weights: a file saved from the simulator, kept as a package the simulator sent is, with its solver file.
+            importWeights: ({ advice, kernel }) => Promise.resolve(kernel ? talismanTables.keepKernel(kernel) : null).catch(error => warn("talisman kernel", error)).then(() => { gmSet(TALISMAN_GM_KEY, advice); use(advice, "own"); }),
             // Send to simulator: the talisman as the game's messages have it, for the simulator's Talisman Crafting.
             spent: tl => talismanSpendText(tl),
             solver: talismanSolver,

@@ -716,5 +716,8 @@
  "No orb prices to work a plan out with: use Send to game on the simulator once more.": "プランの計算に使うオーブの価格がありません。シミュレーターで「ゲームに送信」をもう一度使ってください。",
  "Coins to spend on this talisman (for example 1.5B or 800M)": "このタリスマンに使うコイン（例: 1.5B、800M）",
  "On average this plan ends at {p} of the best talisman and spends {coins}.": "このプランは平均で最良のタリスマンの {p} に達し、{coins} を使います。",
- "Best for this talisman": "このタリスマンの最良"
+ "Best for this talisman": "このタリスマンの最良",
+ "Import weights": "重みをインポート",
+ "Load a weights file saved from the simulator's Talisman Stat Weighting": "シミュレーターのタリスマンステータス重み付けで保存した重みファイルを読み込みます",
+ "This is not a weights file from the Metz Combat Simulator.": "これは Metz Combat Simulator の重みファイルではありません。"
 }

@@ -716,5 +716,8 @@
  "No orb prices to work a plan out with: use Send to game on the simulator once more.": "No hay precios de orbes para calcular un plan: usa Enviar al juego en el simulador una vez más.",
  "Coins to spend on this talisman (for example 1.5B or 800M)": "Monedas a gastar en este talismán (por ejemplo 1.5B u 800M)",
  "On average this plan ends at {p} of the best talisman and spends {coins}.": "De media este plan termina en {p} del mejor talismán y gasta {coins}.",
- "Best for this talisman": "Lo mejor para este talismán"
+ "Best for this talisman": "Lo mejor para este talismán",
+ "Import weights": "Importar pesos",
+ "Load a weights file saved from the simulator's Talisman Stat Weighting": "Carga un archivo de pesos guardado desde la Ponderación de estadísticas de talismán del simulador",
+ "This is not a weights file from the Metz Combat Simulator.": "Este no es un archivo de pesos del Metz Combat Simulator."
 }
