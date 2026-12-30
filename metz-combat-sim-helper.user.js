@@ -5094,6 +5094,42 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const TALISMAN_GAME_ITEMS = { reforging: "/items/reforging_orb", reshaping: "/items/reshaping_orb", mutation: "/items/mutation_orb", focus: "/items/focus_orb", attunement: "/items/attunement_orb",
         exchange: "/items/exchange_orb", binding: "/items/binding_orb", basicCore: "/items/basic_talisman_core", advancedCore: "/items/advanced_talisman_core", expertCore: "/items/expert_talisman_core" };
     const TALISMAN_GAME_PRICES = ["reforging", "reshaping", "mutation", "focus", "attunement", "exchange", "binding", "expertCore"];
+    // What an orb or core costs, by the simulator's own rule (operator, 2026-12-30: "The site and game are giving different
+    // steps with the same budget, weights and 1% margin"): the lower of its ask and what crafting it costs, the materials
+    // at their asks with artisan tea. `ask` gives this script's own market prices. An item priced by hand on the simulator,
+    // or a simulator set to another price than the ask (`sent.orbPricing`), keeps the price that was sent.
+    // [seconds, made from, materials]; the simulator's tests hold it to the game's recipes.
+    const TALISMAN_RECIPES = {
+        basic_talisman_core: [60, null, { eternal_cheese: 200, ancient_lumber: 200 }],
+        advanced_talisman_core: [60, "basic_talisman_core", { elder_eye: 10, eternal_cheese: 300, ancient_lumber: 300 }],
+        expert_talisman_core: [60, "advanced_talisman_core", { dracos_eye: 10, eternal_cheese: 400, ancient_lumber: 400 }],
+        reforging_orb: [60, "reshaping_orb", { creation_rune: 4, change_rune: 4, destruction_rune: 4, star_fragment: 100 }],
+        reshaping_orb: [30, null, { ancient_lumber: 100, dragon_leather: 100, ethereal_fabric: 100 }],
+        mutation_orb: [60, "reshaping_orb", { change_rune: 15, destruction_rune: 15, power_rune: 15, chaos_rune: 8, dragon_scale: 500 }],
+        focus_orb: [60, "reshaping_orb", { creation_rune: 5, destruction_rune: 5, power_rune: 10, pearl: 80, amber: 80, garnet: 80, jade: 80, amethyst: 80, moonstone: 80 }],
+        attunement_orb: [60, "reshaping_orb", { creation_rune: 20, chaos_rune: 15, purity_rune: 10, balance_rune: 10, infinity_rune: 3, mirror_of_protection: 6 }],
+        exchange_orb: [60, "reshaping_orb", { change_rune: 20, power_rune: 20, chaos_rune: 10, purity_rune: 5, sunstone: 100 }],
+        binding_orb: [60, "reshaping_orb", { power_rune: 50, chaos_rune: 20, purity_rune: 20, balance_rune: 20, infinity_rune: 15, philosophers_stone: 1 }],
+    };
+    const POUCH_BONUS = [0, 1, 2.1, 3.3, 4.6, 6, 7.5, 9.1, 10.8, 12.6, 14.5, 16.7, 19.2, 22, 25.1, 28.5, 32.2, 36.2, 40.5, 45.1, 50];
+    function talismanGamePrices(ask, sent) {
+        const was = (sent && sent.orbPrices) || {}, how = (sent && sent.orbPricing) || {}, own = Array.isArray(how.own) ? how.own : [], out = {};
+        const lv = how.pouchLevel, dc = lv == null || lv === "" || !(Number(lv) >= 0) ? 0 : 0.1 + 0.002 * POUCH_BONUS[Math.min(20, Math.floor(Number(lv)))];
+        const price = name => { const a = Number(ask("/items/" + name)); return a > 0 ? a : null; }, tea = price("artisan_tea");
+        const craft = name => {
+            const r = TALISMAN_RECIPES[name]; if (!r || tea == null) return null;
+            let coins = tea * r[0] / 300;
+            for (const [item, q] of Object.entries(r[2])) { const a = price(item); if (a == null) return null; coins += a * q * (1 - 0.1 * (1 + dc)); }
+            if (r[1]) { const base = lower(r[1]); if (base == null) return null; coins += base; }
+            return coins;
+        };
+        const lower = name => { const a = price(name), c = craft(name); return a == null ? c : c == null ? a : Math.min(a, c); };
+        for (const [key, item] of Object.entries(TALISMAN_GAME_ITEMS)) {
+            const kept = own.includes(key) || (how.basis && how.basis !== "ask"), now = kept && was[key] != null ? null : lower(item.slice(7));
+            out[key] = now != null ? now : was[key] != null ? was[key] : null;
+        }
+        return out;
+    }
     // An owned orb is worth what selling it would bring: its price less the market's 4% (operator, 2026-12-30).
     const TALISMAN_OWN_KEEP = 0.96;
     function talismanGameInput({ mods, model, start, budget, prices, seed = 1, tries = 1000, rules = {}, perPoint = 0, owned = {} }) {
