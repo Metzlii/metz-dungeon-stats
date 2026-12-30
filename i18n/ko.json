@@ -676,7 +676,6 @@
  "{n} seen in the marketplace since": "이후 마켓에서 확인 {n}개",
  "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "가격 피드가 만들어진 뒤 게임 마켓에서 본 가격은 더 새로운 피드가 올 때까지 피드 가격 대신 사용됩니다.",
  "Next price ({i} of {n}): {item}": "다음 가격 ({i}/{n}): {item}",
- "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "이 아이템 하나를 게임 마켓에서 열고, 게임이 보여 주는 가격을 피드 가격 대신 사용합니다. 클릭 한 번에 아이템 하나, 코인이 많은 순서입니다. 아무것도 사거나 팔지 않습니다. Shift+클릭으로 아이템을 건너뜁니다.",
  "View weights": "가중치 보기",
  "Every modifier's worth at each grade on these weights": "이 가중치에서 각 수식어의 등급별 가치",
  "avg {a}": "평균 {a}",
@@ -733,5 +732,12 @@
  "Prices": "가격",
  "Show the Next price button": "다음 가격 버튼 표시",
  "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "선택 사항입니다. 가격 피드는 매시간 자동으로 갱신됩니다. 이 기능은 초 단위로 정확한 가격이 필요할 때 씁니다.",
- "It can be turned off in Settings.": "설정에서 끌 수 있습니다."
+ "It can be turned off in Settings.": "설정에서 끌 수 있습니다.",
+ "It comes up in the game after you press Get live prices on the simulator.": "시뮬레이터에서 실시간 가격 가져오기를 누르면 게임에 나타납니다.",
+ "Opens this one item in the game's marketplace, and the simulator uses the price the game shows. Nothing is bought or sold.": "이 아이템 하나만 게임 시장에서 열고, 시뮬레이터가 게임에 표시된 가격을 사용합니다. 사고파는 것은 없습니다.",
+ "Skip": "건너뛰기",
+ "Leave this item at the price feed's price and move on": "이 아이템은 피드 가격으로 두고 넘어가기",
+ "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "가격 {n}개 중 {done}개 확인, {skipped}개 건너뜀. 시뮬레이터는 자동으로 업데이트됩니다.",
+ "All {n} prices seen. The simulator updates by itself.": "가격 {n}개를 모두 확인했습니다. 시뮬레이터는 자동으로 업데이트됩니다.",
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "완전히 닫습니다. 이미 확인한 가격은 유지되며, 시뮬레이터에서 실시간 가격 가져오기를 눌러야만 다시 나타납니다."
 }

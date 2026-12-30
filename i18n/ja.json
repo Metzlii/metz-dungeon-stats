@@ -676,7 +676,6 @@
  "{n} seen in the marketplace since": "その後マーケットで確認 {n} 件",
  "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "価格フィードの作成後にゲームのマーケットで見た価格は、より新しいフィードが届くまでフィードの価格の代わりに使われます。",
  "Next price ({i} of {n}): {item}": "次の価格（{i}/{n}）：{item}",
- "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "このアイテム 1 つをゲームのマーケットで開き、ゲームが表示する価格をフィードの価格の代わりに使います。1 クリックで 1 アイテム、コインの多い順です。売買は一切行いません。Shift+クリックでそのアイテムを飛ばします。",
  "View weights": "重みを見る",
  "Every modifier's worth at each grade on these weights": "この重みでの各モディファイアのグレードごとの価値",
  "avg {a}": "平均 {a}",
@@ -733,5 +732,12 @@
  "Prices": "価格",
  "Show the Next price button": "「次の価格」ボタンを表示する",
  "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "任意です。価格フィードは 1 時間ごとに自動で更新されます。これは秒単位で正確な価格が欲しいとき用です。",
- "It can be turned off in Settings.": "「設定」でオフにできます。"
+ "It can be turned off in Settings.": "「設定」でオフにできます。",
+ "It comes up in the game after you press Get live prices on the simulator.": "シミュレーターで ライブ価格を取得 を押すと、ゲーム内に表示されます。",
+ "Opens this one item in the game's marketplace, and the simulator uses the price the game shows. Nothing is bought or sold.": "このアイテムだけをゲームのマーケットで開き、表示された価格をシミュレーターが使います。売買は行いません。",
+ "Skip": "スキップ",
+ "Leave this item at the price feed's price and move on": "このアイテムは配信価格のままにして次へ進む",
+ "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "{n} 件中 {done} 件の価格を確認、{skipped} 件をスキップ。シミュレーターは自動で更新されます。",
+ "All {n} prices seen. The simulator updates by itself.": "{n} 件すべての価格を確認しました。シミュレーターは自動で更新されます。",
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "これを完全に閉じます。確認済みの価格は残り、シミュレーターで ライブ価格を取得 を押したときだけ戻ります。"
 }

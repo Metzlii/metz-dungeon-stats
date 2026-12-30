@@ -676,7 +676,6 @@
  "{n} seen in the marketplace since": "С тех пор увидено на рынке: {n}",
  "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "Цена, которую вы увидели на рынке игры после создания ленты цен, используется вместо цены из ленты, пока не придёт более новая лента.",
  "Next price ({i} of {n}): {item}": "Следующая цена ({i} из {n}): {item}",
- "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Открывает один этот предмет на рынке игры, и его цена, как её показывает игра, используется вместо цены из ленты. Один клик — один предмет, сначала самые дорогие; ничего не покупается и не продаётся. Shift+клик пропускает предмет.",
  "View weights": "Показать веса",
  "Every modifier's worth at each grade on these weights": "Ценность каждого модификатора на каждом грейде по этим весам",
  "avg {a}": "ср. {a}",
@@ -733,5 +732,12 @@
  "Prices": "Цены",
  "Show the Next price button": "Показывать кнопку «Следующая цена»",
  "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "Необязательно: лента цен сама обновляется каждый час. Это нужно для цен с точностью до секунды.",
- "It can be turned off in Settings.": "Можно отключить на вкладке «Настройки»."
+ "It can be turned off in Settings.": "Можно отключить на вкладке «Настройки».",
+ "It comes up in the game after you press Get live prices on the simulator.": "Появляется в игре после нажатия Получить живые цены в симуляторе.",
+ "Opens this one item in the game's marketplace, and the simulator uses the price the game shows. Nothing is bought or sold.": "Открывает только этот предмет на рынке игры, и симулятор использует показанную цену. Ничего не покупается и не продаётся.",
+ "Skip": "Пропустить",
+ "Leave this item at the price feed's price and move on": "Оставить для этого предмета цену из ленты и идти дальше",
+ "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "Просмотрено цен: {done} из {n}, пропущено: {skipped}. Симулятор обновится сам.",
+ "All {n} prices seen. The simulator updates by itself.": "Просмотрены все цены: {n}. Симулятор обновится сам.",
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "Убрать насовсем. Уже просмотренные цены сохраняются, и вернётся это только после нажатия Получить живые цены в симуляторе."
 }

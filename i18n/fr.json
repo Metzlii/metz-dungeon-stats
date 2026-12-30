@@ -676,7 +676,6 @@
  "{n} seen in the marketplace since": "{n} vus au marché depuis",
  "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "Un prix que vous avez vu au marché du jeu après la création du flux de prix est utilisé à la place de celui du flux, jusqu'à l'arrivée d'un flux plus récent.",
  "Next price ({i} of {n}): {item}": "Prix suivant ({i} sur {n}) : {item}",
- "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "Ouvre cet unique objet dans le marché du jeu, et son prix tel que le jeu l'affiche est utilisé à la place de celui du flux. Chaque clic ouvre un objet, les plus grosses sommes d'abord ; rien n'est acheté ni vendu. Maj+clic passe un objet.",
  "View weights": "Voir les poids",
  "Every modifier's worth at each grade on these weights": "La valeur de chaque modificateur à chaque grade avec ces poids",
  "avg {a}": "moy. {a}",
@@ -733,5 +732,12 @@
  "Prices": "Prix",
  "Show the Next price button": "Afficher le bouton Prix suivant",
  "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "Facultatif : le flux de prix se met à jour tout seul toutes les heures. Ceci sert à avoir des prix exacts à la seconde.",
- "It can be turned off in Settings.": "Désactivable dans Paramètres."
+ "It can be turned off in Settings.": "Désactivable dans Paramètres.",
+ "It comes up in the game after you press Get live prices on the simulator.": "Il apparaît en jeu après un clic sur Obtenir les prix en direct dans le simulateur.",
+ "Opens this one item in the game's marketplace, and the simulator uses the price the game shows. Nothing is bought or sold.": "Ouvre ce seul objet sur le marché du jeu, et le simulateur utilise le prix affiché. Rien n'est acheté ni vendu.",
+ "Skip": "Passer",
+ "Leave this item at the price feed's price and move on": "Laisser cet objet au prix du flux et continuer",
+ "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "{done} prix vus sur {n}, {skipped} passés. Le simulateur se met à jour tout seul.",
+ "All {n} prices seen. The simulator updates by itself.": "Les {n} prix ont été vus. Le simulateur se met à jour tout seul.",
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "Retirer définitivement. Les prix déjà vus sont conservés, et il ne revient que si vous cliquez sur Obtenir les prix en direct dans le simulateur."
 }

@@ -46,7 +46,7 @@
     const VERSION = "0.2.105";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.5";
+    const BUILD = "2026-12-30.6";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -356,11 +356,165 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     }
     // END talismanTables carrier
     const talismanTablesCarry = talismanTablesCarrier({ gmGet, gmSet, prefix: "mds.talTables", log: (what, error) => console.warn(LOG, what, error) });
+    // <liveprice>
+    // LIVE PRICES (Star's idea; the rule Toolasha uses): when the player opens an item in the marketplace the game
+    // sends that item's order book. Its best ask and bid are kept with the time seen. Nothing is asked of the game for
+    // it. The same block is in Metz Combat Sim Helper and Metz Dungeon Stats; test/liveprice.test.mjs cuts it out.
+    // The best ask and best bid of each enhancement level in one order-book message: { item, levels: { "0": [ask, bid, at] } },
+    // a side with nothing listed as null. Level 0 is always there (an empty book is a fact too).
+    function bookTops(books, at) {
+        const item = books && books.itemHrid, list = books && books.orderBooks;
+        if (typeof item !== "string" || !Array.isArray(list)) return null;
+        const best = (orders, pick) => (Array.isArray(orders) ? orders : []).reduce((m, o) => { const p = Number(o && o.price); return p > 0 && (m == null || pick(p, m)) ? p : m; }, null);
+        const levels = {};
+        list.forEach((b, level) => {
+            const ask = best(b && b.asks, (p, m) => p < m), bid = best(b && b.bids, (p, m) => p > m);
+            if (level === 0 || ask != null || bid != null) levels[level] = [ask, bid, at];
+        });
+        return { item, levels };
+    }
+    // Two sets of seen prices as one: per item and level the later sighting, anything seen before `olderThan` dropped.
+    function mergeSeen(a, b, olderThan) {
+        const out = {};
+        for (const set of [a, b]) for (const item of Object.keys(set && typeof set === "object" ? set : {})) {
+            const levels = set[item]; if (!levels || typeof levels !== "object") continue;
+            for (const level of Object.keys(levels)) { const e = levels[level];
+                if (!Array.isArray(e) || !(Number(e[2]) >= (olderThan || 0))) continue;
+                if (!out[item] || !out[item][level] || out[item][level][2] < e[2]) (out[item] = out[item] || {})[level] = e; }
+        }
+        return out;
+    }
+    // Where the Next price button stands on a list of items: an item whose price was seen within `freshMs` is done,
+    // one the player skipped is passed over. { total, done, next: the first item still to open or null }.
+    function priceQueue(items, seen, now, skipped, freshMs) {
+        const list = (Array.isArray(items) ? items : []).filter(i => i && typeof i.itemHrid === "string");
+        const fresh = i => { const e = seen && seen[i.itemHrid] && seen[i.itemHrid]["0"]; return !!e && now - e[2] < freshMs; };
+        const left = list.filter(i => !fresh(i));
+        return { total: list.length, done: list.length - left.length, next: left.find(i => !(skipped && skipped.has(i.itemHrid))) || null, skipped: left.filter(i => skipped && skipped.has(i.itemHrid)).length };
+    }
+    // </liveprice>
+    // <nextprice>
+    // NEXT PRICE (operator, 2026-12-25; the same in both scripts since 2026-12-30: "this is basically a sim function").
+    // The simulator's Get live prices sends the items one run's profit rides on. The game page then offers Next price:
+    // ONE click opens ONE item in the game's marketplace, by the game's own navigation. Nothing is bought, sold or
+    // listed, and nothing loops. Every order book the game sends is kept for an hour and handed to the simulator's
+    // page, which uses a price while it is newer than the price feed. The same block is in Metz Combat Sim Helper and
+    // Metz Dungeon Stats; test/liveprice.test.mjs checks it. With both installed only Dungeon Stats draws the box.
+    //   host: { gmGet, gmSet, listKey, seenKey, from, lead, t, nameOf, open }
+    function nextPriceBox(host) {
+        const { gmGet, gmSet, t } = host, KEEP_MS = 3600e3, FRESH_MS = 20 * 60e3;
+        // Only the live game the simulator prices from: the test server and the Chinese server have markets of their own.
+        const OTHER_MARKET = !/^(www\.)?milkywayidle\.com$/.test(location.hostname);
+        // Both scripts read and write these two, so off is off and put away is put away in both.
+        const ON_KEY = "mwi.partyExport.nextPrice", PUT_AWAY_KEY = "mwi.partyExport.priceListPutAway", LEAD_ATTR = "data-mds-liveprice";
+        let seen = {}, list = null, box = null, saveTimer = null, placeTimer = null, finished = 0, closedAt = 0;
+        const skipped = new Set();
+        const isOn = () => { try { return localStorage.getItem(ON_KEY) !== "off"; } catch (_e) { return true; } };
+        const setOn = (on) => { try { localStorage.setItem(ON_KEY, on ? "on" : "off"); } catch (_e) { return false; } render(); return true; };
+        // A list put away with the x, or gone through once, stays away over a refresh until the simulator sends a new one.
+        const putAway = () => { try { return Math.max(closedAt, Number(localStorage.getItem(PUT_AWAY_KEY)) || 0); } catch (_e) { return closedAt; } };
+        const keepAway = (at) => { try { localStorage.setItem(PUT_AWAY_KEY, String(at)); } catch (_e) { /* this page only */ } };
+        // A list with no items and `clear` takes the old one away: the simulator went on to another zone.
+        const isClear = (p) => !!p && p.schema === "metz-price-list/1" && p.clear === true && Array.isArray(p.items) && p.items.length === 0;
+        const validList = (p) => !!p && p.schema === "metz-price-list/1" && Array.isArray(p.items) && p.items.length > 0 && p.items.length <= 200 && p.items.every(i => i && typeof i.itemHrid === "string" && /^\/items\/[a-z0-9_]+$/.test(i.itemHrid));
+        const listen = (key, f) => { try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(key, () => { f(); }); } catch (_e) { /* not offered */ } };
+        // Several game tabs may each have seen prices: what is stored is read and joined first.
+        const save = () => { saveTimer = null;
+            gmGet(host.seenKey).then((stored) => { seen = mergeSeen(stored && stored.prices, seen, Date.now() - KEEP_MS); gmSet(host.seenKey, { schema: "metz-live-prices/1", from: host.from, at: Date.now(), prices: seen }); }, () => {}); };
+        function heard(books) {
+            if (OTHER_MARKET) return;
+            const tops = bookTops(books, Date.now()); if (!tops) return;
+            seen = mergeSeen(seen, { [tops.item]: tops.levels }, Date.now() - KEEP_MS);
+            if (!saveTimer) saveTimer = setTimeout(save, 500);
+            render();
+        }
+        // While the game's marketplace is open the box sits on the marketplace's own tab bar, at the right end under the
+        // window's X, so the player clicks straight down the list; otherwise at the top of the page. It is laid over the
+        // bar from the bar's position and never put inside the game's own markup.
+        const btnCss = "padding:4px 10px;border:1px solid rgba(255,255,255,.3);border-radius:4px;background:rgba(77,95,200,.95);color:#fff;font:600 12px/1.4 system-ui,sans-serif;cursor:pointer;white-space:nowrap";
+        const plainCss = btnCss.replace("rgba(77,95,200,.95)", "rgba(40,46,80,.96)");
+        const marketBar = () => { const p = document.querySelector('[class*="MarketplacePanel_marketplacePanel"]'), b = p && p.querySelector('[class*="TabsComponent_tabsContainer"]'), r = b && b.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; };
+        function place() {
+            if (!box) return;
+            const r = marketBar();
+            if (r) { box.style.top = `${Math.max(0, Math.round(r.top + (r.height - box.offsetHeight) / 2))}px`; box.style.right = `${Math.max(0, Math.round(window.innerWidth - r.right))}px`; box.style.left = "auto"; box.style.transform = "none"; }
+            else { box.style.top = "6px"; box.style.right = "auto"; box.style.left = "50%"; box.style.transform = "translateX(-50%)"; }
+        }
+        const makeButton = (text, title, css, click) => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.title = title; b.style.cssText = css; b.addEventListener("click", click); return b; };
+        function render() {
+            const at = list ? Number(list.at) : 0, led = !host.lead && Number(document.documentElement.getAttribute(LEAD_ATTR)) >= at;
+            const show = !OTHER_MARKET && isOn() && list && list.items.length > 0 && (at > putAway() || (finished === at && finished > closedAt)) && document.body && !led;
+            if (!show) { if (box) { box.remove(); box = null; } if (placeTimer) { clearInterval(placeTimer); placeTimer = null; } return; }
+            const q = priceQueue(list.items, seen, Date.now(), skipped, FRESH_MS);
+            // Gone through once: the note stays on this page, and the list does not start over as its prices get older.
+            if (!q.next && finished !== at) { finished = at; keepAway(finished); }
+            if (finished === at) { q.next = null; q.done = q.total - q.skipped; }
+            const name = q.next ? host.nameOf(q.next) : "", want = `${at}|${q.done}|${name}|${q.skipped}`;
+            if (box && box.dataset.for === want && box.isConnected) return;
+            if (box) box.remove();
+            box = document.createElement("div"); box.dataset.for = want; box.className = "metz-next-price"; box.setAttribute("translate", "no");
+            box.style.cssText = "position:fixed;z-index:99990;display:flex;gap:6px;align-items:center";
+            if (q.next) {
+                const item = q.next.itemHrid;
+                box.append(
+                    makeButton(t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: name }),
+                        `${list.label ? `${list.label}. ` : ""}${t("Optional: the price feed updates every hour on its own. This is for prices accurate to the second.")} ${t("Opens this one item in the game's marketplace, and the simulator uses the price the game shows. Nothing is bought or sold.")} ${t("It can be turned off in Settings.")}`,
+                        btnCss, () => { host.open(item); }),
+                    makeButton(t("Skip"), t("Leave this item at the price feed's price and move on"), plainCss, () => { skipped.add(item); render(); }));
+            } else {
+                const done = document.createElement("span"); done.style.cssText = plainCss.replace("cursor:pointer", "cursor:default");
+                done.textContent = q.skipped ? t("{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.", { done: q.done, n: q.total, skipped: q.skipped }) : t("All {n} prices seen. The simulator updates by itself.", { n: q.total });
+                box.appendChild(done);
+            }
+            box.appendChild(makeButton("×", t("Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator."), plainCss, () => { closedAt = at || Date.now(); keepAway(closedAt); render(); }));
+            document.body.appendChild(box);
+            place();
+            if (!placeTimer) placeTimer = setInterval(place, 250);
+        }
+        const readList = () => gmGet(host.listKey).then((p) => {
+            if ((validList(p) || isClear(p)) && (!list || p.at !== list.at)) { list = p; skipped.clear(); if (host.lead && !OTHER_MARKET) document.documentElement.setAttribute(LEAD_ATTR, String(p.at)); }
+            render(); }, () => {});
+        function startGame() {
+            if (OTHER_MARKET) return;
+            gmGet(host.seenKey).then((stored) => { seen = mergeSeen(stored && stored.prices, seen, Date.now() - KEEP_MS); render(); }, () => {});
+            readList(); listen(host.listKey, readList);
+            // The slow read is the fallback for a script manager without the listener; it also ages prices out of "seen".
+            setInterval(() => { if (!document.hidden) readList(); }, 10000);
+        }
+        function startSite() {
+            // The game's prices to the simulator's page, in #game-prices-to-site and the game-prices-to-site event (an
+            // event's detail may not cross the userscript sandbox): at once, and whenever a game tab sees more.
+            let told = 0;
+            const push = () => gmGet(host.seenKey).then((p) => {
+                if (!p || p.schema !== "metz-live-prices/1" || !(p.at > told) || !document.body) return; told = p.at;
+                let node = document.getElementById("game-prices-to-site");
+                if (!node) { node = document.createElement("script"); node.type = "application/json"; node.id = "game-prices-to-site"; document.body.appendChild(node); }
+                node.textContent = JSON.stringify(p); document.dispatchEvent(new CustomEvent("game-prices-to-site"));
+            }, () => {});
+            if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", push); else push();
+            listen(host.seenKey, push);
+            setInterval(() => { if (!document.hidden) push(); }, 3000);
+            // The other way: the page writes its list into #zone-price-list-to-game and fires the event.
+            document.addEventListener("zone-price-list-to-game", () => {
+                const node = document.getElementById("zone-price-list-to-game");
+                let p = null; try { p = JSON.parse((node && node.textContent) || "null"); } catch (_e) { p = null; }
+                if (!validList(p) && !isClear(p)) { if (node && !node.dataset.stored) node.dataset.stored = "error"; return; }
+                Promise.resolve(gmSet(host.listKey, { schema: p.schema, at: Number(p.at) || Date.now(), label: String(p.label || "").slice(0, 60), ...(isClear(p) ? { clear: true } : {}), items: p.items.map(i => ({ itemHrid: i.itemHrid, name: String(i.name || "").slice(0, 60) })) }))
+                    .then(() => { if (node) node.dataset.stored = "ok"; }, () => { if (node && !node.dataset.stored) node.dataset.stored = "error"; });
+            });
+        }
+        return { heard, startGame, startSite, isOn, setOn, redraw: () => render(), seen: () => seen, list: () => list };
+    }
+    // </nextprice>
+    // The simulator's Get live prices, the same as in Metz Combat Sim Helper. openMarket is set once the panel is built.
+    let openMarket = () => {};
+    const simPrices = nextPriceBox({ gmGet, gmSet, listKey: "mds.priceList", seenKey: "mds.livePrices", from: "mds", lead: true, open: h => openMarket(h), t: (s, v) => t(s, v), nameOf: i => (ref.items[i.itemHrid] || !i.name ? itemName(i.itemHrid) : i.name) });
     const TALISMAN_GM_KEY = "mds.talismanAdvice", GAME_TALISMAN_KEY = "mds.gameTalisman";
     // The simulator's Send to game: the page writes the package into #zone-talisman-to-game and fires the event; the
     // answer is an attribute on that node. Nothing else of this script runs on the simulator's page.
     if (location.hostname === "metzlii.github.io") {
         talismanTablesCarry.site();
+        simPrices.startSite();
         try { document.documentElement.dataset.mdsTalisman = VERSION; } catch (_e) { /* fine */ }
         document.addEventListener("zone-talisman-to-game", () => {
             const node = document.getElementById("zone-talisman-to-game");
@@ -736,8 +890,6 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         for (const [hrid, item] of Object.entries(data.itemDetailMap)) if (item.isOpenable && item.openKeyItemHrid && !ref.chestItems[hrid]) ref.chestItems[hrid] = { zone: null, key: item.openKeyItemHrid };
         Object.entries(ref.dungeons).sort((a, b) => a[1].sortIndex - b[1].sortIndex).forEach(([, dg], i) => { dg.index = i + 1; });
         ref.dungeonLoot = new Set(); for (const [chest, c] of Object.entries(ref.chestItems)) if (c.zone) for (const d of ((data.openableLootDropMap || {})[chest] || [])) if (d && d.itemHrid) ref.dungeonLoot.add(d.itemHrid);
-        // 0.2.83: what each openable holds, for the Next price list of the dungeon being run.
-        ref.opens = {}; for (const [hrid, drops] of Object.entries(data.openableLootDropMap || {})) ref.opens[hrid] = [...new Set((drops || []).map(d => d && d.itemHrid).filter(Boolean))];
         ref.realKeys = new Set([...Object.values(ref.dungeons).map(d => d.keyItem), ...Object.values(ref.chestItems).map(c => c.key)].filter(Boolean));
         // Token shop: shop items paid with exactly one kind of token (the site's chestValue.mjs rule, ZONE-12).
         ref.tokenShop = {};
@@ -954,54 +1106,17 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             .finally(() => { prices.fetching = null; });
         return prices.fetching;
     }
-    // <liveprice>
-    // LIVE PRICES (Star's idea; the rule Toolasha uses): when the player opens an item in the marketplace the game
-    // sends that item's order book. Its best ask and bid are kept with the time seen. Nothing is asked of the game for
-    // it. The same block is in Metz Combat Sim Helper and Metz Dungeon Stats; test/liveprice.test.mjs cuts it out.
-    // The best ask and best bid of each enhancement level in one order-book message: { item, levels: { "0": [ask, bid, at] } },
-    // a side with nothing listed as null. Level 0 is always there (an empty book is a fact too).
-    function bookTops(books, at) {
-        const item = books && books.itemHrid, list = books && books.orderBooks;
-        if (typeof item !== "string" || !Array.isArray(list)) return null;
-        const best = (orders, pick) => (Array.isArray(orders) ? orders : []).reduce((m, o) => { const p = Number(o && o.price); return p > 0 && (m == null || pick(p, m)) ? p : m; }, null);
-        const levels = {};
-        list.forEach((b, level) => {
-            const ask = best(b && b.asks, (p, m) => p < m), bid = best(b && b.bids, (p, m) => p > m);
-            if (level === 0 || ask != null || bid != null) levels[level] = [ask, bid, at];
-        });
-        return { item, levels };
-    }
-    // Two sets of seen prices as one: per item and level the later sighting, anything seen before `olderThan` dropped.
-    function mergeSeen(a, b, olderThan) {
-        const out = {};
-        for (const set of [a, b]) for (const item of Object.keys(set && typeof set === "object" ? set : {})) {
-            const levels = set[item]; if (!levels || typeof levels !== "object") continue;
-            for (const level of Object.keys(levels)) { const e = levels[level];
-                if (!Array.isArray(e) || !(Number(e[2]) >= (olderThan || 0))) continue;
-                if (!out[item] || !out[item][level] || out[item][level][2] < e[2]) (out[item] = out[item] || {})[level] = e; }
-        }
-        return out;
-    }
-    // Where the Next price button stands on a list of items: an item whose price was seen within `freshMs` is done,
-    // one the player skipped is passed over. { total, done, next: the first item still to open or null }.
-    function priceQueue(items, seen, now, skipped, freshMs) {
-        const list = (Array.isArray(items) ? items : []).filter(i => i && typeof i.itemHrid === "string");
-        const fresh = i => { const e = seen && seen[i.itemHrid] && seen[i.itemHrid]["0"]; return !!e && now - e[2] < freshMs; };
-        const left = list.filter(i => !fresh(i));
-        return { total: list.length, done: list.length - left.length, next: left.find(i => !(skipped && skipped.has(i.itemHrid))) || null, skipped: left.filter(i => skipped && skipped.has(i.itemHrid)).length };
-    }
-    // </liveprice>
     // 0.2.58. A price seen in the marketplace after the feed was made is used in the feed's place, until a newer feed
     // arrives. Kept per site in the browser (the Chinese server's market is its own), for an hour: the feed is remade hourly, so an older sighting is older than the feed.
-    const LIVE_KEY = "mds-liveprices-v1", LIVE_KEEP_MS = 3600e3, LIVE_FRESH_MS = 20 * 60e3;
-    const live = { seen: {}, rev: 0, asked: new Set(), skipped: new Set() };
+    const LIVE_KEY = "mds-liveprices-v1", LIVE_KEEP_MS = 3600e3;
+    const live = { seen: {}, rev: 0 };
     try { live.seen = mergeSeen(JSON.parse(localStorage.getItem(LIVE_KEY) || "null"), null, Date.now() - LIVE_KEEP_MS); } catch (_e) { live.seen = {}; }
     let liveSave = null;
     function onOrderBooks(m) {
         if (ON_TEST_SERVER) return; // the test server's market is not the one the feed describes
         const tops = bookTops(m && m.marketItemOrderBooks, Date.now()); if (!tops) return;
         live.seen = mergeSeen(live.seen, { [tops.item]: tops.levels }, Date.now() - LIVE_KEEP_MS); live.rev++;
-        if (live.onChange) { try { live.onChange(); } catch (_e) { /* the box is best-effort */ } }
+        try { simPrices.heard(m.marketItemOrderBooks); } catch (_e) { /* the box is best-effort */ }
         if (!liveSave) liveSave = setTimeout(() => { liveSave = null; try { localStorage.setItem(LIVE_KEY, JSON.stringify(live.seen)); } catch (_e) { /* kept until the tab closes */ } }, 500);
     }
     // The seen price of an item, when it is newer than the feed held: [ask, bid, at], else null.
@@ -1009,32 +1124,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const liveCount = () => { let n = 0; for (const h of Object.keys(live.seen)) if (liveOf(h)) n++; return n; };
     // What every price-dependent cache keys on: the feed held and the prices seen since.
     const priceRev = () => `${prices.at}:${live.rev}`;
-    const askOf = hrid => { if (prices.map) live.asked.add(hrid); const e = liveOf(hrid); return e ? e[0] : (prices.map && prices.map[hrid] && prices.map[hrid].a) || null; };
-    const bidOf = hrid => { if (prices.map) live.asked.add(hrid); const e = liveOf(hrid); return e ? e[1] : (prices.map && prices.map[hrid] && prices.map[hrid].b) || null; };
-    // 0.2.83 (operator, 2026-12-27: "The price checker is checking everything in my log, vice the things in my current
-    // dungeon's pool"). Everything the dungeon being run is priced by: what its chests hold (and the chests inside
-    // them), what its tokens buy, its keys and what they are crafted from, and the food and drinks in use. null when
-    // no dungeon is being run.
-    function dungeonPool() {
-        const zone = currentDungeonZone(), dg = zone && ref.dungeons[zone]; if (!dg) return null;
-        const pool = new Set(), open = h => { if (!h || pool.has(h)) return; pool.add(h); for (const d of (ref.opens && ref.opens[h]) || []) open(d); for (const e of ref.tokenShop[h] || []) open(e.item); };
-        const keys = new Set([dg.keyItem, ...dg.chests.map(c => ref.chestItems[c] && ref.chestItems[c].key)].filter(Boolean));
-        for (const c of dg.chests) open(c);
-        for (const k of keys) { pool.add(k); for (const a of Object.values(ref.keyActions)) if (a.outputs.some(o => o.item === k)) for (const i of a.inputs) pool.add(i.item); }
-        for (const h of state.battleItems) pool.add(h);
-        return pool;
-    }
-    // The Next price button's list, the most coins first (what is in the bag times the feed's price): in a dungeon, that
-    // dungeon's pool; anywhere else, every item a price was looked up for since the page loaded.
-    const NEXT_PRICE_KEY = "mds-nextprice-v1", nextPriceOn = () => { try { return localStorage.getItem(NEXT_PRICE_KEY) !== "off"; } catch (_e) { return true; } };
-    const nextPriceTip = () => t("Optional: the price feed updates every hour on its own. This is for prices accurate to the second.") + " " + t("Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.") + " " + t("It can be turned off in Settings.");
-    function liveQueue() {
-        const feed = h => (prices.map && prices.map[h] && (prices.map[h].b || prices.map[h].a)) || 0;
-        const pool = dungeonPool();
-        const items = [...(pool || live.asked)].filter(h => prices.map && prices.map[h] && ref.items[h] && ref.items[h].tradable)
-            .map(h => ({ itemHrid: h, worth: Math.max(1, held(h)) * feed(h) })).sort((a, b) => b.worth - a.worth || (a.itemHrid < b.itemHrid ? -1 : 1)).slice(0, 40);
-        return priceQueue(items, live.seen, Date.now(), live.skipped, LIVE_FRESH_MS);
-    }
+    const askOf = hrid => { const e = liveOf(hrid); return e ? e[0] : (prices.map && prices.map[hrid] && prices.map[hrid].a) || null; };
+    const bidOf = hrid => { const e = liveOf(hrid); return e ? e[1] : (prices.map && prices.map[hrid] && prices.map[hrid].b) || null; };
 
     // ---------------------------------------------------------------------------------------------------------------
     // State
@@ -6562,7 +6653,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root = document.createElement("section"); root.id = "mds-root"; root.hidden = true;
             // Built once. Refreshes touch only text and table rows, so an open dropdown, the scroll position and an
             // expanded section are never torn down.
-            root.innerHTML = `<div class="mds-head"><strong>Metz Dungeon Stats</strong><span class="mds-sub" title="build ${BUILD}">v${VERSION}</span><button class="mds-refresh-prices mds-head-btn" title="Fetch the marketplace prices again now">Refresh prices</button><span class="mds-sub mds-prices-note"></span><button class="mds-next-price mds-head-btn" hidden></button><button class="mds-x" title="Close">×</button></div>
+            root.innerHTML = `<div class="mds-head"><strong>Metz Dungeon Stats</strong><span class="mds-sub" title="build ${BUILD}">v${VERSION}</span><button class="mds-refresh-prices mds-head-btn" title="Fetch the marketplace prices again now">Refresh prices</button><span class="mds-sub mds-prices-note"></span><button class="mds-x" title="Close">×</button></div>
 <div class="mds-tabrow"><div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div><div class="mds-bar mds-io"><span class="mds-io-l">Move the record between PCs</span><button id="mds-export" title="One file with this character's whole record: runs, loot, sales, market history and XP. Import it on your other PC">Export record (JSON)</button><button id="mds-record-file" title="Merge a file from your other PC: this character's exported record, or Toolasha's market history on its own (JSON or CSV). Nothing counts twice"${importing.text ? ` disabled style="background-size:${(importing.share * 100).toFixed(1)}% 100%"` : ""}>${importing.text || IMPORT_LABEL}</button><input type="file" id="mds-record-input" accept=".json,.csv,application/json,text/csv" hidden></div></div>
 <div class="mds-body">
 <p class="mds-status" id="mds-status"></p>
@@ -6679,7 +6770,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
   <div class="mds-bar"><label>Key and consumable times: amber under <input type="number" id="mds-key-amber" min="0" step="1" style="width:5em"> hours</label><label>red under <input type="number" id="mds-key-red" min="0" step="1" style="width:5em"> hours</label><span class="mds-note">Colours of the key and consumable times and warnings in the battle window.</span></div>
  </div>
  <div class="mds-set"><span class="mds-set-title">Prices</span>
-  <div class="mds-bar"><label><input type="checkbox" id="mds-np-on"> Show the Next price button</label><span class="mds-note">Optional: the price feed updates every hour on its own. This is for prices accurate to the second.</span></div>
+  <div class="mds-bar"><label><input type="checkbox" id="mds-np-on"> Show the Next price button</label><span class="mds-note">It comes up in the game after you press Get live prices on the simulator.</span></div>
  </div>
  <div class="mds-set"><span class="mds-set-title">Talisman lab</span>
   <div class="mds-bar"><label><input type="checkbox" id="mds-lab-on"> Record with the combat lab</label><label><input type="checkbox" id="mds-lab-show"> Show the combat lab panel</label><label><input type="checkbox" id="mds-lab-long"> Long lab recording</label><button id="mds-lab-delframes" class="danger" title="Delete every raw message the lab has kept, so the next Export frames holds only what is recorded from now on. The lab's rows and the rest of the record stay">Delete lab frames</button><span class="mds-note">Off by default. Records every hit from the battle messages in a small panel at the bottom right, under a label you type: damage, misses and crit rate per ability and per enemy, with your stated crit rate beside it. Export saves it all. The raw messages behind Export frames are written to this browser's record as they arrive: about two hours of a dungeon after the page loads, or about a day with Long lab recording ticked (up to some 350 MB of browser storage). Past that the page adds no more until it is reloaded, and each login keeps the newest. Export the frames before unticking it: the next login trims them back to two hours.</span></div>
@@ -6745,46 +6836,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-diag-clear").addEventListener("click", () => { perfClear(); root.querySelector("#mds-diag-msg").textContent = `cleared at ${new Date().toLocaleTimeString()}`; render(); });
             root.querySelector("#mds-diag-save").addEventListener("click", () => { const d = new Date(); download(`metz-diagnostics-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`, JSON.stringify(diagExport(), null, 1)); });
             root.querySelector("#mds-prices").addEventListener("click", () => fetchPrices(true).then(() => render()));
-            // 0.2.58: one click opens one item in the game's marketplace; the price is taken when the game shows its order
-            // book. A plain click moves on down the list; Shift-click passes an item over. Nothing is bought or sold.
-            // 0.2.59 (operator, 2026-12-25): the marketplace covers the panel, so the first click also puts a copy of the button on
-            // the marketplace's tab bar, which stays through the list: click, read, click, with nothing to reopen.
-            // Off (0.2.105; a player of the Helper's, 2026-12-30: "theres no way to make it go away"): no button and no box. Prices
-            // seen in the marketplace are used all the same.
-            { const np = root.querySelector("#mds-np-on"); np.checked = nextPriceOn(); np.addEventListener("change", () => { try { localStorage.setItem(NEXT_PRICE_KEY, np.checked ? "on" : "off"); } catch (_e) { /* fine */ } render(); drawLiveBox(); }); }
-            const nextPrice = ev => { const q = liveQueue(); if (!q.next) { drawLiveBox(); return; }
-                if (ev.shiftKey) { live.skipped.add(q.next.itemHrid); render(); drawLiveBox(); return; }
-                live.floating = true; drawLiveBox(); goToMarket(q.next.itemHrid); };
-            let liveBox = null, liveBoxTimer = null;
-            // The box is laid over the marketplace's own tab bar, at its right end under the window's X (operator,
-            // 2026-12-25). It is placed from the bar's position and never put inside the game's own markup.
-            const marketBar = () => { const p = document.querySelector('[class*="MarketplacePanel_marketplacePanel"]'), b = p && p.querySelector('[class*="TabsComponent_tabsContainer"]'), r = b && b.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; };
-            const placeLiveBox = () => { if (!liveBox) return; const r = marketBar();
-                if (!r) { liveBox.style.visibility = "hidden"; return; }
-                liveBox.style.visibility = "visible"; liveBox.style.top = `${Math.max(0, Math.round(r.top + (r.height - liveBox.offsetHeight) / 2))}px`; liveBox.style.right = `${Math.max(0, Math.round(W.innerWidth - r.right))}px`; };
-            function drawLiveBox() {
-                const q = live.floating && !ON_TEST_SERVER && nextPriceOn() ? liveQueue() : null;
-                if (!q || !q.next) { live.floating = false; if (liveBox) { liveBox.remove(); liveBox = null; } if (liveBoxTimer) { clearInterval(liveBoxTimer); liveBoxTimer = null; } return; }
-                if (!liveBox || !liveBox.isConnected) {
-                    liveBox = document.createElement("div"); liveBox.setAttribute("translate", "no");
-                    liveBox.style.cssText = "position:fixed;top:0;right:0;visibility:hidden;z-index:99991;display:flex;gap:6px;align-items:center;font:500 13px/1.3 Inter,system-ui,sans-serif";
-                    const go = document.createElement("button"), x = document.createElement("button");
-                    go.type = x.type = "button"; go.className = "mds-live-go";
-                    go.style.cssText = "padding:4px 11px;border:1px solid rgba(230,239,243,.3);border-radius:6px;background:#2f6f8f;color:#fff;font:inherit;cursor:pointer;white-space:nowrap";
-                    x.style.cssText = "padding:3px 8px;border:1px solid rgba(230,239,243,.25);border-radius:6px;background:transparent;color:#e6eff3;font:inherit;cursor:pointer";
-                    x.textContent = "×"; x.title = t("Close");
-                    go.addEventListener("click", nextPrice);
-                    x.addEventListener("click", () => { live.floating = false; drawLiveBox(); });
-                    liveBox.append(go, x); document.body.appendChild(liveBox);
-                }
-                const go = liveBox.querySelector(".mds-live-go");
-                go.textContent = t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: itemName(q.next.itemHrid) });
-                go.title = nextPriceTip();
-                placeLiveBox();
-                if (!liveBoxTimer) liveBoxTimer = setInterval(placeLiveBox, 250);
-            }
-            live.onChange = drawLiveBox;
-            root.querySelector("button.mds-next-price").addEventListener("click", nextPrice);
+            // The simulator's Next price box (0.2.105): the same list, box and switch as Metz Combat Sim Helper. Prices seen in the
+            // marketplace are used all the same when it is off.
+            { const np = root.querySelector("#mds-np-on"); np.checked = simPrices.isOn(); np.addEventListener("change", () => { simPrices.setOn(np.checked); }); }
+            openMarket = goToMarket; simPrices.startGame();
             for (const b of root.querySelectorAll("button.mds-refresh-prices")) b.addEventListener("click", () => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = true; fetchPrices(true).then(() => render(), () => render()).then(() => { for (const x of root.querySelectorAll("button.mds-refresh-prices")) x.disabled = false; }); });
             root.querySelector("#mds-reset").addEventListener("click", resetRecord);
             root.querySelector("#mds-dmg-export").addEventListener("click", exportDamageSession);
@@ -9107,13 +9162,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-banner").hidden = bannerDismissed || state.lootLogReadThisSession || !state.ready;
             { const u = root.querySelector("#mds-update"), show = !!UPDATE.latest && UPDATE.dismissed !== UPDATE.latest; u.hidden = !show; if (show) { root.querySelector("#mds-update-text").textContent = t("Version {v} is out. You have {cur}.", { v: UPDATE.latest, cur: VERSION }); root.querySelector("#mds-update-go").href = UPDATE_SCRIPT; } }
             setTimeout(() => perfTime("panel translate and fold counts", () => { foldSummaries(); localize(root); }), 0);
-            { const nLive = liveCount(), q = ON_TEST_SERVER || !nextPriceOn() ? { next: null } : liveQueue();
+            { const nLive = liveCount();
                 for (const n of root.querySelectorAll(".mds-prices-note")) { n.textContent = (prices.fetching ? t("fetching…") : prices.at ? t("prices as of {date}", { date: fmtTime(prices.at) }) : prices.error ? t("prices: {error}", { error: prices.error }) : t("prices not fetched yet")) + (nLive ? " · " + t("{n} seen in the marketplace since", { n: nLive }) : "");
                     n.title = nLive ? t("A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.") : ""; }
-                const b = root.querySelector("button.mds-next-price");
-                b.hidden = !q.next;
-                if (q.next) { b.setAttribute("translate", "no"); b.textContent = t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: itemName(q.next.itemHrid) });
-                    b.title = nextPriceTip(); } }
+            }
             if (tab === "overview") renderOverview();
             else if (tab === "runs") renderRuns(false);
             else if (tab === "damage") renderDamage();

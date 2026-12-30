@@ -676,7 +676,6 @@
  "{n} seen in the marketplace since": "此后在市场中看到 {n} 个",
  "A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.": "在价格数据生成之后你在游戏市场中看到的价格，会代替价格数据中的价格，直到更新的价格数据到来。",
  "Next price ({i} of {n}): {item}": "下一个价格（{i}/{n}）：{item}",
- "Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.": "在游戏市场中打开这一个物品，并用游戏显示的价格代替价格数据中的价格。每次点击一个物品，金币最多的优先；不会买卖任何东西。Shift+点击可跳过一个物品。",
  "View weights": "查看权重",
  "Every modifier's worth at each grade on these weights": "按这些权重，每个词条在各等级的价值",
  "avg {a}": "平均 {a}",
@@ -733,5 +732,12 @@
  "Prices": "价格",
  "Show the Next price button": "显示“下一个价格”按钮",
  "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "可选：价格数据每小时会自动更新。此功能用于获取精确到秒的价格。",
- "It can be turned off in Settings.": "可在“设置”中关闭。"
+ "It can be turned off in Settings.": "可在“设置”中关闭。",
+ "It comes up in the game after you press Get live prices on the simulator.": "在模拟器上点击 获取实时价格 后，会显示在游戏中。",
+ "Opens this one item in the game's marketplace, and the simulator uses the price the game shows. Nothing is bought or sold.": "仅在游戏市场中打开这一件物品，模拟器会使用游戏显示的价格。不会买卖任何东西。",
+ "Skip": "跳过",
+ "Leave this item at the price feed's price and move on": "此物品沿用价格数据源的价格，继续下一个",
+ "{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.": "已查看 {n} 个价格中的 {done} 个，跳过 {skipped} 个。模拟器会自动更新。",
+ "All {n} prices seen. The simulator updates by itself.": "全部 {n} 个价格已查看。模拟器会自动更新。",
+ "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.": "彻底收起。已查看的价格会保留，只有在模拟器上点击 获取实时价格 才会再次出现。"
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.30
+// @version      0.8.31
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,8 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.31 (2026-12-30), Next price: the simulator takes the prices by itself, and the old list goes away when you simulate
+//   another zone there. Metz Dungeon Stats now has the same box; with both installed, only one is shown.
 // 0.8.30 (2026-12-30), Next price: putting it away or finishing the list now lasts through a refresh, and the panel has
 // a Next price: on/off button. The tooltip says it is optional.
 // 0.8.29 (2026-12-30), talismans: opening a talisman with no weights loaded froze the game. Fixed.
@@ -2265,8 +2267,8 @@
         const priceLabel = () => `Next price: ${livePrices.isOn() ? "on" : "off"}`;
         const priceToggle = button(priceLabel(), () => {
             const on = !livePrices.isOn();
-            try { localStorage.setItem("mwi.partyExport.nextPrice", on ? "on" : "off"); } catch (_e) { flash("This browser would not save the setting"); return; }
-            priceToggle.textContent = priceLabel(); livePrices.redraw();
+            if (!livePrices.setOn(on)) { flash("This browser would not save the setting"); return; }
+            priceToggle.textContent = priceLabel();
             flash(on ? "Next price shown after Get live prices on the simulator" : "Next price hidden");
         });
         priceToggle.title = "Show or hide the Next price buttons that come up after you press Get live prices on the simulator. They are optional: the price feed updates every hour on its own.";
@@ -5427,24 +5429,34 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // sends, from the box or from the player's own browsing, is kept for an hour (the price feed is remade hourly, so an older sighting is older than the feed) and handed to the simulator's page,
     // which uses a price while it is newer than the price feed.
     const LIVE_PRICES_KEY = "mwi-party-export.livePrices", PRICE_LIST_KEY = "mwi-party-export.priceList";
-    const livePrices = (() => {
-        const KEEP_MS = 3600e3, FRESH_MS = 20 * 60e3;
+    // <nextprice>
+    // NEXT PRICE (operator, 2026-12-25; the same in both scripts since 2026-12-30: "this is basically a sim function").
+    // The simulator's Get live prices sends the items one run's profit rides on. The game page then offers Next price:
+    // ONE click opens ONE item in the game's marketplace, by the game's own navigation. Nothing is bought, sold or
+    // listed, and nothing loops. Every order book the game sends is kept for an hour and handed to the simulator's
+    // page, which uses a price while it is newer than the price feed. The same block is in Metz Combat Sim Helper and
+    // Metz Dungeon Stats; test/liveprice.test.mjs checks it. With both installed only Dungeon Stats draws the box.
+    //   host: { gmGet, gmSet, listKey, seenKey, from, lead, t, nameOf, open }
+    function nextPriceBox(host) {
+        const { gmGet, gmSet, t } = host, KEEP_MS = 3600e3, FRESH_MS = 20 * 60e3;
         // Only the live game the simulator prices from: the test server and the Chinese server have markets of their own.
         const OTHER_MARKET = !/^(www\.)?milkywayidle\.com$/.test(location.hostname);
-        let seen = {}, list = null, box = null, saveTimer = null, finished = 0;
-        // 0.8.30 (a player, 2026-12-30: "like this keeps popping up after i f5, and after i next priced all of it"): a list put
-        // away with the x, or gone through once, stays away over a refresh, until Get live prices sends a new one. And the
-        // whole thing can be switched off (Next price: on/off in the helper's panel); prices seen are still taken then.
-        const PUT_AWAY_KEY = "mwi.partyExport.priceListPutAway";
-        const isOn = () => { try { return localStorage.getItem("mwi.partyExport.nextPrice") !== "off"; } catch (_e) { return true; } };
-        let closedAt = 0; // for a browser that keeps nothing
+        // Both scripts read and write these two, so off is off and put away is put away in both.
+        const ON_KEY = "mwi.partyExport.nextPrice", PUT_AWAY_KEY = "mwi.partyExport.priceListPutAway", LEAD_ATTR = "data-mds-liveprice";
+        let seen = {}, list = null, box = null, saveTimer = null, placeTimer = null, finished = 0, closedAt = 0;
+        const skipped = new Set();
+        const isOn = () => { try { return localStorage.getItem(ON_KEY) !== "off"; } catch (_e) { return true; } };
+        const setOn = (on) => { try { localStorage.setItem(ON_KEY, on ? "on" : "off"); } catch (_e) { return false; } render(); return true; };
+        // A list put away with the x, or gone through once, stays away over a refresh until the simulator sends a new one.
         const putAway = () => { try { return Math.max(closedAt, Number(localStorage.getItem(PUT_AWAY_KEY)) || 0); } catch (_e) { return closedAt; } };
         const keepAway = (at) => { try { localStorage.setItem(PUT_AWAY_KEY, String(at)); } catch (_e) { /* this page only */ } };
-        const skipped = new Set();
+        // A list with no items and `clear` takes the old one away: the simulator went on to another zone.
+        const isClear = (p) => !!p && p.schema === "metz-price-list/1" && p.clear === true && Array.isArray(p.items) && p.items.length === 0;
         const validList = (p) => !!p && p.schema === "metz-price-list/1" && Array.isArray(p.items) && p.items.length > 0 && p.items.length <= 200 && p.items.every(i => i && typeof i.itemHrid === "string" && /^\/items\/[a-z0-9_]+$/.test(i.itemHrid));
+        const listen = (key, f) => { try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(key, () => { f(); }); } catch (_e) { /* not offered */ } };
+        // Several game tabs may each have seen prices: what is stored is read and joined first.
         const save = () => { saveTimer = null;
-            // Several game tabs may each have seen prices: what is stored is read and joined first.
-            gmGet(LIVE_PRICES_KEY).then((stored) => { seen = mergeSeen(stored && stored.prices, seen, Date.now() - KEEP_MS); gmSet(LIVE_PRICES_KEY, { schema: "metz-live-prices/1", from: "mwi-party-export", at: Date.now(), prices: seen }); }, () => {}); };
+            gmGet(host.seenKey).then((stored) => { seen = mergeSeen(stored && stored.prices, seen, Date.now() - KEEP_MS); gmSet(host.seenKey, { schema: "metz-live-prices/1", from: host.from, at: Date.now(), prices: seen }); }, () => {}); };
         function heard(books) {
             if (OTHER_MARKET) return;
             const tops = bookTops(books, Date.now()); if (!tops) return;
@@ -5452,6 +5464,85 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (!saveTimer) saveTimer = setTimeout(save, 500);
             render();
         }
+        // While the game's marketplace is open the box sits on the marketplace's own tab bar, at the right end under the
+        // window's X, so the player clicks straight down the list; otherwise at the top of the page. It is laid over the
+        // bar from the bar's position and never put inside the game's own markup.
+        const btnCss = "padding:4px 10px;border:1px solid rgba(255,255,255,.3);border-radius:4px;background:rgba(77,95,200,.95);color:#fff;font:600 12px/1.4 system-ui,sans-serif;cursor:pointer;white-space:nowrap";
+        const plainCss = btnCss.replace("rgba(77,95,200,.95)", "rgba(40,46,80,.96)");
+        const marketBar = () => { const p = document.querySelector('[class*="MarketplacePanel_marketplacePanel"]'), b = p && p.querySelector('[class*="TabsComponent_tabsContainer"]'), r = b && b.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; };
+        function place() {
+            if (!box) return;
+            const r = marketBar();
+            if (r) { box.style.top = `${Math.max(0, Math.round(r.top + (r.height - box.offsetHeight) / 2))}px`; box.style.right = `${Math.max(0, Math.round(window.innerWidth - r.right))}px`; box.style.left = "auto"; box.style.transform = "none"; }
+            else { box.style.top = "6px"; box.style.right = "auto"; box.style.left = "50%"; box.style.transform = "translateX(-50%)"; }
+        }
+        const makeButton = (text, title, css, click) => { const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.title = title; b.style.cssText = css; b.addEventListener("click", click); return b; };
+        function render() {
+            const at = list ? Number(list.at) : 0, led = !host.lead && Number(document.documentElement.getAttribute(LEAD_ATTR)) >= at;
+            const show = !OTHER_MARKET && isOn() && list && list.items.length > 0 && (at > putAway() || (finished === at && finished > closedAt)) && document.body && !led;
+            if (!show) { if (box) { box.remove(); box = null; } if (placeTimer) { clearInterval(placeTimer); placeTimer = null; } return; }
+            const q = priceQueue(list.items, seen, Date.now(), skipped, FRESH_MS);
+            // Gone through once: the note stays on this page, and the list does not start over as its prices get older.
+            if (!q.next && finished !== at) { finished = at; keepAway(finished); }
+            if (finished === at) { q.next = null; q.done = q.total - q.skipped; }
+            const name = q.next ? host.nameOf(q.next) : "", want = `${at}|${q.done}|${name}|${q.skipped}`;
+            if (box && box.dataset.for === want && box.isConnected) return;
+            if (box) box.remove();
+            box = document.createElement("div"); box.dataset.for = want; box.className = "metz-next-price"; box.setAttribute("translate", "no");
+            box.style.cssText = "position:fixed;z-index:99990;display:flex;gap:6px;align-items:center";
+            if (q.next) {
+                const item = q.next.itemHrid;
+                box.append(
+                    makeButton(t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: name }),
+                        `${list.label ? `${list.label}. ` : ""}${t("Optional: the price feed updates every hour on its own. This is for prices accurate to the second.")} ${t("Opens this one item in the game's marketplace, and the simulator uses the price the game shows. Nothing is bought or sold.")} ${t("It can be turned off in Settings.")}`,
+                        btnCss, () => { host.open(item); }),
+                    makeButton(t("Skip"), t("Leave this item at the price feed's price and move on"), plainCss, () => { skipped.add(item); render(); }));
+            } else {
+                const done = document.createElement("span"); done.style.cssText = plainCss.replace("cursor:pointer", "cursor:default");
+                done.textContent = q.skipped ? t("{done} of {n} prices seen, {skipped} skipped. The simulator updates by itself.", { done: q.done, n: q.total, skipped: q.skipped }) : t("All {n} prices seen. The simulator updates by itself.", { n: q.total });
+                box.appendChild(done);
+            }
+            box.appendChild(makeButton("×", t("Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator."), plainCss, () => { closedAt = at || Date.now(); keepAway(closedAt); render(); }));
+            document.body.appendChild(box);
+            place();
+            if (!placeTimer) placeTimer = setInterval(place, 250);
+        }
+        const readList = () => gmGet(host.listKey).then((p) => {
+            if ((validList(p) || isClear(p)) && (!list || p.at !== list.at)) { list = p; skipped.clear(); if (host.lead && !OTHER_MARKET) document.documentElement.setAttribute(LEAD_ATTR, String(p.at)); }
+            render(); }, () => {});
+        function startGame() {
+            if (OTHER_MARKET) return;
+            gmGet(host.seenKey).then((stored) => { seen = mergeSeen(stored && stored.prices, seen, Date.now() - KEEP_MS); render(); }, () => {});
+            readList(); listen(host.listKey, readList);
+            // The slow read is the fallback for a script manager without the listener; it also ages prices out of "seen".
+            setInterval(() => { if (!document.hidden) readList(); }, 10000);
+        }
+        function startSite() {
+            // The game's prices to the simulator's page, in #game-prices-to-site and the game-prices-to-site event (an
+            // event's detail may not cross the userscript sandbox): at once, and whenever a game tab sees more.
+            let told = 0;
+            const push = () => gmGet(host.seenKey).then((p) => {
+                if (!p || p.schema !== "metz-live-prices/1" || !(p.at > told) || !document.body) return; told = p.at;
+                let node = document.getElementById("game-prices-to-site");
+                if (!node) { node = document.createElement("script"); node.type = "application/json"; node.id = "game-prices-to-site"; document.body.appendChild(node); }
+                node.textContent = JSON.stringify(p); document.dispatchEvent(new CustomEvent("game-prices-to-site"));
+            }, () => {});
+            if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", push); else push();
+            listen(host.seenKey, push);
+            setInterval(() => { if (!document.hidden) push(); }, 3000);
+            // The other way: the page writes its list into #zone-price-list-to-game and fires the event.
+            document.addEventListener("zone-price-list-to-game", () => {
+                const node = document.getElementById("zone-price-list-to-game");
+                let p = null; try { p = JSON.parse((node && node.textContent) || "null"); } catch (_e) { p = null; }
+                if (!validList(p) && !isClear(p)) { if (node && !node.dataset.stored) node.dataset.stored = "error"; return; }
+                Promise.resolve(gmSet(host.listKey, { schema: p.schema, at: Number(p.at) || Date.now(), label: String(p.label || "").slice(0, 60), ...(isClear(p) ? { clear: true } : {}), items: p.items.map(i => ({ itemHrid: i.itemHrid, name: String(i.name || "").slice(0, 60) })) }))
+                    .then(() => { if (node) node.dataset.stored = "ok"; }, () => { if (node && !node.dataset.stored) node.dataset.stored = "error"; });
+            });
+        }
+        return { heard, startGame, startSite, isOn, setOn, redraw: () => render(), seen: () => seen, list: () => list };
+    }
+    // </nextprice>
+    const livePrices = (() => {
         function marketHandler() {
             let rootEl = null;
             try { rootEl = pageWindow.document.getElementById("root"); } catch (_e) { rootEl = document.getElementById("root"); }
@@ -5468,94 +5559,14 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             }
             return null;
         }
-        // One click, one item: the game opens its marketplace on the item and asks its own server for that order book.
-        function openNext() {
-            const q = priceQueue(list && list.items, seen, Date.now(), skipped, FRESH_MS); if (!q.next) return;
+        const open = (itemHrid) => {
             const node = marketHandler();
             if (!node) { flash("The game's marketplace could not be reached from here; open the item in the marketplace yourself and its price is still taken."); return; }
-            try { node.handleGoToMarketplace(q.next.itemHrid, 0); } catch (error) { console.warn(LOG, "marketplace navigation failed", error); flash("The game would not open that item; open it in the marketplace yourself."); }
-        }
-        // 0.8.9 (operator, 2026-12-25): one row of buttons. While the game's marketplace is open it sits on the
-        // marketplace's own tab bar, at the right end under the window's X, so the player clicks straight down the list;
-        // otherwise it waits at the top of the page. It is laid over the bar from the bar's position and never put
-        // inside the game's own markup.
-        const btnCss = "padding:4px 10px;border:1px solid rgba(255,255,255,.3);border-radius:4px;background:rgba(77,95,200,.95);color:#fff;font:600 12px/1.4 system-ui,sans-serif;cursor:pointer;white-space:nowrap";
-        const plainCss = btnCss.replace("rgba(77,95,200,.95)", "rgba(40,46,80,.96)");
-        const marketBar = () => { const p = document.querySelector('[class*="MarketplacePanel_marketplacePanel"]'), b = p && p.querySelector('[class*="TabsComponent_tabsContainer"]'), r = b && b.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; };
-        let placeTimer = null;
-        function place() {
-            if (!box) return;
-            const r = marketBar();
-            if (r) { box.style.top = `${Math.max(0, Math.round(r.top + (r.height - box.offsetHeight) / 2))}px`; box.style.right = `${Math.max(0, Math.round(window.innerWidth - r.right))}px`; box.style.left = "auto"; box.style.transform = "none"; }
-            else { box.style.top = "6px"; box.style.right = "auto"; box.style.left = "50%"; box.style.transform = "translateX(-50%)"; }
-        }
-        function render() {
-            const show = !OTHER_MARKET && isOn() && list && (Number(list.at) > putAway() || (finished === Number(list.at) && finished > closedAt)) && document.body && !document.documentElement.hasAttribute("data-mds-liveprice");
-            if (!show) { if (box) { box.remove(); box = null; } if (placeTimer) { clearInterval(placeTimer); placeTimer = null; } return; }
-            const q = priceQueue(list.items, seen, Date.now(), skipped, FRESH_MS);
-            // Gone through once: the note stays on this page, and the list does not start over as its prices get older.
-            if (!q.next && finished !== Number(list.at)) { finished = Number(list.at); keepAway(finished); }
-            if (finished === Number(list.at)) { q.next = null; q.done = q.total - q.skipped; }
-            const want = `${list.at}|${q.done}|${q.next ? q.next.itemHrid : ""}|${q.skipped}`;
-            if (box && box.dataset.for === want && box.isConnected) return;
-            if (box) box.remove();
-            box = document.createElement("div"); box.dataset.for = want;
-            box.style.cssText = "position:fixed;z-index:99990;display:flex;gap:6px;align-items:center";
-            const about = `Live prices${list.label ? ` for ${list.label}` : ""}: ${q.done} of ${q.total} seen${q.skipped ? `, ${q.skipped} skipped` : ""}.`;
-            if (q.next) {
-                const next = document.createElement("button"); next.type = "button"; next.style.cssText = btnCss;
-                next.textContent = `Next price (${q.done + q.skipped + 1} of ${q.total}): ${q.next.name || q.next.itemHrid.split("/").pop().replace(/_/g, " ")}`;
-                next.title = `Optional: the price feed updates every hour on its own. This is for prices accurate to the second. ${about} Opens this one item in the game's marketplace. The price is taken when the game shows its order book, and the button moves on to the next item. Nothing is bought or sold. To never see this, turn Next price off in the Combat sim helper panel.`;
-                next.addEventListener("click", openNext);
-                const skip = document.createElement("button"); skip.type = "button"; skip.textContent = "Skip"; skip.title = "Leave this item at the price feed's price and move on";
-                skip.style.cssText = plainCss;
-                skip.addEventListener("click", () => { skipped.add(q.next.itemHrid); render(); });
-                box.append(next, skip);
-            } else {
-                const done = document.createElement("span"); done.style.cssText = plainCss.replace("cursor:pointer", "cursor:default");
-                done.textContent = q.skipped ? `${q.done} of ${q.total} prices seen, ${q.skipped} skipped. Revalue on the simulator.` : `All ${q.total} prices seen. Revalue on the simulator.`;
-                done.title = "Back on the simulator, revalue or run again to use them.";
-                box.appendChild(done);
-            }
-            const close = document.createElement("button"); close.type = "button"; close.textContent = "×"; close.title = "Put this away for good. The prices already seen are kept, and it only comes back if you press Get live prices on the simulator.";
-            close.style.cssText = plainCss;
-            close.addEventListener("click", () => { closedAt = Number(list.at) || Date.now(); keepAway(closedAt); render(); });
-            box.appendChild(close);
-            document.body.appendChild(box);
-            place();
-            if (!placeTimer) placeTimer = setInterval(place, 250);
-        }
-        const readList = () => gmGet(PRICE_LIST_KEY).then((p) => { if (validList(p) && (!list || p.at !== list.at)) { list = p; skipped.clear(); } render(); }, () => {});
-        function startGame() {
-            if (OTHER_MARKET) return;
-            gmGet(LIVE_PRICES_KEY).then((stored) => { seen = mergeSeen(stored && stored.prices, seen, Date.now() - KEEP_MS); render(); }, () => {});
-            readList();
-            try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(PRICE_LIST_KEY, () => { readList(); }); } catch (_e) { /* not offered */ }
-            // The slow read is the fallback for a script manager without the listener; it also ages prices out of "seen".
-            setInterval(() => { if (!document.hidden) readList(); }, 10000);
-        }
-        function startSite() {
-            // The game's prices to the simulator's page, in #game-prices-to-site and the game-prices-to-site event (an
-            // event's detail may not cross the userscript sandbox): at once, and whenever a game tab sees more.
-            const push = (() => { let told = 0; return () => gmGet(LIVE_PRICES_KEY).then((p) => {
-                if (!p || p.schema !== "metz-live-prices/1" || !(p.at > told) || !document.body) return; told = p.at;
-                let node = document.getElementById("game-prices-to-site");
-                if (!node) { node = document.createElement("script"); node.type = "application/json"; node.id = "game-prices-to-site"; document.body.appendChild(node); }
-                node.textContent = JSON.stringify(p); document.dispatchEvent(new CustomEvent("game-prices-to-site"));
-            }, () => {}); })();
-            if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", push); else push();
-            try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(LIVE_PRICES_KEY, () => { push(); }); } catch (_e) { /* not offered */ }
-            setInterval(() => { if (!document.hidden) push(); }, 3000);
-            // The other way: the page's Get live prices writes its list into #zone-price-list-to-game and fires the event.
-            document.addEventListener("zone-price-list-to-game", () => {
-                const node = document.getElementById("zone-price-list-to-game");
-                let p = null; try { p = JSON.parse((node && node.textContent) || "null"); } catch (_e) { p = null; }
-                if (!validList(p)) { if (node) node.dataset.stored = "error"; return; }
-                Promise.resolve(gmSet(PRICE_LIST_KEY, { schema: p.schema, at: Number(p.at) || Date.now(), label: String(p.label || "").slice(0, 60), items: p.items.map(i => ({ itemHrid: i.itemHrid, name: String(i.name || "").slice(0, 60) })) }))
-                    .then(() => { if (node) node.dataset.stored = "ok"; }, () => { if (node) node.dataset.stored = "error"; });
-            });
-        }
-        return { heard, startGame, startSite, isOn, redraw: () => render(), seen: () => seen, list: () => list };
+            try { node.handleGoToMarketplace(itemHrid, 0); } catch (error) { console.warn(LOG, "marketplace navigation failed", error); flash("The game would not open that item; open it in the marketplace yourself."); }
+        };
+        return nextPriceBox({ gmGet, gmSet, listKey: PRICE_LIST_KEY, seenKey: LIVE_PRICES_KEY, from: "mwi-party-export", lead: false, open,
+            t: (s, v) => (s === "It can be turned off in Settings." ? "To never see this, turn Next price off in the Combat sim helper panel." : s.replace(/\{(\w+)\}/g, (m, k) => (v && k in v ? v[k] : m))),
+            nameOf: (i) => i.name || i.itemHrid.split("/").pop().replace(/_/g, " ") });
     })();
     // On the simulator's page (0.8.6): hand it the news that the patch is live, once, through the key its own check
     // sets. A value already there (the page saw it first, or the switch is held back by hand) is left alone.
