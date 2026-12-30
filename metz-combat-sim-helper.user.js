@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.21
+// @version      0.8.22
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,7 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.22 (2026-12-29), the talisman window: Import weights shows in the panel (it was missing from the game's real window).
 // 0.8.21 (2026-12-29), the talisman window: Import weights loads a weights file saved from the simulator (Save weights
 // file on a Talisman Stat Weighting), so a player can use weights someone else made for them. A special line keeps its
 // rank colour (it was drawn as worth nothing when another talisman's ranks were used).
@@ -4525,7 +4526,9 @@
             const mm = tl ? model(tl.id) : null;
             let html;
             if (!pkg || !tl || !mm) keepHeads(modal, []);
-            if (!pkg) html = "";
+            // No header row to put our buttons in (the game's window as it is now): Import weights goes in the panel, on its
+            // own when no weights are held.
+            if (!pkg) html = meta || !importButton() ? "" : `<div class="mtal-view">${importButton().trim()}</div>`;
             else if (!tl || !mm) html = `<div class="mtal-muted">${esc(t("Talisman advice: this talisman was not found in the game's messages yet. Reload the game page once."))}</div>`;
             else {
                 const lines = linesOf(tl), value = mm.m.value(lines), share = mm.m.share(lines);
@@ -4650,9 +4653,9 @@
                     + (step && step.focus && step.focus.length ? `<div class="mtal-muted">${esc(t("Focus on: {mods}", { mods: step.focus.join(", ") }))}</div>` : "")
                     + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}
                         <button type="button" class="mtal-btn" data-mtal-plan="left" data-set="${esc(step.solver.set)}" data-left="${esc(coinsText(step.solver.left))}" title="${esc(t("Correct the coins left for this talisman"))}">${esc(t("Set coins left"))}</button></div>`
-                        + (step.solver.share != null ? `<div class="mtal-muted">${esc(t("On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
+                        + (step.solver.share != null ? `<div class="mtal-expect">${esc(t("On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
                         : step && step.solver && step.solver.offer ? `<div class="mtal-muted"><button type="button" class="mtal-btn" data-mtal-plan="attach" data-set="${esc(step.solver.offer)}" data-tid="${esc(tl.id)}" title="${esc(t("Follow the plan the simulator sent for a new talisman on this one"))}">${esc(t("Use the sent plan here"))}</button></div>` : "")
-                    + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</div>` + solveLine(tl) + ((meta || !clearButtons(true)) && !solveButton(tl, step) ? "" : `<div class="mtal-view">${solveButton(tl, step)}${meta ? "" : clearButtons(true).trim()}</div>`) + legend() + viewSwitch();
+                    + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</div>` + solveLine(tl) + ((meta || !clearButtons(true)) && !solveButton(tl, step) ? "" : `<div class="mtal-view">${solveButton(tl, step)}${meta ? "" : (clearButtons(true) + importButton()).trim()}</div>`) + legend() + viewSwitch();
             }
             // The advice in a panel of its own, docked to the window's left with its bottom level with the window's
             // (operator, 2026-11-26: the box had grown taller than the window's own content); inside the window as before
@@ -4746,13 +4749,16 @@
             if (lastHtml.get(box) !== html) { box.innerHTML = html; lastHtml.set(box, html); }
         }
         function drawTab(section) {
-            const worn = [...talismans.values()].filter(tl => isCombat(tl) && Number(tl.slotIndex) > 0);
+            // Only talismans with lines are rated: an equipped talisman with none has nothing to weigh.
+            const worn = [...talismans.values()].filter(tl => isCombat(tl) && Number(tl.slotIndex) > 0 && (tl.modifiers || []).length);
             let box = section.querySelector(":scope > .mtal-tab");
             const mm = model(null);
             // Nothing equipped: nothing to say (operator, 2026-11-26: the line only added noise to the tab). Import weights
             // still shows, so a player with no weights yet can start here.
             let html;
-            if (!mm || !worn.length) { html = importButton().trim(); if (!html) { if (box) box.remove(); return; } }
+            // With weights held the buttons show whatever is equipped (operator, 2026-12-29: "The weights dont show if the
+            // equipped talismans are empty").
+            if (!mm || !worn.length) { html = ((mm ? clearButtons(false) : "") + importButton()).trim(); if (!html) { if (box) box.remove(); return; } }
             else {
                 // Each equipped talisman against the others (a special counts once), the weakest named.
                 const rated = worn.map(tl => { const own = model(tl.id); return { tl, v: own.m.value(linesOf(tl)), s: own.m.share(linesOf(tl)) }; }).sort((a, b) => a.v - b.v);
@@ -4847,7 +4853,7 @@
             + ".mtal-btn{margin-left:8px;padding:1px 7px;font-size:11px;line-height:1.5;border-radius:4px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:inherit;cursor:pointer;opacity:1}.mtal-btn:hover{background:rgba(255,255,255,.18)}.mtal-meta{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}.mtal-hgrid{display:grid!important;grid-template-columns:auto auto 1fr;grid-template-rows:auto auto;column-gap:12px;row-gap:6px;align-items:start}.mtal-hgrid>.mtal-h-icon{grid-row:1/3;grid-column:1;align-self:center}.mtal-hgrid>.mtal-h-title{grid-row:1;grid-column:2;align-self:start}.mtal-hgrid>.mtal-h-app{grid-row:1;grid-column:3;justify-self:start;align-self:start}.mtal-hgrid>.mtal-meta{grid-row:2;grid-column:2/4;align-self:end;justify-self:start}.mtal-meta button{margin:0!important}"
             + ".mtal-icon{position:absolute;left:2px;bottom:1px;font-size:10px;line-height:1;padding:1px 2px;border-radius:3px;background:rgba(0,0,0,.55);color:#fff;pointer-events:none;font-variant-numeric:tabular-nums}"
             + ".mtal-panel{margin:6px 0 8px;padding:6px 9px;border:1px solid rgba(120,200,160,.45);border-radius:6px;background:rgba(40,90,70,.18);font-size:12.5px;line-height:1.45}"
-            + ".mtal-panel b{font-weight:600;margin-right:4px}.mtal-muted{opacity:.7;font-size:11.5px}.mtal-verdict{font-weight:600;color:#8fe3b5}"
+            + ".mtal-panel b{font-weight:600;margin-right:4px}.mtal-muted{opacity:.7;font-size:11.5px}.mtal-verdict{font-weight:600;color:#8fe3b5}.mtal-expect{margin:4px 0;padding:4px 8px;border-left:3px solid #8fe3b5;border-radius:3px;background:rgba(143,227,181,.12);color:#eafff3;font-size:13px;font-weight:600}"
             + ".mtal-line{margin-left:8px;font-size:11px;opacity:.75;font-variant-numeric:tabular-nums}.mtal-pick{outline:2px solid #8fe3b5;outline-offset:1px}[class*='Item_item__'].mtal-pick{outline-offset:-2px;box-shadow:inset 0 0 0 2px #8fe3b5}"
             + ".mtal-tip{margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,.18);font-size:11.5px}.mtal-tab{margin-top:6px;font-size:12.5px;opacity:.9}"
             + "#mtal-weights{position:fixed;right:16px;top:70px;z-index:1500;max-height:calc(100vh - 100px);max-width:calc(100vw - 32px);overflow:auto;box-sizing:border-box;background:#1d2b2a;color:#e6eff3;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:10px 12px;font:12px Inter,system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.55)}"
