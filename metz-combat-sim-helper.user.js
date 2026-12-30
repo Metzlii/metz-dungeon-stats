@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.24
+// @version      0.8.25
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,8 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.25 (2026-12-29), talismans: a special line on a talisman you own that is not on the belt counts as had, so no other
+// talisman is aimed at it.
 // 0.8.24 (2026-12-29): on its own (without Metz Dungeon Stats) this script now also draws the talisman tooltip's worth,
 // the Talismans tab line with its buttons and the share on each talisman's icon.
 // 0.8.23 (2026-12-29): weights imported from a file through Metz Dungeon Stats are kept here too.
@@ -4214,10 +4216,19 @@
             // if a talisman already has the special, it gets the related optimal talisman"): a sent plan says which specials
             // it was made with; otherwise they are shared out here as the simulator shares them.
             let mine = pkg.plan ? (Array.isArray(pkg.plan.mine) ? pkg.plan.mine : null) : null;
+            // A special on a talisman that is not on the belt is had too (operator, 2026-12-29: "I already have it, and it
+            // should know that"): it stays that talisman's, and no other talisman is aimed at it.
+            const special = new Set((pkg.modifiers || []).filter(m => m.group === "special").map(m => m.hrid));
+            const spare = [...talismans.values()].filter(tl => isCombat(tl) && !(Number(tl.slotIndex) > 0) && String(tl.id) !== String(exceptId) && linesOf(tl).some(l => special.has(l.hrid)));
+            const spareHas = new Set(spare.flatMap(tl => linesOf(tl).map(l => l.hrid).filter(h => special.has(h))));
             if (!pkg.plan && exceptId != null && typeof built.planner.shareSpecials === "function") {
                 const belt = [...talismans.values()].filter(tl => isCombat(tl) && Number(tl.slotIndex) > 0).sort((a, b) => Number(a.slotIndex) - Number(b.slotIndex));
                 const at = belt.findIndex(tl => String(tl.id) === String(exceptId)), me = talismans.get(String(exceptId)), list = belt.map(tl => ({ modifiers: linesOf(tl) }));
-                mine = built.planner.shareSpecials(weights || pkg.weights, at >= 0 ? list : [...list, me ? { modifiers: linesOf(me) } : null])[at >= 0 ? at : list.length] || [];
+                const all = [...(at >= 0 ? list : [...list, me ? { modifiers: linesOf(me) } : null]), ...spare.map(tl => ({ modifiers: linesOf(tl) }))];
+                mine = built.planner.shareSpecials(weights || pkg.weights, all)[at >= 0 ? at : list.length] || [];
+            } else if (Array.isArray(mine) && spareHas.size) {
+                const own = new Set(exceptId != null && talismans.get(String(exceptId)) ? linesOf(talismans.get(String(exceptId))).map(l => l.hrid) : []);
+                mine = mine.filter(h => !spareHas.has(h) || own.has(h));
             }
             return { planner: built.planner, m: built.planner.valueModel(weights || pkg.weights, context, { slots: Number(pkg.belt && pkg.belt.slots) || null, keep: own ? linesOf(own).map(l => l.hrid) : null, mine }) };
         }
