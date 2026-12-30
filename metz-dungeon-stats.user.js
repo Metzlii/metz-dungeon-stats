@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.89
+// @version      0.2.90
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.89";
+    const VERSION = "0.2.90";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-29.2";
+    const BUILD = "2026-12-29.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -4569,7 +4569,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}
                         <button type="button" class="mtal-btn" data-mtal-plan="left" data-set="${esc(step.solver.set)}" data-left="${esc(coinsText(step.solver.left))}" title="${esc(t("Correct the coins left for this talisman"))}">${esc(t("Set coins left"))}</button></div>`
                         : step && step.solver && step.solver.offer ? `<div class="mtal-muted"><button type="button" class="mtal-btn" data-mtal-plan="attach" data-set="${esc(step.solver.offer)}" data-tid="${esc(tl.id)}" title="${esc(t("Follow the plan the simulator sent for a new talisman on this one"))}">${esc(t("Use the sent plan here"))}</button></div>` : "")
-                    + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}${meta ? "" : clearButtons(true)}</div>` + legend() + viewSwitch();
+                    + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</div>` + (meta || !clearButtons(true) ? "" : `<div class="mtal-view">${clearButtons(true).trim()}</div>`) + legend() + viewSwitch();
             }
             // The advice in a panel of its own, docked to the window's left with its bottom level with the window's
             // (operator, 2026-11-26: the box had grown taller than the window's own content); inside the window as before
