@@ -716,5 +716,5 @@
  "No orb prices to work a plan out with: use Send to game on the simulator once more.",
  "Coins to spend on this talisman (for example 1.5B or 800M)",
  "On average this plan ends at {p} of the best talisman and spends {coins}.",
- "Best for this talisman: {lines}"
+ "Best for this talisman"
 ]

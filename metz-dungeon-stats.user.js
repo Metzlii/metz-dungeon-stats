@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.91
+// @version      0.2.92
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.91";
+    const VERSION = "0.2.92";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-29.4";
+    const BUILD = "2026-12-29.5";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -4379,6 +4379,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const ROLL_ORBS = ["reforging", "reshaping", "mutation", "focus", "attunement", "exchange"];
         const orbPrices = () => { if (!pkg) return null; let p = null; try { p = typeof host.prices === "function" ? host.prices(pkg) : pkg.orbPrices; } catch (_e) { p = null; }
             return p && ROLL_ORBS.some(k => p[k] != null) ? p : null; };
+        // The best talisman this one is measured against, as a card in the game's tooltip look above the panel (operator,
+        // 2026-12-29: "an image of what the 'best' talisman ... is"; "a tooltip in the game's style"; "Above the green box
+        // is probably a good place for it").
+        const bestCard = dm => { const lines = (dm.m.bestLines || []), top = (pkg.info && pkg.info.maxGrade) || 6;
+            return !lines.length ? "" : `<div class="mtal-tip"><b>${esc(t("Best for this talisman"))}</b>`
+                + lines.map(h => `<span class="mtal-tip-row"><span class="${dm.m.special && dm.m.special.has(h) ? "mtal-tip-special" : ""}">${esc(t(nameOf(h)))}</span> <span class="mtal-g6">[G${top}]</span></span>`).join("") + `</div>`; };
         const canSolve = () => !!(pkg && host.solver && typeof host.solver.solve === "function");
         const solveButton = (tl, step) => (!canSolve() || host.solver.working(tl.id) ? "" : `<button type="button" class="mtal-btn" data-mtal-plan="solve" data-tid="${esc(tl.id)}" data-left="${esc(step && step.solver && step.solver.set ? coinsText(step.solver.left) : "")}"${host.solver.busy() || !orbPrices() ? " disabled" : ""} title="${esc(t("Work out the best use of a coin budget on this talisman, here in the game"))}">${esc(t("Work out a plan here"))}</button>`);
         const solveLine = tl => { if (!canSolve()) return "";
@@ -4441,6 +4447,9 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (clicks || (typeof host.clear !== "function" && typeof host.toSite !== "function")) return;
             clicks = true;
             document.addEventListener("click", e => {
+                // With both scripts installed the panel's buttons are the leading script's: the other one answering too
+                // asked for the coins twice and worked the plan out twice (operator, 2026-12-29).
+                if (typeof host.yield === "function" && host.yield()) return;
                 const pickView = e.target && e.target.closest && e.target.closest("button[data-mtal-view]");
                 if (pickView) {
                     e.preventDefault(); e.stopPropagation();
@@ -4705,9 +4714,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 for (const el of [...modal.querySelectorAll(".mtal-pick"), ...document.querySelectorAll('[class*="ItemSelector_menu"] .mtal-pick, .MuiPopper-root .mtal-pick')]) if (!picks.has(el)) el.classList.remove("mtal-pick");
                 for (const el of picks) if (!el.classList.contains("mtal-pick")) el.classList.add("mtal-pick");
                 const shown = viewKey() === "plan" ? [`${fmt(value)} ${t(unit())}`, ...others(tl)] : [`${fmt(dm.m.value(lines))} ${t(viewUnit())}`, `${fmt(value)} ${t(unit())}`];
-                html = `<div><b>${esc(t("Worth"))}</b> ${shown.map(esc).join(" · ")} · ${esc(t("{p} of the best talisman", { p: pct(dm.m.share(lines)) }))}`
+                html = bestCard(dm) + `<div><b>${esc(t("Worth"))}</b> ${shown.map(esc).join(" · ")} · ${esc(t("{p} of the best talisman", { p: pct(dm.m.share(lines)) }))}`
                     + ` · ${esc(t("{p} with every line at G6", { p: pct(dm.m.share(atSix(lines))) }))}</div>`
-                    + (dm.m.bestLines && dm.m.bestLines.length ? `<div class="mtal-muted">${esc(t("Best for this talisman: {lines}", { lines: dm.m.bestLines.map(h => `${t(nameOf(h))} G${(pkg.info && pkg.info.maxGrade) || 6}`).join(" · ") }))}</div>` : "")
                     + (verdict ? `<div class="mtal-verdict">${esc(verdict)}</div>` : "")
                     + (rollLine ? `<div class="mtal-muted">${esc(rollLine)}</div>` : "")
                     + (typeof host.spent === "function" && host.spent(tl) ? `<div class="mtal-muted">${esc(host.spent(tl))}</div>` : "")
@@ -4881,6 +4889,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // The game's reroll box keeps empty space below the orb picker (121 px for a 60 px picker, operator's capture
         // 2026-11-26); it shrinks to what it holds.
         const CSS = ".mtal-dock{position:fixed;z-index:1400;width:360px;box-sizing:border-box;margin:0!important;background:#1d2b2a!important;color:#e6eff3;box-shadow:0 10px 30px rgba(0,0,0,.55);font-family:Inter,system-ui,sans-serif}"
+            + ".mtal-tip{display:block;margin:0 0 6px;padding:8px 10px;border-radius:6px;border:1px solid #98a7e9;background:#131419;color:#e7e7e7;font-size:12.5px;line-height:1.5;font-weight:400;box-shadow:0 4px 14px rgba(0,0,0,.6)}"
+            + ".mtal-dock .mtal-tip{position:absolute;left:-1px;right:-1px;bottom:calc(100% + 6px);margin:0}.mtal-tip b{display:block;margin-bottom:3px;color:#98a7e9}.mtal-tip-row{display:flex;justify-content:space-between;gap:14px}.mtal-tip-special{color:#f0c36d}"
             + ".mtal-bar{height:4px;margin-top:3px;border-radius:2px;background:rgba(255,255,255,.14);overflow:hidden}.mtal-bar i{display:block;height:100%;background:#8fe3b5}.mtal-btn[disabled]{opacity:.45;cursor:default}"
             + ".mtal-view{margin-top:6px;font-size:11.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.mtal-view .mtal-btn{margin-left:0}.mtal-btn.mtal-on{border-color:#8fe3b5;color:#8fe3b5}"
             + "label.mtal-untick{outline:2px solid #e26d6d!important;outline-offset:1px}"

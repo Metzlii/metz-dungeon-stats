@@ -716,5 +716,5 @@
  "No orb prices to work a plan out with: use Send to game on the simulator once more.": "没有可用于计算方案的宝珠价格：请在模拟器上再次使用发送到游戏。",
  "Coins to spend on this talisman (for example 1.5B or 800M)": "用于此护符的金币（例如 1.5B 或 800M）",
  "On average this plan ends at {p} of the best talisman and spends {coins}.": "此方案平均达到最佳护符的 {p}，花费 {coins}。",
- "Best for this talisman: {lines}": "此护符的最佳：{lines}"
+ "Best for this talisman": "此护符的最佳"
 }

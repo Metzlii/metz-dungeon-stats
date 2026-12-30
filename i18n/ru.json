@@ -716,5 +716,5 @@
  "No orb prices to work a plan out with: use Send to game on the simulator once more.": "Нет цен на сферы для расчёта плана: ещё раз нажмите «Отправить в игру» в симуляторе.",
  "Coins to spend on this talisman (for example 1.5B or 800M)": "Монеты на этот талисман (например, 1.5B или 800M)",
  "On average this plan ends at {p} of the best talisman and spends {coins}.": "В среднем этот план заканчивается на {p} от лучшего талисмана и тратит {coins}.",
- "Best for this talisman: {lines}": "Лучшее для этого талисмана: {lines}"
+ "Best for this talisman": "Лучшее для этого талисмана"
 }
