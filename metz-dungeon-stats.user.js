@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.93
+// @version      0.2.94
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.93";
+    const VERSION = "0.2.94";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-29.6";
+    const BUILD = "2026-12-29.7";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -4835,13 +4835,16 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (lastHtml.get(box) !== html) { box.innerHTML = html; lastHtml.set(box, html); }
         }
         function drawTab(section) {
-            const worn = [...talismans.values()].filter(tl => isCombat(tl) && Number(tl.slotIndex) > 0);
+            // Only talismans with lines are rated: an equipped talisman with none has nothing to weigh.
+            const worn = [...talismans.values()].filter(tl => isCombat(tl) && Number(tl.slotIndex) > 0 && (tl.modifiers || []).length);
             let box = section.querySelector(":scope > .mtal-tab");
             const mm = model(null);
             // Nothing equipped: nothing to say (operator, 2026-11-26: the line only added noise to the tab). Import weights
             // still shows, so a player with no weights yet can start here.
             let html;
-            if (!mm || !worn.length) { html = importButton().trim(); if (!html) { if (box) box.remove(); return; } }
+            // With weights held the buttons show whatever is equipped (operator, 2026-12-29: "The weights dont show if the
+            // equipped talismans are empty").
+            if (!mm || !worn.length) { html = ((mm ? clearButtons(false) : "") + importButton()).trim(); if (!html) { if (box) box.remove(); return; } }
             else {
                 // Each equipped talisman against the others (a special counts once), the weakest named.
                 const rated = worn.map(tl => { const own = model(tl.id); return { tl, v: own.m.value(linesOf(tl)), s: own.m.share(linesOf(tl)) }; }).sort((a, b) => a.v - b.v);
