@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.101
+// @version      0.2.102
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.101";
+    const VERSION = "0.2.102";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.1";
+    const BUILD = "2026-12-30.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3626,9 +3626,15 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // 0.2.73 (operator, 2026-12-27: a 53 MB import froze the game for minutes with nothing to say it was still going).
     // While an import runs the Import button is off and reads what it is doing, and the work stops every few thousand
     // events so the page can draw and the game carries on.
-    const importing = { text: "" };
+    // 0.2.102 (operator, 2026-12-30: a sync "repeatedly shows importing > saving > checking as it catches each file"): the
+    // button is one bar that only fills. importRecordData(data, label, part) with part = { from, to, text } fills that
+    // stretch of a longer job's bar under the job's own text; the job (Dungeon Stats Sync) starts and clears the bar.
+    const importing = { text: "", share: 0 };
     const IMPORT_LABEL = "Import record file…";
-    function importProgress(text) { importing.text = text || ""; try { const b = document.querySelector("#mds-record-file"); if (b) { b.textContent = importing.text || IMPORT_LABEL; b.disabled = !!importing.text; } } catch (_e) { /* fine */ } }
+    function importProgress(text, share) {
+        importing.text = text || ""; importing.share = text ? Math.max(0, Math.min(1, num(share))) : 0;
+        try { const b = document.querySelector("#mds-record-file"); if (b) { b.textContent = importing.text || IMPORT_LABEL; b.disabled = !!importing.text; b.style.backgroundSize = `${(importing.share * 100).toFixed(1)}% 100%`; } } catch (_e) { /* fine */ }
+    }
     const breathe = () => new Promise(resolve => { try { const ch = new MessageChannel(); ch.port1.onmessage = () => resolve(); ch.port2.postMessage(0); } catch (_e) { setTimeout(resolve, 0); } });
     function naturalKey(e) {
         switch (e.kind) {
@@ -3656,7 +3662,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         if (!isObj(d) || !/^metz-dungeon-stats\//.test(String(d.schema || "")) || !Array.isArray(d.events)) return { error: "not a Metz Dungeon Stats record export" };
         return { data: d };
     }
-    async function importRecordData(d, label) {
+    async function importRecordData(d, label, part) {
+        const job = isObj(part) ? part : null, at01 = x => { const v = job ? num(job.from) + (num(job.to) - num(job.from)) * x : x; importProgress(`${(job && job.text) || "Importing…"} ${Math.floor(v * 100)}%`, v); };
         if (!state.record || !state.ready) throw new Error("no record open");
         const theirs = d.character && d.character.id != null ? String(d.character.id) : null;
         if (theirs && theirs !== String(state.characterId)) return { error: `that export is for character ${d.character.name || theirs}, this record is ${state.characterName || state.characterId}` };
@@ -3677,7 +3684,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const sorted = d.events.filter(isObj).slice().sort((a, b) => num(a.at) - num(b.at));
         let done = 0;
         for (const e of sorted) {
-            if (++done % 4000 === 0) { importProgress(`Importing… ${Math.floor(done / sorted.length * 100)}%`); await breathe(); }
+            if (++done % 1000 === 0) { at01(0.8 * done / sorted.length); await breathe(); }
             if (!e.id || !e.kind || !(num(e.at) > 0)) { out.skipped++; continue; }
             const mine = ids.get(e.id);
             if (mine) { if (JSON.stringify(mine) === JSON.stringify(e)) out.duplicate++; else out.conflict++; continue; }
@@ -3703,14 +3710,15 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const cs = metaOf("chatSeen"); if (Array.isArray(cs)) { for (const k of cs) state.chatSeen.add(k); if (state.chatSeen.size > 1200) { const old = [...state.chatSeen].slice(0, state.chatSeen.size - 1200); for (const k of old) state.chatSeen.delete(k); } state.record.queue("meta", { key: "chatSeen", value: [...state.chatSeen] }); }
         if (isObj(d.talismanSpend)) { const n = importTalismanSpend(d.talismanSpend, d.device); if (n) out.talismanSpend = n; }
         state.timeline.sort((a, b) => a.at - b.at); state.timelineRev++;
-        importProgress("Importing… saving"); await breathe();
+        at01(0.8); await breathe();
         await state.record.flush();
-        if (addedIds.length) { importProgress("Importing… checking"); await breathe(); }
+        if (addedIds.length) { at01(0.9); await breathe(); }
         if (addedIds.length) { const saved = new Set((await state.record.getAll("events")).map(e => e.id)); out.unsaved = addedIds.reduce((n, id) => n + (saved.has(id) ? 0 : 1), 0); }
         const st = state.record.stats(); if (st.failures > failuresBefore) out.writeError = st.lastError || "write failed";
         state.events = await state.record.getAll("events", "at", null, "prev", 200);
         emit("note", { text: `Record import ${label || ""} from ${d.device || "another device"}: ${out.added} events added${Object.keys(out.byKind).length ? ` (${Object.entries(out.byKind).map(([k, v]) => `${v} ${k}`).join(", ")})` : ""}, ${out.duplicate} already here, ${out.skipped} record-specific skipped, ${out.conflict} conflicts kept as ours${out.lootLog ? `; ${out.lootLog} loot log sessions` : ""}${out.marketHistory ? `; ${out.marketHistory} market listings` : ""}${out.xp ? `; ${out.xp} XP sessions` : ""}${out.talismanSpend ? `; talisman spend from ${out.talismanSpend} talisman records` : ""}${out.recordStart ? `; record start moved to ${new Date(out.recordStart).toISOString()}` : ""}${out.unsaved || out.writeError ? `; NOT SAVED: ${out.unsaved || 0} events${out.writeError ? ` (${out.writeError})` : ""}` : ""}`, import: out }, "import");
-        importProgress(""); panel.touch();
+        if (job) at01(1); else importProgress("");
+        panel.touch();
         return out;
     }
     async function importRecordFile(file) {
@@ -5938,7 +5946,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
 #mds-root .mds-tabs{display:inline-grid;grid-template-columns:repeat(6,auto);margin:0 14px;border:1px solid rgba(230,239,243,.16);border-radius:8px;overflow:hidden;align-self:flex-start}
 #mds-root .mds-tabrow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 0}
 #mds-root .mds-bar.mds-io{margin:0 14px;gap:6px 8px;flex:1 1 220px;justify-content:flex-end}
-#mds-root #mds-record-file:disabled{opacity:.75;cursor:progress}
+#mds-root #mds-record-file{background-image:linear-gradient(rgba(69,200,216,.38),rgba(69,200,216,.38));background-repeat:no-repeat;background-size:0 100%}
+#mds-root #mds-record-file:disabled{cursor:progress;min-width:17em;text-align:left;font-variant-numeric:tabular-nums;transition:background-size .25s linear}
 #mds-root .mds-io-l{flex:1 0 100%;text-align:right;font-size:.786em;letter-spacing:.08em;text-transform:uppercase;color:rgba(230,239,243,.6);line-height:1.2}
 #mds-root .mds-tabs button{background:transparent;border:0;border-right:1px solid rgba(230,239,243,.16);border-bottom:1px solid rgba(230,239,243,.16);margin:0 -1px -1px 0;color:#e6eff3;padding:6px 14px;cursor:pointer;font:500 1em/1.2 "Inter",system-ui,sans-serif}
 #mds-root .mds-tabs button.mds-drop{box-shadow:inset 0 0 0 1px #f0a830}
@@ -6494,7 +6503,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // Built once. Refreshes touch only text and table rows, so an open dropdown, the scroll position and an
             // expanded section are never torn down.
             root.innerHTML = `<div class="mds-head"><strong>Metz Dungeon Stats</strong><span class="mds-sub" title="build ${BUILD}">v${VERSION}</span><button class="mds-refresh-prices mds-head-btn" title="Fetch the marketplace prices again now">Refresh prices</button><span class="mds-sub mds-prices-note"></span><button class="mds-next-price mds-head-btn" hidden></button><button class="mds-x" title="Close">×</button></div>
-<div class="mds-tabrow"><div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div><div class="mds-bar mds-io"><span class="mds-io-l">Move the record between PCs</span><button id="mds-export" title="One file with this character's whole record: runs, loot, sales, market history and XP. Import it on your other PC">Export record (JSON)</button><button id="mds-record-file" title="Merge a file from your other PC: this character's exported record, or Toolasha's market history on its own (JSON or CSV). Nothing counts twice"${importing.text ? " disabled" : ""}>${importing.text || IMPORT_LABEL}</button><input type="file" id="mds-record-input" accept=".json,.csv,application/json,text/csv" hidden></div></div>
+<div class="mds-tabrow"><div class="mds-tabs">${TABS.map(([k, label]) => `<button role="tab" draggable="true" data-tab="${k}" aria-selected="${k === tab}">${label}</button>`).join("")}</div><div class="mds-bar mds-io"><span class="mds-io-l">Move the record between PCs</span><button id="mds-export" title="One file with this character's whole record: runs, loot, sales, market history and XP. Import it on your other PC">Export record (JSON)</button><button id="mds-record-file" title="Merge a file from your other PC: this character's exported record, or Toolasha's market history on its own (JSON or CSV). Nothing counts twice"${importing.text ? ` disabled style="background-size:${(importing.share * 100).toFixed(1)}% 100%"` : ""}>${importing.text || IMPORT_LABEL}</button><input type="file" id="mds-record-input" accept=".json,.csv,application/json,text/csv" hidden></div></div>
 <div class="mds-body">
 <p class="mds-status" id="mds-status"></p>
 <div class="mds-banner" id="mds-update" hidden><span id="mds-update-text" translate="no"></span><a id="mds-update-go" target="_blank" rel="noopener">Update</a><button class="mds-x" title="Dismiss for this session">×</button></div>
@@ -9340,6 +9349,6 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
     const boot = () => { panel.refresh(); try { labMount(); } catch (error) { warn("lab panel", error); } };
     if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot, { once: true });
     // Diagnostics and the replay harness (test/index.html): feed() takes a frame as the game would send it.
-    W.__mds = { perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, labExportFrames, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
+    W.__mds = { perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, labExportFrames, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importProgress, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
     info(`v${VERSION} loaded`);
 })();
