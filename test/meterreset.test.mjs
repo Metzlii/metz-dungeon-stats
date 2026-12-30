@@ -47,4 +47,9 @@ const A = meterSub(copy(later), early, 1000000).players.A;
 assert.equal(A.buffs.b.ms, 15000, "20 s counted, 5 of them still to run at the reset"); assert.deepEqual(A.deathLog, [{ at: 1000005 }]);
 assert.equal(A.abilities.x.dmg, 40); assert.ok(!("top" in A.abilities.x)); assert.equal(A.abilities.y.top, 60); assert.ok(!A.abilities.z, "an ability not used since is not listed"); assert.ok(Math.abs(A.abilities.x.addedBy.B - 0.2) < 1e-9);
 assert.deepEqual(A.timing.fa, [3, 30, null]); assert.deepEqual(A.timing.fc, [1, 4, 3]);
+// The highest hits since the reset, as they came in: shown though the earlier one is higher, and a hit the list missed that
+// beats the earlier one still counts.
+{ const B = meterSub(copy(later), early, 1000000, { A: { x: 45, y: 20 } }).players.A.abilities; assert.equal(B.x.top, 45); assert.equal(B.y.top, 60); }
+// The meter reports every hit with its ability, once each, the number itself.
+{ const seen = [], x = createMeter({ ability: h => info[h] || null, onHit: (...h) => seen.push(h) }); fight(x, 9, 1, 1, 300, T0); assert.deepEqual(seen, [["Mage", "/abilities/water_strike", 300], ["Mage", "/abilities/water_strike", 300], ["Mage", "/abilities/water_strike", 4400]]); }
 console.log("meter reset: ok");

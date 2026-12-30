@@ -2064,7 +2064,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 // 'high score'"): the most HP one number took off one enemy. Two or more numbers on the enemy in one
                 // message (a repeat from Echo) cannot be told apart, so each counts as their average: never above
                 // the real largest. Thorns shared out between players above is an estimate and sets no record.
-                { const one = e.ddmg > 1 ? Math.round(dmg / e.ddmg) : dmg; if (one > (row.top || 0)) row.top = one; }
+                { const one = e.ddmg > 1 ? Math.round(dmg / e.ddmg) : dmg; if (one > (row.top || 0)) row.top = one; if (cfg.onHit) cfg.onHit(who.s.name, key, one); }
                 if (key === "parry") parried = who.s;
                 if (key === "parry" && ma.length) { (cur.parryWait || (cur.parryWait = [])).push({ by: who.s.name, src: ma[0].s.name, how: ma[0].used }); parryPay(); }
                 // A damage-over-time tick is a fixed share of the hit that applied it (the kernel: the ticks are set
@@ -2296,9 +2296,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         return dst;
     }
     // What a total has gained since an earlier copy of itself (0.2.103, the battle panel's Reset): meterAdd undone. Only
-    // the view is changed, in place; t must be a copy. Two figures cannot be split, a highest hit and a fastest time: one
-    // that is still the earlier copy's is left out until it is beaten. A field the view does not carry (the light one) is passed over.
-    function meterSub(t, b, at) {
+    // the view is changed, in place; t must be a copy. A highest hit cannot be taken off: `tops` ({ player: { ability: hit } })
+    // holds the highest since then, kept as the hits come in (meterResetHit). A fastest time that is still the earlier
+    // copy's is left out until it is beaten. A field the view does not carry (the light one) is passed over.
+    function meterSub(t, b, at, tops) {
         const less = (x, y) => { const v = num(x) - num(y); return v > 1e-6 ? v : 0; };
         const cut = (a, c, keys) => { if (a && c) for (const k of keys) if (a[k] != null) a[k] = less(a[k], c[k]); };
         const map = (a, c) => { if (a && c) for (const k of Object.keys(a)) if (!(a[k] = less(a[k], c[k]))) delete a[k]; };
@@ -2322,7 +2323,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             for (const [k, r] of Object.entries(p.abilities || {})) {
                 const was = (q.abilities || {})[k]; if (!was) continue;
                 const keys = ["dmg", "hits", "misses", "casts", "heal", "added", "timeMs", "crits", "critable", "gapCasts", "prevented"]; cut(r, was, keys);
-                if (r.top != null && r.top === was.top) delete r.top;
+                const best = Math.max(num(((tops || {})[name] || {})[k]), num(r.top) > num(was.top) ? num(r.top) : 0); if (best > 0) r.top = best; else delete r.top;
                 for (const f of ["addedBy", "savedBy", "preventedBy", "byMon", "byMonN"]) map(r[f], was[f]);
                 if (!keys.some(x => num(r[x]) > 0) && !Object.keys(r.savedBy || {}).length) delete p.abilities[k];
             }
@@ -2350,7 +2351,19 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // </meter>
 
     let buffSources = null;
-    state.meter = createMeter({ isBoss: h => !!(ref.bosses && ref.bosses.has(h)), taskKnown: (name, hrid) => taskKnown(name, hrid), taskSaved: () => tasksAll(), onTask: (name, hrid, isTask) => noteTask(name, hrid, isTask), ability: h => (ref.abilities && ref.abilities[h] && ref.abilities[h].meter) || null,
+    // The highest hit of each ability since the battle panel's Reset (operator, 2026-12-30: "It should be highest hit since
+    // the reset"), for each of its two settings, beside the recorded data and not in it. A hit counts for This run's reset
+    // in the battle it was pressed in, for All runs' at that place and tier. Written with the checkpoint, only when one moved.
+    let meterTopsMoved = false;
+    function meterResetHit(name, ability, hit) {
+        const all = state.meta && state.meta.meterReset, s = state.meter.session; if (!isObj(all) || !s || !(hit > 0)) return;
+        for (const mode of ["run", "all"]) {
+            const r = all[mode]; if (!r || !(mode === "run" ? num(s.startAt) === num(r.id) : streakKey(s) === r.place)) continue;
+            const tops = state.meta.meterResetTops || (state.meta.meterResetTops = {}), of = tops[mode] || (tops[mode] = {}), mine = of[name] || (of[name] = {});
+            if (hit > num(mine[ability])) { mine[ability] = hit; meterTopsMoved = true; }
+        }
+    }
+    state.meter = createMeter({ onHit: meterResetHit, isBoss: h => !!(ref.bosses && ref.bosses.has(h)), taskKnown: (name, hrid) => taskKnown(name, hrid), taskSaved: () => tasksAll(), onTask: (name, hrid, isTask) => noteTask(name, hrid, isTask), ability: h => (ref.abilities && ref.abilities[h] && ref.abilities[h].meter) || null,
         // The ability a buff comes from, by the buff's own id.
         // The drink a buff comes from: the one of that buff's drinks the player carries.
         buffItem: (u, cons) => ((ref.buffItems && ref.buffItems[u]) || []).find(h => (cons || []).includes(h)) || null,
@@ -2404,6 +2417,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // lost the battle's whole log up to then); the load stores them as a chunk of their own.
         const pend = state.meter.pendingTiming && state.meter.pendingTiming(); if (pend) snap.timing = pend;
         state.record.queue("meta", { key: "meterOpen", value: snap }); meterCheckpointAt = s.lastAt;
+        if (meterTopsMoved) { meterTopsMoved = false; state.record.queue("meta", { key: "meterResetTops", value: state.meta.meterResetTops }); }
     }
     let meterZoneLast = null; // the last place a session was tagged with: {zone, tier, at}
     function meterTag(s) {
@@ -8849,8 +8863,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function bmReset() {
             const s = bmTotals(false); if (!s || !state.record) return;
             const base = JSON.parse(JSON.stringify(s)); delete base.monsters; for (const p of Object.values(base.players || {})) delete p.deathLog;
-            state.meta.meterReset = { ...(isObj(state.meta.meterReset) ? state.meta.meterReset : {}), [bmMode()]: { id: num(s.startAt), at: serverNow(), base, xp: Object.fromEntries(Object.entries(state.partyXp || {}).map(([name, r]) => [name, { t: r.t, map: { ...r.map } }])) } };
-            state.record.queue("meta", { key: "meterReset", value: state.meta.meterReset }); meterCheckpoint();
+            state.meta.meterReset = { ...(isObj(state.meta.meterReset) ? state.meta.meterReset : {}), [bmMode()]: { id: num(s.startAt), place: streakKey(s), at: serverNow(), base, xp: Object.fromEntries(Object.entries(state.partyXp || {}).map(([name, r]) => [name, { t: r.t, map: { ...r.map } }])) } };
+            state.meta.meterResetTops = { ...(isObj(state.meta.meterResetTops) ? state.meta.meterResetTops : {}), [bmMode()]: {} };
+            for (const key of ["meterReset", "meterResetTops"]) state.record.queue("meta", { key, value: state.meta[key] });
+            meterCheckpoint();
         }
         function renderBattleMeter() {
             const host = battlePanel();
@@ -8880,7 +8896,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 return;
             }
             let s = bmTotals(!bmPopName); const cutAt = bmResetOf(s);
-            if (cutAt) s = meterSub(s.live || s.streak ? s : JSON.parse(JSON.stringify(s)), cutAt.base, num(cutAt.at));
+            if (cutAt) s = meterSub(s.live || s.streak ? s : JSON.parse(JSON.stringify(s)), cutAt.base, num(cutAt.at), (state.meta.meterResetTops || {})[bmMode()]);
             xpSince = (cutAt && cutAt.xp) || null;
             const tm = performance.now();
             const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}${cutAt ? ` · ${esc(t("since {time}", { time: fmtClock(num(cutAt.at)) }))}` : ""}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${bmWarnings()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button>${s ? `<button data-bm="reset" title="${esc(t(bmPerRun() ? "Count this run from now. The recorded sessions stay as they are" : "Count all runs from now. The recorded sessions stay as they are"))}">${esc(t("Reset"))}</button>` : ""}<button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="shut" title="${esc(t("Hide the meter. It keeps recording"))}">${esc(t("Hide"))}</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
