@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.90
+// @version      0.2.91
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.90";
+    const VERSION = "0.2.91";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-29.3";
+    const BUILD = "2026-12-29.4";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -66,7 +66,7 @@
     // each piece goes into this script's storage, the one store both pages reach. In the game tab each piece is moved
     // into the game tab's own IndexedDB and blanked here, so the script's storage only ever holds what is in flight.
     function talismanTablesCarrier({ gmGet, gmSet, prefix, log }) {
-        const HEAD = prefix + ".head", ACK = prefix + ".ack", pieceKey = (id, i) => `${prefix}.p.${id}.${i}`;
+        const HEAD = prefix + ".head", ACK = prefix + ".ack", KERNEL = prefix + ".kernel", pieceKey = (id, i) => `${prefix}.p.${id}.${i}`;
         const listen = (key, f) => { try { if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(key, () => { f(); }); } catch (_e) { /* not offered */ } };
         // On the simulator's page. `yieldTo`: another script of ours leads there (Metz Dungeon Stats over the Helper).
         const site = ({ yieldTo = () => false } = {}) => {
@@ -84,6 +84,17 @@
                     node.dataset.stored = `${p.id}:${p.i}:ok`;
                 } catch (e) { log("talisman tables: a piece was not stored", e); node.dataset.stored = `${p.id}:${p.i}:error`; }
             });
+            // The solver's kernel file on its own (#zone-talisman-kernel): the simulator sends it with the weights, so a plan can
+            // be worked out in the game tab (talismanGameSolve). Kept once; the page is told which one is held.
+            const held = () => gmGet(KERNEL).then(k => { if (k && k.v) document.documentElement.dataset.talismanKernelHeld = String(k.v); }, () => {});
+            document.addEventListener("zone-talisman-kernel", async () => {
+                const node = document.getElementById("zone-talisman-kernel");
+                if (!node || yieldTo()) return;
+                let p = null; try { p = JSON.parse(node.textContent || "null"); } catch (_e) { p = null; }
+                if (!p || p.schema !== "metz-talisman-kernel/1" || typeof p.v !== "string" || !/^[a-z0-9]{6,40}$/.test(p.v) || typeof p.data !== "string") return;
+                try { await gmSet(KERNEL, { v: p.v, d: p.data, at: Date.now() }); node.dataset.stored = `${p.v}:ok`; node.textContent = ""; held(); } catch (e) { log("talisman kernel: not stored", e); node.dataset.stored = `${p.v}:error`; }
+            });
+            held();
             // How far the game tab has got, for the page's progress bar.
             const ack = () => gmGet(ACK).then(a => { if (a && a.id) document.documentElement.dataset.talismanTablesInGame = `${a.id}:${a.got}:${a.n}`; }, () => {});
             ack(); listen(ACK, ack); setInterval(ack, 1500);
@@ -123,10 +134,7 @@
                             }
                             if (have.size === head.n && before < head.n) {
                                 // The newest few sets stay; an older one goes with its pieces.
-                                const all = (await tx(db, "sets", "readonly", s => s.getAll())) || [];
-                                for (const old of all.sort((a, b) => b.at - a.at).slice(KEEP)) {
-                                    await tx(db, "pieces", "readwrite", s => s.delete(IDBKeyRange.bound(`${old.id}:`, `${old.id}:\uffff`)));
-                                    await tx(db, "sets", "readwrite", s => s.delete(old.id)); }
+                                await prune(db);
                                 onSet(head.id);
                             }
                         } finally { db.close(); }
@@ -136,8 +144,23 @@
                 if (again) { again = false; pull(); }
             };
 pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); }, 3000);
+            const prune = async db => { const all = (await tx(db, "sets", "readonly", s => s.getAll())) || [];
+                for (const old of all.sort((a, b) => b.at - a.at).slice(KEEP)) {
+                    await tx(db, "pieces", "readwrite", s => s.delete(IDBKeyRange.bound(`${old.id}:`, `${old.id}:\uffff`)));
+                    await tx(db, "sets", "readwrite", s => s.delete(old.id)); } };
             return {
                 onSet: f => { onSet = f; },
+                // The kernel file the simulator sent with the weights; else the one that came with the newest sent set.
+                engine: async () => { const k = await gmGet(KERNEL); if (k && k.d) return unpack(k.d);
+                    const db = await open(); try { const all = ((await tx(db, "sets", "readonly", s => s.getAll())) || []).filter(x => x.have.length === x.n).sort((a, b) => b.at - a.at);
+                        return all.length ? await tx(db, "pieces", "readonly", s => s.get(`${all[0].id}:${all[0].n - 1}`)) : null; } finally { db.close(); } },
+                // A set worked out in the game tab, kept as a sent one is: the manifest, one table per step, the kernel file last.
+                store: async (manifest, tables, kernel) => { const db = await open(); try { const id = manifest.id, n = tables.length + 2;
+                    await tx(db, "pieces", "readwrite", s => s.put(manifest, `${id}:0`));
+                    for (let q = 0; q < tables.length; q++) await tx(db, "pieces", "readwrite", s => s.put(tables[q].buffer, `${id}:${q + 1}`));
+                    await tx(db, "pieces", "readwrite", s => s.put(kernel, `${id}:${n - 1}`));
+                    await tx(db, "sets", "readwrite", s => s.put({ id, n, have: Array.from({ length: n }, (_, i) => i), at: Date.now() }, id));
+                    await prune(db); } finally { db.close(); } onSet(manifest.id); },
                 // The complete sets, newest first, each with its manifest; and one table of a set (step q of the manifest's steps).
                 sets: async () => { const db = await open(); try { const all = ((await tx(db, "sets", "readonly", s => s.getAll())) || []).filter(x => x.have.length === x.n).sort((a, b) => b.at - a.at), out = [];
                     for (const x of all) { const manifest = await tx(db, "pieces", "readonly", s => s.get(`${x.id}:0`)); if (manifest) out.push({ id: x.id, at: x.at, n: x.n, manifest }); } return out; } finally { db.close(); } },
@@ -148,6 +171,50 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         };
         return { site, game };
     }
+    // BEGIN talismanGameSolve
+    // The in-game solve (operator, 2026-12-29: "add the in game crafting solver ... It'd still need to have weights sent
+    // from the site"). The kernel does all of it (kernel-talisman/src/game.rs: the setup, one solve per price of money,
+    // and the choice of how hard to push); this lays out what the script knows as the numbers it takes and reads the
+    // answer back. `model` is talismanPlanner's value model for the talisman (line, best, specialCap).
+    //   mods: the simulator's modifier list in its order ({ hrid, group, weight }); start: [{ hrid, grade, locked }];
+    //   prices: coins by item key (reforging ... binding, basicCore, advancedCore, expertCore), null when unknown.
+    const TALISMAN_GAME_ITEMS = { reforging: "/items/reforging_orb", reshaping: "/items/reshaping_orb", mutation: "/items/mutation_orb", focus: "/items/focus_orb", attunement: "/items/attunement_orb",
+        exchange: "/items/exchange_orb", binding: "/items/binding_orb", basicCore: "/items/basic_talisman_core", advancedCore: "/items/advanced_talisman_core", expertCore: "/items/expert_talisman_core" };
+    const TALISMAN_GAME_PRICES = ["reforging", "reshaping", "mutation", "focus", "attunement", "exchange", "binding", "expertCore"];
+    function talismanGameInput({ mods, model, start, budget, prices, seed = 1, tries = 1000, rules = {} }) {
+        const r = { gradeWeights: [32, 16, 8, 4, 2, 1], shiftDown: 0.65, shiftUp: 0.15, maxGrade: 6, focusWeight: 5, exchangeShuffles: false, ...rules };
+        const at = new Map(mods.map((m, i) => [m.hrid, i])), coin = k => (prices[k] == null ? NaN : Number(prices[k]));
+        if (start.length > 4 || start.some(l => !at.has(l.hrid))) return null;
+        // Built to three lines before anything is rolled: a first line is one Basic Talisman Core, the second five, the third one Advanced.
+        const build = (start.length ? 0 : coin("basicCore")) + (start.length < 2 ? 5 * coin("basicCore") : 0) + (start.length < 3 ? coin("advancedCore") : 0);
+        const head = [budget, model.best, model.specialCap, seed, tries, r.exchangeShuffles ? 1 : 0, start.length < 3 ? build : NaN, r.shiftDown, r.shiftUp, r.maxGrade, r.focusWeight, mods.length, start.length];
+        for (let i = 0; i < 4; i++) { const l = start[i]; head.push(l ? at.get(l.hrid) : 0, l ? l.grade : 0, l && l.locked ? 1 : 0); }
+        head.push(...r.gradeWeights, ...TALISMAN_GAME_PRICES.map(coin));
+        for (const m of mods) head.push(Number(m.weight), m.group === "special" ? 1 : 0, ...[1, 2, 3, 4, 5, 6].map(g => model.line(m.hrid, g)));
+        return Float64Array.from(head);
+    }
+    // Runs it. `tick(done, total)` after each piece of work; `pause()` between pieces (a promise) keeps the page alive
+    // when this runs on the page's own thread. Resolves what a sent set's manifest holds, and one table per step.
+    async function talismanGameRun(kernelBytes, input, mods, tick = () => {}, pause = () => null) {
+        const { instance } = await WebAssembly.instantiate(kernelBytes, {}), ex = instance.exports;
+        if (typeof ex.tg_new !== "function") throw new Error("old kernel");
+        const p = ex.ts_alloc(input.length) >>> 0; new Float64Array(ex.memory.buffer).set(input, p / 8);
+        const g = ex.tg_new(p, input.length) >>> 0; ex.ts_free(p, input.length);
+        try {
+            const total = ex.tg_work(g) >>> 0;
+            for (let left = total; left > 0;) { left = ex.tg_step(g) >>> 0; tick(total - left, total); await pause(); }
+            // The kernel's memory can move whenever it allocates: a view is made after the call it is for, never before.
+            const outAt = ex.tg_out(g) >>> 0, o = new Float64Array(ex.memory.buffer, outAt, ex.tg_out_len(g) >>> 0).slice();
+            const [k, mean, spend, states, steps, classes, sets, setupLen] = o;
+            let q = 8; const take = n => { const part = Array.from(o.subarray(q, q + n)); q += n; return part; };
+            const js = take(steps), lambdas = take(steps), cfg = take(setupLen), classOf = take(mods.length), focusSets = [];
+            for (let f = 0; f < sets; f++) focusSets.push(take(take(1)[0]).map(i => mods[i].hrid));
+            const tables = js.map((_, i) => { const at = ex.tg_table(g, i) >>> 0; return new Float32Array(ex.memory.buffer, at, states).slice(); });
+            return { k, mean, spend, states, steps: js.map((j, i) => ({ j, lambda: lambdas[i] })), tables,
+                kernel: { cfg, prices: Array.from(input.subarray(31, 39), v => (Number.isNaN(v) ? null : v)), classes, classOf: Object.fromEntries(mods.map((m, i) => [m.hrid, classOf[i]])), focusSets } };
+        } finally { ex.tg_drop(g); }
+    }
+    // END talismanGameSolve
     // What to do next with a talisman, read from the tables the simulator sent (operator, 2026-12-29). The decision is the
     // simulator's own (talismanSolver.mjs playBudget): the table for the price of money nearest k x the best talisman /
     // the coins left, the best action whose cost the coins left cover, and a new roll kept when the talisman it gives is
@@ -200,7 +267,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (!sets.length) return null;
             const { set, offer } = setFor(tl, lines);
             if (!set) return { none: true, offer: offer ? offer.id : null };
-            const m = set.manifest, spent = Number((state()[set.id] || {}).spent) || 0, left = Math.max(0, m.budget - spent), base = { set: set.id, budget: m.budget, left };
+            const m = set.manifest, spent = Number((state()[set.id] || {}).spent) || 0, left = Math.max(0, m.budget - spent), base = { set: set.id, budget: m.budget, left, ...(m.madeHere && m.mean > 0 && m.best > 0 ? { share: m.mean / m.best, spend: m.spend } : {}) };
             if (lines.length < 3) return { ...base, act: "build" };
             const want = (Number(m.k) || 0.12) * m.best / Math.max(left, 1e-9);
             if (want > 6 * m.best / m.budget) return { ...base, act: "stop", why: "budget" };
@@ -228,7 +295,42 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (pick.act === 6) { let p = -1; lines.forEach((l, i) => { if (!l.locked && kindOf(l) === pick.extra && (p < 0 || worth(l) > worth(lines[p]))) p = i; }); out.lock = p; }
             return out;
         }
-        return { step, reload,
+        // A plan worked out here (talismanGameSolve): off the page's thread when the page allows a worker, else in pieces on
+        // it. One at a time. The answer is kept as a sent set is, tied to the talisman it was made for.
+        let working = null, failed = null;
+        const away = (bytes, input, mods, tick) => new Promise((res, rej) => {
+            let w = null, url = null, heard = false;
+            const end = (f, v) => { try { if (w) w.terminate(); } catch (_e) { /* gone */ } try { if (url) URL.revokeObjectURL(url); } catch (_e) { /* gone */ } f(v); };
+            const none = () => Object.assign(new Error("no worker"), { noWorker: true });
+            try { url = URL.createObjectURL(new Blob([`${talismanGameRun.toString()}\nonmessage = e => talismanGameRun(e.data.bytes, e.data.input, e.data.mods, (done, total) => postMessage({ done, total })).then(out => postMessage({ out }, out.tables.map(x => x.buffer)), error => postMessage({ error: String((error && error.message) || error) }));`], { type: "text/javascript" }));
+                w = new Worker(url); } catch (_e) { end(rej, none()); return; }
+            w.onmessage = e => { heard = true; const d = e.data || {}; if (d.out) end(res, d.out); else if (d.error) end(rej, new Error(d.error)); else tick(d.done, d.total); };
+            w.onerror = e => { if (e && e.preventDefault) e.preventDefault(); end(rej, heard ? new Error((e && e.message) || "worker") : none()); };
+            w.postMessage({ bytes, input, mods });
+        });
+        // { tl, lines, mods, model, budget, prices }: see talismanGameInput. Resolves true when the plan is kept.
+        const solve = async ({ tl, lines, mods, model, budget, prices }) => {
+            if (working) return false;
+            const tid = String(tl.id); failed = null; working = { tid, done: 0, total: 0 }; onChange();
+            try {
+                const bytes = await carry.engine();
+                if (!bytes) throw Object.assign(new Error("no kernel"), { code: "kernel" });
+                const input = talismanGameInput({ mods, model, start: lines, budget, prices });
+                if (!input) throw new Error("a line of this talisman is not in the simulator's list");
+                const tick = (done, total) => { if (working) { working = { tid, done, total }; onChange(); } };
+                let out; try { out = await away(bytes.slice(0), input, mods, tick); }
+                catch (e) { if (!e.noWorker) throw e; out = await talismanGameRun(bytes, input, mods, tick, () => new Promise(r => setTimeout(r, 0))); }
+                const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+                await carry.store({ schema: "metz-talisman-tables/1", id, at: new Date().toISOString(), madeHere: true, states: out.states, steps: out.steps, best: model.best, budget, prices, k: out.k,
+                    mean: out.mean, spend: out.spend, start: lines.map(l => ({ hrid: l.hrid, grade: l.grade })), talismanId: tid, kernel: out.kernel }, out.tables, bytes);
+                const st = state(); for (const key of Object.keys(st)) if (st[key] && st[key].tid === tid) delete st[key]; st[id] = { tid, spent: 0 }; save(st);
+                working = null; loaded = false; reload(); return true;
+            } catch (e) { log("talisman plan: not worked out here", e); working = null; failed = { tid, code: e && e.code === "kernel" ? "kernel" : /old kernel/.test(String(e && e.message)) ? "kernel" : "failed" }; onChange(); return false; }
+        };
+        return { step, reload, solve,
+            // How far a plan being worked out here has got ({ done, total }), and why the last one failed ("kernel": none was sent).
+            working: tid => (working && working.tid === String(tid) ? working : null), busy: () => !!working,
+            failed: tid => (failed && failed.tid === String(tid) ? failed.code : null),
             // Ties the set to this talisman (a new talisman has nothing to be matched by).
             attach: (setId, tid) => { const st = state(); st[setId] = { tid: String(tid), spent: 0 }; save(st); onChange(); },
             // Orbs and cores used on a talisman, { item hrid: count }: their cost at the sent prices comes off its coins left.
@@ -3831,13 +3933,30 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
         /** The value model: a line's worth, the best talisman, a talisman's share. Lines are `{ hrid, grade, locked }`. */
-        function valueModel(weights, context = [], { slots = null, keep = null } = {}) {
+        /**
+          * Which specials each talisman of a belt is measured against (operator, 2026-12-29: "the belt from left to right if
+          * they have no specials, but obviously if a talisman already has the special, it gets the related optimal talisman").
+          * `belt`: the talismans in slot order, a new one (null) last. A special a talisman holds is its own; the specials
+          * nobody holds go to the talismans without one, left to right, best first, while one is worth more than the
+          * ordinary line it takes the place of. Returns one list of special hrids per talisman, for valueModel's `mine`.
+          */
+        function shareSpecials(weights, belt) {
+            const G = TALISMAN_INFO.maxGrade, v = h => Math.max(0, n(weights?.[h]?.[G - 1]));
+            const specials = TALISMAN_MODIFIERS.filter(m => m.group === "special" && v(m.hrid) > 0).map(m => m.hrid).sort((a, b) => v(b) - v(a));
+            const ordinary = TALISMAN_MODIFIERS.filter(m => m.group !== "special").map(m => v(m.hrid)).sort((a, b) => b - a);
+            const held = (belt || []).map(t => (t?.modifiers || []).map(m => String(m.hrid || m.modifierHrid)).filter(h => specials.includes(h)));
+            const taken = new Set(held.flat()), free = specials.filter(h => !taken.has(h));
+            return held.map(mine => { if (mine.length || !free.length || !(v(free[0]) > (ordinary[TALISMAN_INFO.maxModifierCount - 1] || 0))) return mine; return [free.shift()]; });
+        }
+        function valueModel(weights, context = [], { slots = null, keep = null, mine = null } = {}) {
             const special = new Set(TALISMAN_MODIFIERS.filter(m => m.group === "special").map(m => m.hrid));
             const w = (h, g) => n(weights?.[h]?.[g - 1]);
             // A special already on another talisman of the belt is worth nothing here: only the best copy counts in game, and a
             // player who settled for a G4 or G5 of it means to raise that one (operator, 2026-11-25), not to roll it again.
             const elsewhere = new Set();
             for (const t of context || []) for (const m of t?.modifiers || []) if (special.has(m.hrid)) elsewhere.add(m.hrid);
+            // `mine` (shareSpecials): the only specials this talisman is measured with; every other one is another talisman's.
+            if (Array.isArray(mine)) for (const h of special) if (!mine.includes(h)) elsewhere.add(h);
             const table = new Map(TALISMAN_MODIFIERS.map(m => [m.hrid, Array.from({ length: TALISMAN_INFO.maxGrade + 1 }, (_, g) => (g && !elsewhere.has(m.hrid) ? Math.max(0, w(m.hrid, g)) : 0))]));
             const line = (h, g) => table.get(h)?.[g] || 0;
             const top = TALISMAN_MODIFIERS.map(m => ({ hrid: m.hrid, v: line(m.hrid, TALISMAN_INFO.maxGrade) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
@@ -3850,7 +3969,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             // the belt, an ordinary modifier on every talisman. With the belt's free slots known, the specials are shared out the
             // way the belt is worth most: each goes to the talisman with the fewest, displacing that one's weakest ordinary line,
             // while it is worth more than that line. The best talisman is the best of that belt. Without a slot count: as before.
-            const free = Number.isFinite(Number(slots)) && Number(slots) > 0 ? Math.max(1, Math.floor(Number(slots)) - (context || []).length) : null;
+            const free = Array.isArray(mine) ? 1 : Number.isFinite(Number(slots)) && Number(slots) > 0 ? Math.max(1, Math.floor(Number(slots)) - (context || []).length) : null;
             if (free) {
                 const ordinary = top.filter(x => !special.has(x.hrid)).slice(0, TALISMAN_INFO.maxModifierCount);
                 const belt = Array.from({ length: free }, () => []);
@@ -4148,7 +4267,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
           *  onto it): what landing a special at G6 on another talisman takes, the saving when a talisman keeps it instead. */
         function routeFor(model, price, key, exchange = "derangement") { return routeNext(model, price, "attunement", { key, keys: [key], target: 1, exchange }); }
 
-        return { valueModel, plans, step, routeFor, PHASE_ORDER, phaseRank };
+        return { valueModel, shareSpecials, plans, step, routeFor, PHASE_ORDER, phaseRank };
     }
     // END talismanPlanner
     // BEGIN talismanAdvisor (synced into the userscripts; edit userscripts/shared/talisman-advisor.js only)
@@ -4174,7 +4293,16 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             // The belt's slots (the package's belt): the best talisman shares the specials out across them, as on the site.
             // With the plan's "keep the ones it has", this talisman's own specials stay in its target, as on the site.
             const own = pkg.plan && pkg.plan.keepSpecials && exceptId != null && talismans.get(String(exceptId));
-            return { planner: built.planner, m: built.planner.valueModel(weights || pkg.weights, context, { slots: Number(pkg.belt && pkg.belt.slots) || null, keep: own ? linesOf(own).map(l => l.hrid) : null }) };
+            // Its own best talisman (operator, 2026-12-29: "the belt from left to right if they have no specials, but obviously
+            // if a talisman already has the special, it gets the related optimal talisman"): a sent plan says which specials
+            // it was made with; otherwise they are shared out here as the simulator shares them.
+            let mine = pkg.plan ? (Array.isArray(pkg.plan.mine) ? pkg.plan.mine : null) : null;
+            if (!pkg.plan && exceptId != null && typeof built.planner.shareSpecials === "function") {
+                const belt = [...talismans.values()].filter(tl => isCombat(tl) && Number(tl.slotIndex) > 0).sort((a, b) => Number(a.slotIndex) - Number(b.slotIndex));
+                const at = belt.findIndex(tl => String(tl.id) === String(exceptId)), me = talismans.get(String(exceptId)), list = belt.map(tl => ({ modifiers: linesOf(tl) }));
+                mine = built.planner.shareSpecials(weights || pkg.weights, at >= 0 ? list : [...list, me ? { modifiers: linesOf(me) } : null])[at >= 0 ? at : list.length] || [];
+            }
+            return { planner: built.planner, m: built.planner.valueModel(weights || pkg.weights, context, { slots: Number(pkg.belt && pkg.belt.slots) || null, keep: own ? linesOf(own).map(l => l.hrid) : null, mine }) };
         }
         // The talisman in the units it was not ranked by (operator, 2026-11-26: always show XP / h and the pace, run time for
         // a dungeon). The simulator measures every line in all of them (weightsBy, site 1.0.55 on); the run time is worked
@@ -4245,6 +4373,21 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             + (withPlan && pkg.plan ? `<button type="button" class="${cls}" data-mtal-clear="plan" title="${esc(t("Stop showing this crafting plan in the game; the weights stay"))}">${esc(t("Clear plan"))}</button>` : "")
             + `<button type="button" class="${cls}" data-mtal-weights="1" title="${esc(t("Every modifier's worth at each grade on these weights"))}">${esc(t("View weights"))}</button>`
             + `<button type="button" class="${cls}" data-mtal-clear="all" title="${esc(t("Stop showing the simulator's talisman advice in the game until the next Send to game"))}">${esc(t("Clear weights"))}</button>`);
+        // A plan worked out in the game itself (operator, 2026-12-29: "add the in game crafting solver ... It'd still need to
+        // have weights sent from the site"): the button asks for the coins to spend and the script's solver does the rest.
+        // The prices are the host's (its own market prices) or the ones the simulator sent with the weights.
+        const ROLL_ORBS = ["reforging", "reshaping", "mutation", "focus", "attunement", "exchange"];
+        const orbPrices = () => { if (!pkg) return null; let p = null; try { p = typeof host.prices === "function" ? host.prices(pkg) : pkg.orbPrices; } catch (_e) { p = null; }
+            return p && ROLL_ORBS.some(k => p[k] != null) ? p : null; };
+        const canSolve = () => !!(pkg && host.solver && typeof host.solver.solve === "function");
+        const solveButton = (tl, step) => (!canSolve() || host.solver.working(tl.id) ? "" : `<button type="button" class="mtal-btn" data-mtal-plan="solve" data-tid="${esc(tl.id)}" data-left="${esc(step && step.solver && step.solver.set ? coinsText(step.solver.left) : "")}"${host.solver.busy() || !orbPrices() ? " disabled" : ""} title="${esc(t("Work out the best use of a coin budget on this talisman, here in the game"))}">${esc(t("Work out a plan here"))}</button>`);
+        const solveLine = tl => { if (!canSolve()) return "";
+            const w = host.solver.working(tl.id);
+            if (w) return `<div class="mtal-muted">${esc(w.total ? t("Working out a plan here: {done} of {total}", { done: w.done, total: w.total }) : t("Working out a plan here…"))}<div class="mtal-bar"><i style="width:${w.total ? Math.round(100 * w.done / w.total) : 0}%"></i></div></div>`;
+            const why = host.solver.failed(tl.id);
+            const note = why === "kernel" ? t("The solver has not reached the game yet: use Send to game on the simulator once more.") : why ? t("The plan could not be worked out here.")
+                : !orbPrices() ? t("No orb prices to work a plan out with: use Send to game on the simulator once more.") : "";
+            return note ? `<div class="mtal-muted">${esc(note)}</div>` : ""; };
         // The weights themselves (operator, 2026-12-26: "currently all you get is a line telling you they exist"): View
         // weights opens every modifier's worth at each grade, best first, in the unit of the Worth in: switch. What the
         // simulator sent, drawn; nothing is asked of the game.
@@ -4316,7 +4459,11 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 if (wb) { e.preventDefault(); e.stopPropagation(); showWeights = !showWeights; drawWeights(); return; }
                 const pb = e.target && e.target.closest && e.target.closest("button[data-mtal-plan]");
                 if (pb && host.solver) { e.preventDefault(); e.stopPropagation();
-                    try { if (pb.getAttribute("data-mtal-plan") === "attach") host.solver.attach(pb.getAttribute("data-set"), pb.getAttribute("data-tid"));
+                    try { if (pb.getAttribute("data-mtal-plan") === "solve") {
+                            const tl = talismans.get(String(pb.getAttribute("data-tid"))), mm = tl && model(tl.id), prices = orbPrices();
+                            const v = tl && mm && prices ? parseCoins(window.prompt(t("Coins to spend on this talisman (for example 1.5B or 800M)"), pb.getAttribute("data-left") || "")) : null;
+                            if (v > 0) host.solver.solve({ tl, lines: linesOf(tl), mods: pkg.modifiers || [], model: mm.m, budget: v, prices }).then(() => { lastHtml = new WeakMap(); draw(); }, () => {});
+                        } else if (pb.getAttribute("data-mtal-plan") === "attach") host.solver.attach(pb.getAttribute("data-set"), pb.getAttribute("data-tid"));
                         else { const v = parseCoins(window.prompt(t("Coins left for this talisman (for example 1.5B or 800M)"), pb.getAttribute("data-left") || "")); if (v != null) host.solver.setLeft(pb.getAttribute("data-set"), v); }
                     } catch (error) { if (host.log) host.log("talisman plan", error); }
                     lastHtml = new WeakMap(); draw(); return; }
@@ -4560,6 +4707,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 const shown = viewKey() === "plan" ? [`${fmt(value)} ${t(unit())}`, ...others(tl)] : [`${fmt(dm.m.value(lines))} ${t(viewUnit())}`, `${fmt(value)} ${t(unit())}`];
                 html = `<div><b>${esc(t("Worth"))}</b> ${shown.map(esc).join(" · ")} · ${esc(t("{p} of the best talisman", { p: pct(dm.m.share(lines)) }))}`
                     + ` · ${esc(t("{p} with every line at G6", { p: pct(dm.m.share(atSix(lines))) }))}</div>`
+                    + (dm.m.bestLines && dm.m.bestLines.length ? `<div class="mtal-muted">${esc(t("Best for this talisman: {lines}", { lines: dm.m.bestLines.map(h => `${t(nameOf(h))} G${(pkg.info && pkg.info.maxGrade) || 6}`).join(" · ") }))}</div>` : "")
                     + (verdict ? `<div class="mtal-verdict">${esc(verdict)}</div>` : "")
                     + (rollLine ? `<div class="mtal-muted">${esc(rollLine)}</div>` : "")
                     + (typeof host.spent === "function" && host.spent(tl) ? `<div class="mtal-muted">${esc(host.spent(tl))}</div>` : "")
@@ -4568,8 +4716,9 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     + (step && step.focus && step.focus.length ? `<div class="mtal-muted">${esc(t("Focus on: {mods}", { mods: step.focus.join(", ") }))}</div>` : "")
                     + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}
                         <button type="button" class="mtal-btn" data-mtal-plan="left" data-set="${esc(step.solver.set)}" data-left="${esc(coinsText(step.solver.left))}" title="${esc(t("Correct the coins left for this talisman"))}">${esc(t("Set coins left"))}</button></div>`
+                        + (step.solver.share != null ? `<div class="mtal-muted">${esc(t("On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
                         : step && step.solver && step.solver.offer ? `<div class="mtal-muted"><button type="button" class="mtal-btn" data-mtal-plan="attach" data-set="${esc(step.solver.offer)}" data-tid="${esc(tl.id)}" title="${esc(t("Follow the plan the simulator sent for a new talisman on this one"))}">${esc(t("Use the sent plan here"))}</button></div>` : "")
-                    + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</div>` + (meta || !clearButtons(true) ? "" : `<div class="mtal-view">${clearButtons(true).trim()}</div>`) + legend() + viewSwitch();
+                    + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</div>` + solveLine(tl) + ((meta || !clearButtons(true)) && !solveButton(tl, step) ? "" : `<div class="mtal-view">${solveButton(tl, step)}${meta ? "" : clearButtons(true).trim()}</div>`) + legend() + viewSwitch();
             }
             // The advice in a panel of its own, docked to the window's left with its bottom level with the window's
             // (operator, 2026-11-26: the box had grown taller than the window's own content); inside the window as before
@@ -4732,6 +4881,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // The game's reroll box keeps empty space below the orb picker (121 px for a 60 px picker, operator's capture
         // 2026-11-26); it shrinks to what it holds.
         const CSS = ".mtal-dock{position:fixed;z-index:1400;width:360px;box-sizing:border-box;margin:0!important;background:#1d2b2a!important;color:#e6eff3;box-shadow:0 10px 30px rgba(0,0,0,.55);font-family:Inter,system-ui,sans-serif}"
+            + ".mtal-bar{height:4px;margin-top:3px;border-radius:2px;background:rgba(255,255,255,.14);overflow:hidden}.mtal-bar i{display:block;height:100%;background:#8fe3b5}.mtal-btn[disabled]{opacity:.45;cursor:default}"
             + ".mtal-view{margin-top:6px;font-size:11.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.mtal-view .mtal-btn{margin-left:0}.mtal-btn.mtal-on{border-color:#8fe3b5;color:#8fe3b5}"
             + "label.mtal-untick{outline:2px solid #e26d6d!important;outline-offset:1px}"
             + "[class*='TalismanModal_rerollBody']{min-height:0!important;height:auto!important;flex:0 0 auto!important}"
@@ -4804,6 +4954,11 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             // Send to simulator: the talisman as the game's messages have it, for the simulator's Talisman Crafting.
             spent: tl => talismanSpendText(tl),
             solver: talismanSolver,
+            // For a plan worked out here: this script's own market prices (the lowest ask), and for an item it has none
+            // for, the price the simulator sent with the weights.
+            prices: pkg => { try { fetchPrices(); } catch (_e) { /* the sent prices then */ } const sent = (pkg && pkg.orbPrices) || {}, out = {};
+                for (const [key, item] of Object.entries(TALISMAN_GAME_ITEMS)) { const a = askOf(item); out[key] = a != null ? a : sent[key] != null ? sent[key] : null; }
+                return out; },
             toSite: tl => { gmSet(GAME_TALISMAN_KEY, { ...{ schema: "metz-game-talisman/1", from: "metz-dungeon-stats", at: new Date().toISOString(), talisman: { id: tl.id, talismanTypeHrid: tl.talismanTypeHrid || null, lockedModifierHrid: tl.lockedModifierHrid || "", modifiers: (tl.modifiers || []).map(m => ({ hrid: String(m.hrid || m.modifierHrid), grade: Number(m.grade) })),
                 pendingModifiers: Array.isArray(tl.pendingModifiers) && tl.pendingModifiers.length ? tl.pendingModifiers.map(m => ({ hrid: String(m.hrid || m.modifierHrid), grade: Number(m.grade) })) : null } }, player: state.characterName || null }); } });
         talismanSolverRedraw = () => { try { advisor.scan(); } catch (_e) { /* not drawn yet */ } };

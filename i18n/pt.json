@@ -706,5 +706,15 @@
  "Set coins left": "Definir moedas restantes",
  "Follow the plan the simulator sent for a new talisman on this one": "Segue neste o plano que o simulador enviou para um talismã novo",
  "Use the sent plan here": "Usar aqui o plano enviado",
- "Coins left for this talisman (for example 1.5B or 800M)": "Moedas restantes para este talismã (por exemplo 1.5B ou 800M)"
+ "Coins left for this talisman (for example 1.5B or 800M)": "Moedas restantes para este talismã (por exemplo 1.5B ou 800M)",
+ "Work out a plan here": "Calcular um plano aqui",
+ "Work out the best use of a coin budget on this talisman, here in the game": "Calcula o melhor uso de um orçamento de moedas neste talismã, aqui no jogo",
+ "Working out a plan here: {done} of {total}": "A calcular um plano aqui: {done} de {total}",
+ "Working out a plan here…": "A calcular um plano aqui…",
+ "The solver has not reached the game yet: use Send to game on the simulator once more.": "O solucionador ainda não chegou ao jogo: usa Enviar para o jogo no simulador mais uma vez.",
+ "The plan could not be worked out here.": "Não foi possível calcular o plano aqui.",
+ "No orb prices to work a plan out with: use Send to game on the simulator once more.": "Não há preços de orbes para calcular um plano: usa Enviar para o jogo no simulador mais uma vez.",
+ "Coins to spend on this talisman (for example 1.5B or 800M)": "Moedas a gastar neste talismã (por exemplo 1.5B ou 800M)",
+ "On average this plan ends at {p} of the best talisman and spends {coins}.": "Em média este plano termina em {p} do melhor talismã e gasta {coins}.",
+ "Best for this talisman: {lines}": "O melhor para este talismã: {lines}"
 }

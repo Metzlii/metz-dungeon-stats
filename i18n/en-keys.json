@@ -706,5 +706,15 @@
  "Set coins left",
  "Follow the plan the simulator sent for a new talisman on this one",
  "Use the sent plan here",
- "Coins left for this talisman (for example 1.5B or 800M)"
+ "Coins left for this talisman (for example 1.5B or 800M)",
+ "Work out a plan here",
+ "Work out the best use of a coin budget on this talisman, here in the game",
+ "Working out a plan here: {done} of {total}",
+ "Working out a plan here…",
+ "The solver has not reached the game yet: use Send to game on the simulator once more.",
+ "The plan could not be worked out here.",
+ "No orb prices to work a plan out with: use Send to game on the simulator once more.",
+ "Coins to spend on this talisman (for example 1.5B or 800M)",
+ "On average this plan ends at {p} of the best talisman and spends {coins}.",
+ "Best for this talisman: {lines}"
 ]

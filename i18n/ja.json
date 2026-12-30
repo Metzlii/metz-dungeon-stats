@@ -706,5 +706,15 @@
  "Set coins left": "残りコインを設定",
  "Follow the plan the simulator sent for a new talisman on this one": "シミュレーターが新しいタリスマン用に送ったプランをこのタリスマンで使う",
  "Use the sent plan here": "送信されたプランをここで使う",
- "Coins left for this talisman (for example 1.5B or 800M)": "このタリスマンの残りコイン（例: 1.5B、800M）"
+ "Coins left for this talisman (for example 1.5B or 800M)": "このタリスマンの残りコイン（例: 1.5B、800M）",
+ "Work out a plan here": "ここでプランを計算",
+ "Work out the best use of a coin budget on this talisman, here in the game": "このタリスマンに使うコイン予算の最適な使い方を、ゲーム内で計算します",
+ "Working out a plan here: {done} of {total}": "ここでプランを計算中: {done} / {total}",
+ "Working out a plan here…": "ここでプランを計算中…",
+ "The solver has not reached the game yet: use Send to game on the simulator once more.": "ソルバーがまだゲームに届いていません。シミュレーターで「ゲームに送信」をもう一度使ってください。",
+ "The plan could not be worked out here.": "ここではプランを計算できませんでした。",
+ "No orb prices to work a plan out with: use Send to game on the simulator once more.": "プランの計算に使うオーブの価格がありません。シミュレーターで「ゲームに送信」をもう一度使ってください。",
+ "Coins to spend on this talisman (for example 1.5B or 800M)": "このタリスマンに使うコイン（例: 1.5B、800M）",
+ "On average this plan ends at {p} of the best talisman and spends {coins}.": "このプランは平均で最良のタリスマンの {p} に達し、{coins} を使います。",
+ "Best for this talisman: {lines}": "このタリスマンの最良: {lines}"
 }

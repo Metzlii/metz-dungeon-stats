@@ -706,5 +706,15 @@
  "Set coins left": "设置剩余金币",
  "Follow the plan the simulator sent for a new talisman on this one": "在此护符上使用模拟器为新护符发送的方案",
  "Use the sent plan here": "在此使用已发送的方案",
- "Coins left for this talisman (for example 1.5B or 800M)": "此护符的剩余金币（例如 1.5B 或 800M）"
+ "Coins left for this talisman (for example 1.5B or 800M)": "此护符的剩余金币（例如 1.5B 或 800M）",
+ "Work out a plan here": "在此计算方案",
+ "Work out the best use of a coin budget on this talisman, here in the game": "在游戏内计算此护符金币预算的最佳用法",
+ "Working out a plan here: {done} of {total}": "正在此计算方案：{done} / {total}",
+ "Working out a plan here…": "正在此计算方案…",
+ "The solver has not reached the game yet: use Send to game on the simulator once more.": "求解器尚未到达游戏：请在模拟器上再次使用发送到游戏。",
+ "The plan could not be worked out here.": "无法在此计算方案。",
+ "No orb prices to work a plan out with: use Send to game on the simulator once more.": "没有可用于计算方案的宝珠价格：请在模拟器上再次使用发送到游戏。",
+ "Coins to spend on this talisman (for example 1.5B or 800M)": "用于此护符的金币（例如 1.5B 或 800M）",
+ "On average this plan ends at {p} of the best talisman and spends {coins}.": "此方案平均达到最佳护符的 {p}，花费 {coins}。",
+ "Best for this talisman: {lines}": "此护符的最佳：{lines}"
 }

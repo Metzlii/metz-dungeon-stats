@@ -706,5 +706,15 @@
  "Set coins left": "남은 코인 설정",
  "Follow the plan the simulator sent for a new talisman on this one": "시뮬레이터가 새 탈리스만용으로 보낸 플랜을 이 탈리스만에 적용",
  "Use the sent plan here": "보낸 플랜을 여기에 사용",
- "Coins left for this talisman (for example 1.5B or 800M)": "이 탈리스만의 남은 코인 (예: 1.5B 또는 800M)"
+ "Coins left for this talisman (for example 1.5B or 800M)": "이 탈리스만의 남은 코인 (예: 1.5B 또는 800M)",
+ "Work out a plan here": "여기서 플랜 계산",
+ "Work out the best use of a coin budget on this talisman, here in the game": "이 탈리스만에 쓸 코인 예산의 최적 사용법을 게임 안에서 계산합니다",
+ "Working out a plan here: {done} of {total}": "여기서 플랜 계산 중: {done} / {total}",
+ "Working out a plan here…": "여기서 플랜 계산 중…",
+ "The solver has not reached the game yet: use Send to game on the simulator once more.": "솔버가 아직 게임에 도착하지 않았습니다. 시뮬레이터에서 게임으로 보내기를 한 번 더 사용하세요.",
+ "The plan could not be worked out here.": "여기서 플랜을 계산할 수 없습니다.",
+ "No orb prices to work a plan out with: use Send to game on the simulator once more.": "플랜 계산에 쓸 오브 가격이 없습니다. 시뮬레이터에서 게임으로 보내기를 한 번 더 사용하세요.",
+ "Coins to spend on this talisman (for example 1.5B or 800M)": "이 탈리스만에 쓸 코인 (예: 1.5B 또는 800M)",
+ "On average this plan ends at {p} of the best talisman and spends {coins}.": "이 플랜은 평균적으로 최고 탈리스만의 {p}에 도달하고 {coins}을 씁니다.",
+ "Best for this talisman: {lines}": "이 탈리스만의 최선: {lines}"
 }
