@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.107
+// @version      0.2.108
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.107";
+    const VERSION = "0.2.108";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.8";
+    const BUILD = "2026-12-30.9";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -2064,6 +2064,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             // gap in the wave's check. In 254,762 messages recorded without a drop (2026-12-04) a counter rose by two
             // 144 times and never with a monster losing HP.
             const skipped = ch.some(e => e.datk > 1) && ch.some(e => e.side === "m" && e.dhp < 0);
+            // 0.2.108 (operator's recording of 2026-12-30: 4.4 s without a message, then one on Pegasus with skipped
+            // attacks, and 145 ms later Taurus dead with 7 more damage numbers, one attack and no player: 6,619 HP not
+            // credited). After a drop each monster not heard from yet still owes what it lost meanwhile. Its first
+            // message says so by carrying more than one damage number; a single number is one hit, read as ever.
+            const late = new Set(ch.filter(e => e.side === "m" && e.s.behind && e.dhp < 0 && e.ddmg > 1).map(e => e.s));
+            for (const e of ch) if (e.side === "m") e.s.behind = false;
+            if (skipped) for (const u of battle.m) if (u && u.hp > 0 && !ch.some(e => e.s === u)) u.behind = true;
             if (!battle.clearAt && battle.m.length && battle.m.every(x => !x || !(x.hp > 0))) battle.clearAt = at;
             const P = e => cur.players[e.s.name] || (cur.players[e.s.name] = blankPlayer(e.s.name, e.s.id));
             // 0.2.88 (operator's recording of 2026-12-29: 1 HP of thorns off the Luna Empress uncredited). A player a
@@ -2124,7 +2131,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                 if (e.dhp > 0) { battle.healed += e.dhp; cur.monsterHealed += e.dhp; continue; }
                 if (e.dhp === 0) { if (actor && e.ddmg > 0) { abilityRow(P(actor), actor.used).misses++; P(actor).misses++; furyAttack(actor.s, false, at); } continue; }
                 let dmg = -e.dhp; battle.lost += dmg; cur.monsterHpLost += dmg;
-                if (skipped) { cur.offline = (cur.offline || 0) + dmg; continue; }
+                if (skipped || late.has(e.s)) { cur.offline = (cur.offline || 0) + dmg; continue; }
                 let who = null, key = null;
                 if (actor) { who = actor; key = actor.used; const info = abilityOf(key); if (info && info.dot) e.s.dotBy[actor.s.name] = key; }
                 else if (!pa.length || struck) {

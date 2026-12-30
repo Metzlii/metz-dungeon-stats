@@ -353,6 +353,16 @@ console.log("meter: rules ok");
     pm.update(upd(90, { 0: { cHP: 1901, dmgCounter: 1 }, 1: { cHP: 1962, dmgCounter: 1 } }, { 0: { cHP: 14999, atkCounter: 1, dmgCounter: 1 } }), 1000);
     const sp = pm.snapshot(1000);
     assert.equal(sp.unassigned, 0, "one thorns holder beside a parrier who was hit"); assert.equal(sp.players.Thorny.abilities.thorns.dmg, 1);
+    // 0.2.108 (operator's recording of 2026-12-30): the drop shows on one monster; the other, heard from a message later,
+    // died in it with several damage numbers, one attack and no player listed. A lone number after a drop is a plain hit.
+    for (const [numbers, offline, dealt] of [[7, 600, 0], [1, 100, 500]]) {
+        const mt = createMeter({ ability: h => info[h] || null });
+        mt.newBattle(wave(88, 1, [monster("Imp", 500), monster("Golem", 800)]), 0);
+        mt.update(upd(88, { 1: { cHP: 2000, atkCounter: 4, isAutoAtk: true } }, { 1: { cHP: 700, dmgCounter: 5 } }), 4400);
+        mt.update(upd(88, numbers > 1 ? {} : { 0: { cHP: 1000, atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 0, atkCounter: numbers > 1 ? 1 : 0, dmgCounter: numbers } }), 4545);
+        const sl = mt.snapshot();
+        assert.deepEqual([sl.offline, sl.unassigned, sl.players.Mage ? sl.players.Mage.dealt : 0], [offline, 0, dealt]);
+    }
     console.log("offline HP and thorns under a blind: ok");
 }
 
