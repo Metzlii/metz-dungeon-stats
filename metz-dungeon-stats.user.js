@@ -7743,12 +7743,18 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         }
         // A player's XP/hr for the battle meter: the total, and a tooltip with each skill (and, for our own character,
         // the time to the next level from the game's own totals).
+        // The battle panel's Reset starts the rate again too (operator, 2026-12-30: "Is there a reason this reset can't also
+        // reset xp/hr?"): xpSince is each player's experience at the reset, null when none applies. A count begun after
+        // the reset (a player who left and came back) is already newer and stands.
+        let xpSince = null;
         function partyXp(name) {
-            const r = (state.partyXp || {})[name]; if (!r || !(r.t > r.t0)) return null;
-            const hrs = (r.t - r.t0) / 3600e3, rows = Object.entries(r.map).map(([k, v]) => ({ k, perHour: (v - (r.base[k] || 0)) / hrs })).filter(x => x.perHour > 0).sort((a, b) => b.perHour - a.perHour);
+            const r = (state.partyXp || {})[name]; if (!r) return null;
+            const cut = xpSince && xpSince[name], use = cut && num(cut.t) >= num(r.t0), t0 = use ? num(cut.t) : r.t0, base = use ? cut.map || {} : r.base;
+            if (!(r.t > t0)) return null;
+            const hrs = (r.t - t0) / 3600e3, rows = Object.entries(r.map).map(([k, v]) => ({ k, perHour: (v - (base[k] || 0)) / hrs })).filter(x => x.perHour > 0).sort((a, b) => b.perHour - a.perHour);
             const total = rows.reduce((a, x) => a + x.perHour, 0); if (!(total > 0)) return null;
             const me = name === state.characterName;
-            const tip = [t("XP per hour since {time} ago", { time: runwayText((r.t - r.t0) / 1000) })].concat(rows.map(x => {
+            const tip = [t("XP per hour since {time} ago", { time: runwayText((r.t - t0) / 1000) })].concat(rows.map(x => {
                 let line = `${skillName(x.k)}: ${fmtCoins(x.perHour)}`;
                 if (me && state.lifetimeXp[x.k] != null) { const left = toNextLevel(state.lifetimeXp[x.k], state.levels[x.k]); if (left != null && left > 0) line += ` · ${t("next level in {time}", { time: runwayText(left / x.perHour * 3600) })}`; }
                 return line;
@@ -8843,7 +8849,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         function bmReset() {
             const s = bmTotals(false); if (!s || !state.record) return;
             const base = JSON.parse(JSON.stringify(s)); delete base.monsters; for (const p of Object.values(base.players || {})) delete p.deathLog;
-            state.meta.meterReset = { ...(isObj(state.meta.meterReset) ? state.meta.meterReset : {}), [bmMode()]: { id: num(s.startAt), at: serverNow(), base } };
+            state.meta.meterReset = { ...(isObj(state.meta.meterReset) ? state.meta.meterReset : {}), [bmMode()]: { id: num(s.startAt), at: serverNow(), base, xp: Object.fromEntries(Object.entries(state.partyXp || {}).map(([name, r]) => [name, { t: r.t, map: { ...r.map } }])) } };
             state.record.queue("meta", { key: "meterReset", value: state.meta.meterReset }); meterCheckpoint();
         }
         function renderBattleMeter() {
@@ -8875,6 +8881,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
             let s = bmTotals(!bmPopName); const cutAt = bmResetOf(s);
             if (cutAt) s = meterSub(s.live || s.streak ? s : JSON.parse(JSON.stringify(s)), cutAt.base, num(cutAt.at));
+            xpSince = (cutAt && cutAt.xp) || null;
             const tm = performance.now();
             const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}${cutAt ? ` · ${esc(t("since {time}", { time: fmtClock(num(cutAt.at)) }))}` : ""}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${bmWarnings()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button>${s ? `<button data-bm="reset" title="${esc(t(bmPerRun() ? "Count this run from now. The recorded sessions stay as they are" : "Count all runs from now. The recorded sessions stay as they are"))}">${esc(t("Reset"))}</button>` : ""}<button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="shut" title="${esc(t("Hide the meter. It keeps recording"))}">${esc(t("Hide"))}</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
             perfAdd("  └ meter: building the markup", performance.now() - tm, false, tm);
