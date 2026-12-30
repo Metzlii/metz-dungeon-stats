@@ -6034,14 +6034,37 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             t.perToken = best ? best.perToken : null; t.via = best ? best.item : null; t.viaTokens = best ? best.tokens : null;
             t.heldValue = best ? t.held * best.perToken : null; t.holdoverValue = best ? t.holdover * best.perToken : null; t.gainedValue = best ? t.gained * best.perToken : null;
         }
-        // Sold: loot (anything the record saw come out of a chest or a redemption) against everything else.
+        // What of each item is still this record's own loot, walked in time order (operator, 2026-12-30: "Gems from Large
+        // Treasure chests inside constellation chests keep getting added as holdover", "same for the runes"). A sale takes
+        // the loot in stock first; whatever it sold beyond that was bought (gems and runes for orbs) or held before the
+        // record, and is no debt: gained less sold over the whole record made every later drop pay it off as holdover. That part is no loot sold
+        // either (operator, same day: "take the items not from dungeon drops out of lifetime loot"): `lootShare` has how much of
+        // each sale was loot, and the rest stands with the other sales.
+        const stockBy = {}, lootShare = new Map(), rewardIn = [];
+        {
+            const moves = [], add = (item, at, order, qty, sale = null) => { if (qty && gained[item]) moves.push({ item, at, order, qty, sale }); };
+            for (const o of opens) { if (otherIds.has(o.id)) continue; add(o.chest, n(o.at), 1, -(n(o.count) || 1)); for (const g of (o.gains || [])) add(g.item, n(o.at), 0, n(g.qty)); }
+            for (const r of redeems) add(r.item, n(r.at), 0, n(r.itemQty));
+            for (const x of sells) add(x.item, n(x.at), 1, -n(x.qty), x);
+            const seen = [];
+            for (const c of clears) for (const g of [...(c.rewards || []), ...(c.chests || []).filter(x => X.isReward && X.isReward(x.item))]) { add(g.item, n(c.at), 0, n(g.qty)); seen.push({ zone: c.zone, item: g.item, at: n(c.at), qty: n(g.qty) }); }
+            // Rewards only the game's log knows of: in stock when their session ended, the rest from the start.
+            const lots = (X.rewardLots && X.rewardLots()) || [];
+            for (const [zone, z] of Object.entries(rewards)) for (const [h, r] of Object.entries(z.items)) { let left = r.qty - r.seen;
+                for (const l of lots.filter(x => x.zone === zone && x.item === h).sort((a, b) => b.end - a.end)) { const q = Math.min(left, Math.max(0, n(l.qty) - seen.filter(x => x.zone === zone && x.item === h && x.at >= l.start && x.at <= l.end).reduce((t, x) => t + x.qty, 0))); if (q > 0) rewardIn.push({ zone, item: h, at: l.end, qty: q }); left -= q; }
+                if (left > 0) rewardIn.push({ zone, item: h, at: 0, qty: left }); }
+            for (const r of rewardIn) add(r.item, r.at, 0, r.qty);
+            moves.sort((a, b) => a.at - b.at || a.order - b.order);
+            for (const m of moves) { const had = n(stockBy[m.item]); stockBy[m.item] = Math.max(0, had + m.qty); if (m.sale) lootShare.set(m.sale, Math.min(1, had / -m.qty)); }
+        }
+        // Sold: loot (what the record saw come out of a chest, a clear or a redemption) against everything else.
         const lootItems = new Set(Object.keys(gained));
         const sellBy = {}; const sold = { loot: { qty: 0, gross: 0, tax: 0, net: 0 }, other: { qty: 0, gross: 0, tax: 0, net: 0 } };
         for (const s of sells) {
-            const r = bump(sellBy, s.item, () => ({ qty: 0, gross: 0, tax: 0, net: 0, loot: lootItems.has(s.item) }));
+            const r = bump(sellBy, s.item, () => ({ qty: 0, gross: 0, tax: 0, net: 0, loot: lootItems.has(s.item), mine: { qty: 0, gross: 0, tax: 0, net: 0 } })), share = lootShare.get(s) || 0;
             const { tax: taxPaid, net } = saleTax(s);
             r.qty += n(s.qty); r.gross += n(s.gross); r.tax += taxPaid; r.net += net;
-            const b = r.loot ? sold.loot : sold.other; b.qty += n(s.qty); b.gross += n(s.gross); b.tax += taxPaid; b.net += net;
+            for (const [b, part] of [[sold.loot, share], [r.mine, share], [sold.other, 1 - share]]) if (part > 0) { b.qty += Math.round(n(s.qty) * part); b.gross += n(s.gross) * part; b.tax += taxPaid * part; b.net += net * part; }
         }
         // Which chest each sale came from (0.2.71; operator, 2026-12-26: "Items are supposed to be being recorded from each
         // chest opening, and we are timestamping sales. So there's no reason we can't assign alll drops to the dungeon it
@@ -6055,9 +6078,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const lots = {};
             const put = (item, src, qty, bid) => { if (qty > 0) (lots[item] = lots[item] || []).push({ src, qty, bid }); };
             const take = (item, qty) => { const out = [], q = lots[item] || []; while (qty > 1e-9 && q.length) { const l = q[0], t = Math.min(l.qty, qty); out.push({ src: l.src, qty: t, bid: l.bid }); l.qty -= t; qty -= t; if (l.qty <= 1e-9) q.shift(); } if (qty > 1e-9) out.push({ src: null, qty, bid: null }); return out; };
-            // Rewards of clears this record did not see have no time of their own: in stock from the start.
-            for (const [zone, z] of Object.entries(rewards)) for (const [h, r] of Object.entries(z.items)) put(h, zone, r.qty - r.seen, null);
-            const evs = [...clears.filter(c => rewards[c.zone]).map(c => [n(c.at), 0, { reward: c.zone, gains: [...(c.rewards || []), ...(c.chests || []).filter(x => X.isReward && X.isReward(x.item))] }]), ...opens.map(o => [n(o.at), 0, o]), ...redeems.map(r => [n(r.at), 1, r]), ...sells.map(x => [n(x.at), 2, x])].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+            // Rewards of clears this record did not see come in as in the walk above.
+            const evs = [...rewardIn.map(r => [r.at, 0, { reward: r.zone, gains: [{ item: r.item, qty: r.qty }] }]), ...clears.filter(c => rewards[c.zone]).map(c => [n(c.at), 0, { reward: c.zone, gains: [...(c.rewards || []), ...(c.chests || []).filter(x => X.isReward && X.isReward(x.item))] }]), ...opens.map(o => [n(o.at), 0, o]), ...redeems.map(r => [n(r.at), 1, r]), ...sells.map(x => [n(x.at), 2, x])].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
             for (const [, k, e] of evs) {
                 if (e.reward) for (const g of e.gains) put(g.item, e.reward, n(g.qty), n(g.bid) > 0 ? g.bid : null);
                 else if (k === 0) {
@@ -6121,34 +6143,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // Per-item loot rows: what came in, what left, what is still here, what is unaccounted for.
         const keptBy = {}; for (const k of keeps) keptBy[k.item] = (keptBy[k.item] || 0) + n(k.qty);
         const valuedBy = {}; for (const v of values) { const r = bump(valuedBy, v.item, () => ({ qty: 0, value: 0 })); r.qty += n(v.qty); r.value += n(v.qty) * n(v.unitValue); }
-        // What of each item is still this record's own loot, walked in time order (operator, 2026-12-30: "Gems from Large
-        // Treasure chests inside constellation chests keep getting added as holdover", "same for the runes"). A sale takes
-        // the loot in stock first; whatever it sold beyond that was bought (gems and runes for orbs) or held before the
-        // record, and is no debt: gained less sold over the whole record made every later drop pay it off as holdover.
-        const stockBy = {};
-        {
-            const moves = [], add = (item, at, order, qty) => { if (qty && gained[item]) moves.push({ item, at, order, qty }); };
-            for (const o of opens) { if (otherIds.has(o.id)) continue; add(o.chest, n(o.at), 1, -(n(o.count) || 1)); for (const g of (o.gains || [])) add(g.item, n(o.at), 0, n(g.qty)); }
-            for (const r of redeems) add(r.item, n(r.at), 0, n(r.itemQty));
-            for (const x of sells) add(x.item, n(x.at), 1, -n(x.qty));
-            const seen = [];
-            for (const c of clears) for (const g of [...(c.rewards || []), ...(c.chests || []).filter(x => X.isReward && X.isReward(x.item))]) { add(g.item, n(c.at), 0, n(g.qty)); seen.push({ zone: c.zone, item: g.item, at: n(c.at), qty: n(g.qty) }); }
-            // Rewards only the game's log knows of: in stock when their session ended, the rest from the start.
-            const lots = (X.rewardLots && X.rewardLots()) || [];
-            for (const [zone, z] of Object.entries(rewards)) for (const [h, r] of Object.entries(z.items)) { let left = r.qty - r.seen;
-                for (const l of lots.filter(x => x.zone === zone && x.item === h).sort((a, b) => b.end - a.end)) { const q = Math.min(left, Math.max(0, n(l.qty) - seen.filter(x => x.zone === zone && x.item === h && x.at >= l.start && x.at <= l.end).reduce((t, x) => t + x.qty, 0))); add(h, l.end, 0, q); left -= q; }
-                add(h, 0, 0, left); }
-            moves.sort((a, b) => a.at - b.at || a.order - b.order);
-            for (const m of moves) stockBy[m.item] = Math.max(0, n(stockBy[m.item]) + m.qty);
-        }
         const rows = [];
         for (const [item, gi] of Object.entries(gained)) {
             if (X.isToken(item)) continue;
-            const s = sellBy[item] || { qty: 0, gross: 0, net: 0 };
+            const s = (sellBy[item] || {}).mine || { qty: 0, gross: 0, net: 0 };
             const held = X.held(item), onMarket = X.listed(item), kept = keptBy[item] || 0, opened = gi.opened || 0;
             const gainedQty = gi.qty + (gi.redeemed || 0);
-            const missing = Math.max(0, gainedQty - s.qty - opened - held - onMarket - kept);
-            const recordStock = Math.max(0, n(stockBy[item]) - kept);
+            const recordStock = Math.max(0, n(stockBy[item]) - kept), missing = Math.max(0, recordStock - held - onMarket);
             const holdover = Math.max(0, held + onMarket - recordStock), heldRecord = Math.max(0, held - holdover);
             const bidNow = X.bidOf(item), bidAtOpen = gi.priced ? gi.value / gi.priced : null;
             // An accepted valuation covers at most what is still missing (a later Keep or sale shrinks it).

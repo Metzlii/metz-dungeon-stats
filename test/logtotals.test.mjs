@@ -167,6 +167,6 @@ console.log("ok: logTotals covers, splits and reports; the Keys table follows th
     const B = M.soldByChest, q = k => Math.round((B[k] || { qty: 0 }).qty * 1000) / 1000, g = k => Math.round((B[k] || { gross: 0 }).gross * 1000) / 1000;
     assert.equal(q(CHEST), 10 + 4 + 1); assert.equal(q(OCHEST), 2 + 4 + 4); assert.equal(q(""), 2);
     assert.equal(g(CHEST), 200 + 40 + 400); assert.equal(g(OCHEST), 40 + 80); assert.equal(g(""), 20);
-    assert.equal(g(CHEST) + g(OCHEST) + g(""), M.sold.loot.gross);
+    assert.equal(g(CHEST) + g(OCHEST), Math.round(M.sold.loot.gross * 1000) / 1000); assert.equal(Math.round(M.sold.other.gross * 1000) / 1000, g(""), "what no opening gave is another sale");
 }
 console.log("ok: each sale goes to the chest its items came from");
