@@ -724,5 +724,10 @@
  "The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)": "Le maximum à payer pour 1 % du meilleur talisman (par exemple 100M ; 0 pour aucune limite)",
  "at most {coins} per 1%": "au plus {coins} par 1 %",
  "Use New Roll: it is worth less now ({a} → {b}), but the plan does better from it.": "Utiliser le nouveau tirage : il vaut moins maintenant ({a} → {b}), mais le plan fait mieux à partir de lui.",
- "Use New Roll, then: {step}": "Utilisez le nouveau tirage, puis : {step}"
+ "Use New Roll, then: {step}": "Utilisez le nouveau tirage, puis : {step}",
+ "since {time}": "depuis {time}",
+ "Hide the meter. It keeps recording": "Masquer le compteur. Il continue d'enregistrer",
+ "Show the meter. It kept recording while hidden": "Afficher le compteur. Il a continué d'enregistrer pendant qu'il était masqué",
+ "Count this run from now. The recorded sessions stay as they are": "Compter ce passage à partir de maintenant. Les sessions enregistrées ne changent pas",
+ "Count all runs from now. The recorded sessions stay as they are": "Compter tous les passages à partir de maintenant. Les sessions enregistrées ne changent pas"
 }

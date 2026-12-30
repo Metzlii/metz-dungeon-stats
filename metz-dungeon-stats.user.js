@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.102
+// @version      0.2.103
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.102";
+    const VERSION = "0.2.103";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.2";
+    const BUILD = "2026-12-30.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -2295,6 +2295,42 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         }
         return dst;
     }
+    // What a total has gained since an earlier copy of itself (0.2.103, the battle panel's Reset): meterAdd undone. Only
+    // the view is changed, in place; t must be a copy. Two figures cannot be split, a highest hit and a fastest time: one
+    // that is still the earlier copy's is left out until it is beaten. A field the view does not carry (the light one) is passed over.
+    function meterSub(t, b, at) {
+        const less = (x, y) => { const v = num(x) - num(y); return v > 1e-6 ? v : 0; };
+        const cut = (a, c, keys) => { if (a && c) for (const k of keys) if (a[k] != null) a[k] = less(a[k], c[k]); };
+        const map = (a, c) => { if (a && c) for (const k of Object.keys(a)) if (!(a[k] = less(a[k], c[k]))) delete a[k]; };
+        const rows = (a, c, keys) => { if (a && c) for (const [k, r] of Object.entries(a)) { cut(r, c[k], keys); if (!keys.some(x => num(r[x]) > 0)) delete a[k]; } };
+        const list = (a, c) => { if (a && c) for (let i = 0; i < a.length; i++) a[i] = less(a[i], c[i]); };
+        cut(t, b, ["waves", "combatMs", "monsterHpLost", "monsterHealed", "unassigned", "offline", "fightMs", "gapMs", "nSplit", "runs"]);
+        cut(t.check, b.check, ["waves", "balanced", "gap"]); rows(t.waveT, b.waveT, ["n", "ms", "fight", "gap", "nf"]);
+        t.startAt = at; if (t.firstWave != null && b.lastWave != null) t.firstWave = Math.max(num(t.firstWave), num(b.lastWave));
+        for (const [name, p] of Object.entries(t.players || {})) {
+            const q = (b.players || {})[name]; if (!q) continue;
+            cut(p, q, ["dealt", "hits", "misses", "casts", "taken", "healed", "healDone", "deaths", "deadMs", "oomMs", "savedFill", "crits", "critable", "mpSpent", "mpGain"]);
+            list(p.lowHp, q.lowHp); if (p.lowByWave && q.lowByWave) for (const [w, r] of Object.entries(p.lowByWave)) list(r, q.lowByWave[w]);
+            if (p.deathLog) p.deathLog = p.deathLog.filter(x => x.at > at);
+            if (p.gap && q.gap) { cut(p.gap, q.gap, ["waves", "actions"]); map(p.gap.casts, q.gap.casts); }
+            map(p.interrupted, q.interrupted);
+            if (p.timing && q.timing) { for (const k of ["fa", "fc"]) { const low = p.timing[k][2]; list(p.timing[k], q.timing[k].slice(0, 2)); p.timing[k][2] = low === q.timing[k][2] ? null : low; }
+                list(p.timing.sw, q.timing.sw); for (const k of ["fah", "fch", "swh"]) list(p.timing[k], q.timing[k]); }
+            // A window is counted to its end when it opens: of one still running at the reset, what was left then stays.
+            for (const o of ["buffs", "debuffs"]) if (p[o] && q[o]) for (const [k, r] of Object.entries(p[o])) { const was = q[o][k]; if (was) r.ms = less(r.ms, num(was.ms) - Math.max(0, num(was.until) - at)); }
+            if (p.mana && q.mana) for (const side of ["spent", "gain"]) rows(p.mana[side], (q.mana || {})[side], ["amt", "n"]);
+            for (const [k, r] of Object.entries(p.abilities || {})) {
+                const was = (q.abilities || {})[k]; if (!was) continue;
+                const keys = ["dmg", "hits", "misses", "casts", "heal", "added", "timeMs", "crits", "critable", "gapCasts", "prevented"]; cut(r, was, keys);
+                if (r.top != null && r.top === was.top) delete r.top;
+                for (const f of ["addedBy", "savedBy", "preventedBy", "byMon", "byMonN"]) map(r[f], was[f]);
+                if (!keys.some(x => num(r[x]) > 0) && !Object.keys(r.savedBy || {}).length) delete p.abilities[k];
+            }
+            for (const o of ["takenBy", "healBy", "takenHits", "takenMiss", "healHits"]) map(p[o], q[o]);
+            for (const o of ["takenSub", "healSub"]) if (p[o] && q[o]) for (const [src, subs] of Object.entries(p[o])) rows(subs, q[o][src], ["amt", "hits", "misses", "n"]);
+        }
+        return t;
+    }
     // Ability facts the meter needs, from the game's abilityDetailMap: heals, drains, damage over time.
     function meterAbilityInfo(detail) {
         const fx = (detail && detail.abilityEffects) || [];
@@ -2483,7 +2519,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     const meterEnabled = () => { try { return localStorage.getItem(METER_OFF_KEY) !== "off"; } catch (_e) { return true; } };
     function meterDisable() {
         state.meter.restore(null); state.streak = null; state.streakAside = {}; meterLast = null; meterCheckpointAt = 0;
-        if (state.record) { state.record.queue("meta", { key: "meterOpen", value: null }); state.record.queue("meta", { key: "meterStreak", value: null }); }
+        state.meta.meterReset = null;
+        if (state.record) for (const key of ["meterOpen", "meterStreak", "meterReset"]) state.record.queue("meta", { key, value: null });
     }
     // After Reset damage data the meter records again from the next wave, but the rest of the run the reset was
     // pressed in never joins the battle tab's All runs total (operator, 2026-11-23: All runs held the last 15 waves of
@@ -8241,6 +8278,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const bmOn = () => { try { return localStorage.getItem(BM_KEY) !== "off"; } catch (_e) { return true; } };
         // All runs (the default): the running total since the party went into combat. This run: the session alone.
         const bmPerRun = () => { try { return localStorage.getItem(BM_MODE_KEY) === "run"; } catch (_e) { return false; } };
+        // Off (0.2.103, operator 2026-12-30: a party member "turns it on and off sometimes. this should be visual display
+        // only, still recording in the background"): the meter is a line with a Show button, in the same place, so turning
+        // it back on is one click here. The tick in Settings still takes the whole block away.
+        const BM_SHUT_KEY = PANEL_KEY + "-battlemeter-shut";
+        const bmShut = () => { try { return localStorage.getItem(BM_SHUT_KEY) === "1"; } catch (_e) { return false; } };
         const bmExpanded = new Set();
         let bmEl = null, bmHtml = "", bmPop = null, bmPopName = null, bmPopHtml = "";
         // Where the popup has been dragged to, from the middle (operator, 2026-11-23); kept for the next player's.
@@ -8747,7 +8789,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         }
         // The every-second pass's share of the meter (2026-11-28, operator: make the battle screen's redraws cheaper).
         function meterTick() {
-            const key = `${meterRev}|${Math.floor(Date.now() / 30000)}|${!!battlePanel()}|${!!(bmEl && bmEl.isConnected)}|${open ? tab : ""}|${bmOn()}|${meterEnabled()}`;
+            const key = `${meterRev}|${Math.floor(Date.now() / 30000)}|${!!battlePanel()}|${!!(bmEl && bmEl.isConnected)}|${open ? tab : ""}|${bmOn()}|${bmShut()}|${meterEnabled()}`;
             if (key === meterTickKey || performance.now() - meterLast < 1000) { meterTickKey = key; return; }
             meterTickKey = key; meterLast = performance.now();
             renderBattleMeter(); if (open && tab === "damage") renderDamage();
@@ -8771,24 +8813,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (bmWarn.key !== key || now - bmWarn.at > 5000) bmWarn = { at: now, key, html: keysWarning() + consWarning() };
             return bmWarn.html;
         }
-        function renderBattleMeter() {
-            const host = battlePanel();
-            if (!host || !bmOn() || !meterEnabled()) { if (bmEl && bmEl.isConnected) bmEl.remove(); bmPopClose(); document.documentElement.removeAttribute("data-mds-xp"); return; }
-            // Read by the Metz Combat Sim Helper (0.7.9): while the meter shows XP/hr, its bars above the cards hide.
-            if (!document.documentElement.hasAttribute("data-mds-xp")) document.documentElement.setAttribute("data-mds-xp", "1");
-            if (!bmEl) {
-                bmEl = document.createElement("div"); bmEl.id = "mds-bm";
-                bmEl.addEventListener("click", e => {
-                    const b = e.target.closest("button[data-bm]");
-                    if (b && b.dataset.bm === "mode") { try { localStorage.setItem(BM_MODE_KEY, bmPerRun() ? "all" : "run"); } catch (_e) { /* fine */ } bmHtml = ""; renderBattleMeter(); return; }
-                    if (b) { if (b.dataset.bm === "hide") { try { localStorage.setItem(BM_KEY, "off"); } catch (_e) { /* fine */ } const cb = root && root.querySelector("#mds-bm-on"); if (cb) cb.checked = false; renderBattleMeter(); } else { tab = "damage"; dmgPick = "live"; setTab("damage", true); setOpen(true); } return; }
-                    const tr = e.target.closest("tr.mds-mrow"); if (!tr) return;
-                    if (e.ctrlKey || e.metaKey) { const line = rowChatLine(tr); if (line && chatOut) { e.preventDefault(); chatOut(line, tr); } return; }
-                    bmPopName = tr.dataset.player; bmPopHtml = ""; metFoldsReset(); metFoldsFor(e); renderBattleMeter();
-                });
-            }
-            const info = [...host.children].find(c => /BattlePanel_infoArea__/.test(c.className || ""));
-            if (info) { if (info.nextElementSibling !== bmEl) info.after(bmEl); } else if (bmEl.parentNode !== host) host.appendChild(bmEl);
+        // The totals the meter shows: All runs, the running total with the battle in progress added in; else that battle.
+        // Always a copy.
+        function bmTotals(light) {
             const st = streakShown(), streakView = !bmPerRun() && !!st, live0 = state.meter.session;
             let s = streakView ? live0 : perfTime("  └ meter: this battle's totals", () => state.meter.snapshot(serverNow()));
             const tq = performance.now();
@@ -8797,16 +8824,59 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 // operator's diagnostics: this copy was half the meter's time). Each redraw still reads a fresh copy,
                 // since the current battle is added into it.
                 // Light (the table's totals) unless a player's popup is open, which shows the detail too.
-                const light = !bmPopName, stKey = `${st.key}|${st.lastAt}|${st.waves}|${st.runs}|${(st.ids || []).length}|${light}`;
+                const stKey = `${st.key}|${st.lastAt}|${st.waves}|${st.runs}|${(st.ids || []).length}|${light}`;
                 if (!bmStreakText || bmStreakText.st !== st || bmStreakText.key !== stKey) bmStreakText = { st, key: stKey, text: JSON.stringify(light ? meterLight(st) : st) };
                 const same = !!(s && `${s.zone || "?"}|${s.tier ?? ""}` === st.key), t = JSON.parse(bmStreakText.text);
                 if (same) { const gap = num(s.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) t.combatMs = num(t.combatMs) + gap; t.liveNew = !(t.ids || []).includes(s.battleId); state.meter.addLive(t, serverNow(), light); }
                 t.live = same; s = t;
             }
             perfAdd("  └ meter: adding the run so far", performance.now() - tq, false, tq);
-            const tm = performance.now();
             if (!s) { const last = damageSessions()[0]; if (last && serverNow() - num(last.endAt || last.at) < 10 * 60e3) s = last; }
-            const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${bmWarnings()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button><button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="hide" title="Hide the meter here; Dungeon Stats Settings brings it back">Hide</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
+            return s;
+        }
+        // Reset (0.2.103, operator 2026-12-30: "add a reset to the battle panel dps meter as well (following the all runs or
+        // this run setting)"): the totals as they stood are kept, one for each setting, and the meter shows what came after.
+        // Nothing recorded changes: the saved sessions, the Damage tab and the running total itself are as they were. It holds
+        // for the total it was pressed on (told by its start), so This run's ends with the run, and it outlives a reload.
+        const bmMode = () => (bmPerRun() ? "run" : "all");
+        const bmResetOf = s => { const r = s && isObj(state.meta.meterReset) ? state.meta.meterReset[bmMode()] : null; return r && r.base && num(r.id) === num(s.startAt) ? r : null; };
+        function bmReset() {
+            const s = bmTotals(false); if (!s || !state.record) return;
+            const base = JSON.parse(JSON.stringify(s)); delete base.monsters; for (const p of Object.values(base.players || {})) delete p.deathLog;
+            state.meta.meterReset = { ...(isObj(state.meta.meterReset) ? state.meta.meterReset : {}), [bmMode()]: { id: num(s.startAt), at: serverNow(), base } };
+            state.record.queue("meta", { key: "meterReset", value: state.meta.meterReset }); meterCheckpoint();
+        }
+        function renderBattleMeter() {
+            const host = battlePanel();
+            const shut = bmShut();
+            if (!host || !bmOn() || !meterEnabled()) { if (bmEl && bmEl.isConnected) bmEl.remove(); bmPopClose(); document.documentElement.removeAttribute("data-mds-xp"); return; }
+            // Read by the Metz Combat Sim Helper (0.7.9): while the meter shows XP/hr, its bars above the cards hide.
+            if (shut) document.documentElement.removeAttribute("data-mds-xp");
+            else if (!document.documentElement.hasAttribute("data-mds-xp")) document.documentElement.setAttribute("data-mds-xp", "1");
+            if (!bmEl) {
+                bmEl = document.createElement("div"); bmEl.id = "mds-bm";
+                bmEl.addEventListener("click", e => {
+                    const b = e.target.closest("button[data-bm]");
+                    if (b && b.dataset.bm === "mode") { try { localStorage.setItem(BM_MODE_KEY, bmPerRun() ? "all" : "run"); } catch (_e) { /* fine */ } bmHtml = ""; renderBattleMeter(); return; }
+                    if (b && b.dataset.bm === "reset") { bmReset(); bmHtml = ""; renderBattleMeter(); return; }
+                    if (b) { if (b.dataset.bm === "shut") { try { localStorage.setItem(BM_SHUT_KEY, bmShut() ? "0" : "1"); } catch (_e) { /* fine */ } renderBattleMeter(); } else { tab = "damage"; dmgPick = "live"; setTab("damage", true); setOpen(true); } return; }
+                    const tr = e.target.closest("tr.mds-mrow"); if (!tr) return;
+                    if (e.ctrlKey || e.metaKey) { const line = rowChatLine(tr); if (line && chatOut) { e.preventDefault(); chatOut(line, tr); } return; }
+                    bmPopName = tr.dataset.player; bmPopHtml = ""; metFoldsReset(); metFoldsFor(e); renderBattleMeter();
+                });
+            }
+            const info = [...host.children].find(c => /BattlePanel_infoArea__/.test(c.className || ""));
+            if (info) { if (info.nextElementSibling !== bmEl) info.after(bmEl); } else if (bmEl.parentNode !== host) host.appendChild(bmEl);
+            if (shut) {
+                bmPopClose();
+                const line = `<div class="mds-bm-head" style="margin-bottom:0"><strong>${esc(t("Damage meter"))}</strong>${bmWarnings()}<span class="mds-bm-btns"><button data-bm="shut" title="${esc(t("Show the meter. It kept recording while hidden"))}">${esc(t("Show"))}</button></span></div>`;
+                if (line !== bmHtml || !bmEl.firstChild) { fastMorph(bmEl, line); bmHtml = line; localize(bmEl); }
+                return;
+            }
+            let s = bmTotals(!bmPopName); const cutAt = bmResetOf(s);
+            if (cutAt) s = meterSub(s.live || s.streak ? s : JSON.parse(JSON.stringify(s)), cutAt.base, num(cutAt.at));
+            const tm = performance.now();
+            const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}${cutAt ? ` · ${esc(t("since {time}", { time: fmtClock(num(cutAt.at)) }))}` : ""}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${bmWarnings()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button>${s ? `<button data-bm="reset" title="${esc(t(bmPerRun() ? "Count this run from now. The recorded sessions stay as they are" : "Count all runs from now. The recorded sessions stay as they are"))}">${esc(t("Reset"))}</button>` : ""}<button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="shut" title="${esc(t("Hide the meter. It keeps recording"))}">${esc(t("Hide"))}</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
             perfAdd("  └ meter: building the markup", performance.now() - tm, false, tm);
             if (html !== bmHtml || !bmEl.firstChild) perfTime("  └ meter: updating the page", () => { fastMorph(bmEl, html); bmHtml = html; localize(bmEl); });
             // Players' details open in a popup, so the meter is only ever its rows high. Never more than half the battle
@@ -9138,6 +9208,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         for (const e of state.damage) state.record.remove("events", e.id);
         state.damage = []; state.meta.damagePartial = {}; state.streak = null; state.streakAside = {};
         state.record.queue("meta", { key: "damagePartial", value: {} }); state.record.queue("meta", { key: "meterOpen", value: null }); state.record.queue("meta", { key: "meterStreak", value: null });
+        state.meta.meterReset = null; state.record.queue("meta", { key: "meterReset", value: null });
         meterNoStreakBattle = (state.meter.session && state.meter.session.battleId) ?? (meterLast && meterLast.battleId) ?? null;
         meterLast = null; // the next wave of this battle opens a fresh session
         state.meter.restore(null);

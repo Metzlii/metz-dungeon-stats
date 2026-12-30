@@ -724,5 +724,10 @@
  "The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)": "最佳符石每1%最多支付多少（例如 100M；0 为不设上限）",
  "at most {coins} per 1%": "每1%最多{coins}",
  "Use New Roll: it is worth less now ({a} → {b}), but the plan does better from it.": "使用新洗练：现在价值更低（{a} → {b}），但方案从它出发更好。",
- "Use New Roll, then: {step}": "使用新洗练，然后：{step}"
+ "Use New Roll, then: {step}": "使用新洗练，然后：{step}",
+ "since {time}": "自 {time} 起",
+ "Hide the meter. It keeps recording": "隐藏统计。仍会继续记录",
+ "Show the meter. It kept recording while hidden": "显示统计。隐藏期间仍在记录",
+ "Count this run from now. The recorded sessions stay as they are": "从现在起重新统计本轮。已记录的会话不变",
+ "Count all runs from now. The recorded sessions stay as they are": "从现在起重新统计全部轮次。已记录的会话不变"
 }

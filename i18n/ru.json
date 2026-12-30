@@ -724,5 +724,10 @@
  "The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)": "Максимум за 1% лучшего талисмана (например, 100M; 0 — без ограничения)",
  "at most {coins} per 1%": "не более {coins} за 1%",
  "Use New Roll: it is worth less now ({a} → {b}), but the plan does better from it.": "Взять новый ролл: сейчас он стоит меньше ({a} → {b}), но план от него идёт лучше.",
- "Use New Roll, then: {step}": "Возьмите новый ролл, затем: {step}"
+ "Use New Roll, then: {step}": "Возьмите новый ролл, затем: {step}",
+ "since {time}": "с {time}",
+ "Hide the meter. It keeps recording": "Скрыть счётчик. Запись продолжается",
+ "Show the meter. It kept recording while hidden": "Показать счётчик. Пока он был скрыт, запись продолжалась",
+ "Count this run from now. The recorded sessions stay as they are": "Считать этот забег с этого момента. Записанные сессии не меняются",
+ "Count all runs from now. The recorded sessions stay as they are": "Считать все забеги с этого момента. Записанные сессии не меняются"
 }

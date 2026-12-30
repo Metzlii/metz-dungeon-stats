@@ -724,5 +724,10 @@
  "The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)": "最良の護石の1%に支払う上限額(例: 100M。0で上限なし)",
  "at most {coins} per 1%": "1%あたり最大{coins}",
  "Use New Roll: it is worth less now ({a} → {b}), but the plan does better from it.": "新しいロールを使う: 今の価値は下がりますが({a} → {b})、プランはそこからの方が良くなります。",
- "Use New Roll, then: {step}": "新しいロールを使い、次に: {step}"
+ "Use New Roll, then: {step}": "新しいロールを使い、次に: {step}",
+ "since {time}": "{time}から",
+ "Hide the meter. It keeps recording": "メーターを隠します。記録は続きます",
+ "Show the meter. It kept recording while hidden": "メーターを表示します。隠れている間も記録していました",
+ "Count this run from now. The recorded sessions stay as they are": "この周回を今から数え直します。記録済みのセッションはそのままです",
+ "Count all runs from now. The recorded sessions stay as they are": "全周回を今から数え直します。記録済みのセッションはそのままです"
 }
