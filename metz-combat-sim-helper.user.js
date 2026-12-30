@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.27
+// @version      0.8.28
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,8 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.28 (2026-12-29), talismans: when the plan says Use New Roll, Next shows the step that follows from the new roll
+// (it still described the current lines).
 // 0.8.27 (2026-12-29), talismans: a new roll that is worth more is kept when the plan would roll again either way
 // (it said Keep Current on a plainly better roll).
 // 0.8.26 (2026-12-29), talismans: Work out a plan here also asks the most to pay for 1% of the best talisman. The plan
@@ -4473,8 +4475,8 @@
         // What to do next with this talisman: the plan's step when a plan was sent, else nothing beyond the worth.
         // The solver's answer (host.solver) in the shape of a plan's step. The roll decision is the solver's own (accept).
         const coinsText = v => { const a = Math.abs(v); return a >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : a >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : a >= 1e3 ? `${Math.round(v / 1e3)}k` : String(Math.round(v)); };
-        function solverStep(sv, tl) {
-            const lines = linesOf(tl), base = { solver: sv, lines, act: sv.accept ? { accept: (cand, l, more) => sv.accept(cand, l, more) } : null };
+        function solverStep(sv, tl, as) {
+            const lines = as || linesOf(tl), base = { solver: sv, lines, act: sv.accept ? { accept: (cand, l, more) => sv.accept(cand, l, more) } : null };
             if (sv.none) return { solver: sv, kind: "none", done: true, text: t("No crafting plan was sent for this talisman.") };
             if (sv.loading) return { solver: sv, kind: "wait", done: true, text: t("Reading the plan…") };
             if (sv.act === "error") return { solver: sv, kind: "wait", done: true, text: t("The plan sent from the simulator could not be read. Send it again.") };
@@ -4572,7 +4574,7 @@
                 current.forEach((r, i) => mark(r.row, lines[i] ? parts[i] : 0, dm.m.best, lines[i], dm));
                 const heads = [heading(current, '[class*="TalismanModal_modifierLabel"]', '[class*="TalismanModal_value"]')];
                 const step = nextStep(tl, mm);
-                let verdict = "", rollLine = "";
+                let verdict = "", rollLine = "", after = null;
                 // What the next step presses, outlined (operator, 2026-11-26: "upgrade should be highlighted"): the roll
                 // decision, else Upgrade, the orb picker until the plan's orb is chosen and then Reroll, or with the Binding
                 // Orb chosen the line's Lock / Unlock. Everything else outlined before is cleared.
@@ -4598,7 +4600,11 @@
                     const tie = !planRule && Math.abs(mm.m.share(cand) - share) < 0.0005;
                     const take = tie ? null : planRule ? planRule(aligned, lines, cv > value + 1e-13) : cv > value;
                     verdict = tie ? t("Either: the new roll is worth the same ({a} → {b}).", { a: fmt(value), b: fmt(cv) })
+                        : take && cv < value ? t("Use New Roll: it is worth less now ({a} → {b}), but the plan does better from it.", { a: fmt(value), b: fmt(cv) })
                         : take ? t("Use New Roll: it moves the plan on ({a} → {b}).", { a: fmt(value), b: fmt(cv) }) : t("Keep Current: the new roll does not move the plan on ({a} → {b}).", { a: fmt(value), b: fmt(cv) });
+                    // The plan's step once the roll is taken (operator, 2026-12-29: it said Use New Roll while Next and the
+                    // expectation still spoke of the current lines: "the text says I shouldnt").
+                    if (take && step && step.solver && host.solver) { const sv2 = host.solver.step(tl, aligned, l => mm.m.line(l.hrid, l.grade)); if (sv2 && !sv2.none) after = solverStep(sv2, tl, aligned); }
                     const buttons = [...pendingBox.querySelectorAll('[class*="TalismanModal_decisionActions"] button')];
                     if (take !== null && buttons.length) picks.add(take ? buttons[buttons.length - 1] : buttons[0]);
                     if (take !== null && buttons.length && (pkg.plan || (step && step.solver && step.act))) against.set(take ? buttons[0] : buttons[buttons.length - 1], take
@@ -4681,11 +4687,11 @@
                     + (rollLine ? `<div class="mtal-muted">${esc(rollLine)}</div>` : "")
                     + (typeof host.spent === "function" && host.spent(tl) ? `<div class="mtal-muted">${esc(host.spent(tl))}</div>` : "")
                     // With a roll waiting, the game takes no other action until it is decided, so Next says that first.
-                    + (step ? `<div><b>${esc(t("Next"))}</b> ${esc(verdict && !step.done ? t("Decide the new roll first, then: {step}", { step: step.text }) : step.text)}${step.why ? ` <span class="mtal-muted">— ${esc(step.why)}</span>` : ""}</div>` : "")
-                    + (step && step.focus && step.focus.length ? `<div class="mtal-muted">${esc(t("Focus on: {mods}", { mods: step.focus.join(", ") }))}</div>` : "")
+                    + (step ? `<div><b>${esc(t("Next"))}</b> ${esc(after ? t("Use New Roll, then: {step}", { step: after.text }) : verdict && !step.done ? t("Decide the new roll first, then: {step}", { step: step.text }) : step.text)}${step.why ? ` <span class="mtal-muted">— ${esc(step.why)}</span>` : ""}</div>` : "")
+                    + ((after || step) && (after || step).focus && (after || step).focus.length ? `<div class="mtal-muted">${esc(t("Focus on: {mods}", { mods: (after || step).focus.join(", ") }))}</div>` : "")
                     + (step && step.solver && step.solver.set ? `<div class="mtal-muted">${esc(t("Worked out roll by roll · {left} left of {budget}", { left: coinsText(step.solver.left), budget: coinsText(step.solver.budget) }))}${step.solver.perPoint > 0 ? " · " + esc(t("at most {coins} per 1%", { coins: coinsText(step.solver.perPoint) })) : ""}
                         <button type="button" class="mtal-btn" data-mtal-plan="left" data-set="${esc(step.solver.set)}" data-left="${esc(coinsText(step.solver.left))}" title="${esc(t("Correct the coins left for this talisman"))}">${esc(t("Set coins left"))}</button></div>`
-                        + (step.solver.share != null ? `<div class="mtal-expect">${esc(t("On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
+                        + (step.solver.share != null && !after ? `<div class="mtal-expect">${esc(t("On average this plan ends at {p} of the best talisman and spends {coins}.", { p: pct(step.solver.share), coins: coinsText(step.solver.spend) }))}</div>` : "")
                         : step && step.solver && step.solver.offer ? `<div class="mtal-muted"><button type="button" class="mtal-btn" data-mtal-plan="attach" data-set="${esc(step.solver.offer)}" data-tid="${esc(tl.id)}" title="${esc(t("Follow the plan the simulator sent for a new talisman on this one"))}">${esc(t("Use the sent plan here"))}</button></div>` : "")
                     + `<div class="mtal-muted">${esc(pkg.plan ? t("Plan: {plan} · weights for {who}", { plan: pkg.plan.title || pkg.plan.key, who: pkg.player || "" }) : t("Weights for {who}, {zone}", { who: pkg.player || "", zone: pkg.zone || "" }))}</div>` + solveLine(tl) + ((meta || !clearButtons(true)) && !solveButton(tl, step) ? "" : `<div class="mtal-view">${solveButton(tl, step)}${meta ? "" : (clearButtons(true) + importButton()).trim()}</div>`) + legend() + viewSwitch();
             }

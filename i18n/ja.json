@@ -722,5 +722,7 @@
  "This is not a weights file from the Metz Combat Simulator.": "これは Metz Combat Simulator の重みファイルではありません。",
  "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "このプランは別の最良の護石向けに計算されたものです。「ここでプランを計算」を押して新しく作ってください。",
  "The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)": "最良の護石の1%に支払う上限額(例: 100M。0で上限なし)",
- "at most {coins} per 1%": "1%あたり最大{coins}"
+ "at most {coins} per 1%": "1%あたり最大{coins}",
+ "Use New Roll: it is worth less now ({a} → {b}), but the plan does better from it.": "新しいロールを使う: 今の価値は下がりますが({a} → {b})、プランはそこからの方が良くなります。",
+ "Use New Roll, then: {step}": "新しいロールを使い、次に: {step}"
 }

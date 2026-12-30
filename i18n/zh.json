@@ -722,5 +722,7 @@
  "This is not a weights file from the Metz Combat Simulator.": "这不是 Metz Combat Simulator 的权重文件。",
  "This plan was worked out for a different best talisman. Press Work out a plan here to make a new one.": "此方案是按另一个最佳符石计算的。请按“在此计算方案”重新计算。",
  "The most to pay for 1% of the best talisman (for example 100M; 0 for no limit)": "最佳符石每1%最多支付多少（例如 100M；0 为不设上限）",
- "at most {coins} per 1%": "每1%最多{coins}"
+ "at most {coins} per 1%": "每1%最多{coins}",
+ "Use New Roll: it is worth less now ({a} → {b}), but the plan does better from it.": "使用新洗练：现在价值更低（{a} → {b}），但方案从它出发更好。",
+ "Use New Roll, then: {step}": "使用新洗练，然后：{step}"
 }
