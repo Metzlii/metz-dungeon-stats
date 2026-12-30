@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const text = fs.readFileSync(path.join(here, "..", "metz-dungeon-stats.user.js"), "utf8");
-const { mergeTalismanSpend, talismanSpendTotal } = new Function(`${text.slice(text.indexOf("// <spend>"), text.indexOf("// </spend>"))}\nreturn { mergeTalismanSpend, talismanSpendTotal };`)();
+const { mergeTalismanSpend, talismanSpendTotal, addUse, useKey, backfillUses } = new Function(`${text.slice(text.indexOf("// <spend>"), text.indexOf("// </spend>"))}\nreturn { mergeTalismanSpend, talismanSpendTotal, addUse, useKey, backfillUses };`)();
 const ORB = "/items/reforging_orb", CORE = "/items/basic_talisman_core";
 const home = { 3: { items: { [CORE]: 6 }, first: 100, last: 200 } };
 const work = { 3: { items: { [ORB]: 12 }, first: 50, last: 300 }, 10: { items: { [ORB]: 2 }, first: 60, last: 70 } };
@@ -35,4 +35,22 @@ assert.equal(mergeTalismanSpend(home, third, "WORK2", "HOME"), 1);
 assert.deepEqual(talismanSpendTotal(home[3]), { [CORE]: 6, [ORB]: 16 });
 // Rubbish in a file is not taken.
 assert.equal(mergeTalismanSpend({}, { 9: { items: { "<b>": 3, [ORB]: -1 } }, 8: null }, "X", "HOME"), 0);
+// Duplicates (0.2.109). One use is known by the orb, the lines before and after, and how many were left.
+{
+    const L = (...g) => g.map((x, i) => ({ hrid: `/talisman_modifiers/m${i}`, grade: x })), use = (g0, g1, l, at) => ({ h: ORB, q: 1, l, at, k: useKey(ORB, L(...g0), "", L(...g1)) });
+    const pc = () => ({ items: {}, first: 1, last: 1 }), T = 1e9;
+    // A second tab of the same browser: once. The same result again with one orb fewer left is another use.
+    const a = pc(); assert.equal(addUse(a, use([1, 1], [2, 3], 9, T)), true); assert.equal(addUse(a, use([1, 1], [2, 3], 9, T + 40)), false); assert.equal(addUse(a, use([1, 1], [2, 3], 8, T + 4000)), true);
+    assert.equal(a.items[ORB], 2);
+    // Two devices that both watched those two, their clocks 40 s apart, and one use only the second saw.
+    const b = pc(); for (const u of [use([1, 1], [2, 3], 9, T + 40e3), use([1, 1], [2, 3], 8, T + 44e3), use([2, 3], [4, 1], 7, T + 90e3)]) addUse(b, u);
+    a.last = 5; b.last = 6; const A = { 3: a }; mergeTalismanSpend(A, { 3: b }, "B", "A"); assert.equal(talismanSpendTotal(A[3])[ORB], 3);
+    // Different uses on each device all count.
+    const c = pc(); addUse(c, use([5, 5], [1, 1], 3, T)); c.last = 7; mergeTalismanSpend(A, { 3: c }, "C", "A"); assert.equal(talismanSpendTotal(A[3])[ORB], 4);
+    // Counts from before: a roll written twice by two tabs comes off; everything else stays; run once.
+    const roll = (at, g) => ({ at, id: 3, orb: ORB, before: L(1, 1), lock: null, roll: L(...g) }), old = { 3: { items: { [ORB]: 5, [CORE]: 6 }, first: T, last: T } }, rolls = [roll(T, [2, 2]), roll(T + 30, [2, 2]), roll(T + 9000, [3, 3])];
+    assert.equal(backfillUses(old, rolls), 1); assert.deepEqual(old[3].items, { [ORB]: 4, [CORE]: 6 }); assert.equal(old[3].uses.length, 2); assert.equal(backfillUses(old, rolls), 0);
+    // An older copy without uses gives way to the same counts with them.
+    const d = {}; mergeTalismanSpend(d, { 3: { items: { [ORB]: 4 }, last: 9 } }, "X", "A"); assert.equal(mergeTalismanSpend(d, { 3: { items: { [ORB]: 4 }, last: 9, uses: old[3].uses } }, "X", "A"), 1); assert.equal(d[3].other.X.uses.length, 2);
+}
 console.log("spend merge ok");

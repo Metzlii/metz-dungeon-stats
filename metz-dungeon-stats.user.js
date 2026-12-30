@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.108
+// @version      0.2.109
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.108";
+    const VERSION = "0.2.109";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.9";
+    const BUILD = "2026-12-30.10";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5330,7 +5330,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (!it || it.itemLocationHrid !== INV_LOCATION || !talismanItem(it.itemHrid)) continue;
             if (/_orb$/.test(it.itemHrid)) lastOrb = { hrid: it.itemHrid, at: Date.now() };
             const used = held(it.itemHrid, Number(it.enhancementLevel) || 0) - (Number(it.count) || 0);
-            if (used > 0) usedItems.push({ hrid: it.itemHrid, qty: used, at: Date.now() });
+            if (!(used > 0)) continue;
+            // A talisman takes one orb at a time: more leaving at once is a sale, and only the orb seen last is the one used.
+            if (/_orb$/.test(it.itemHrid)) { usedItems = usedItems.filter(u => !/_orb$/.test(u.hrid)); if (used !== 1) continue; }
+            usedItems.push({ hrid: it.itemHrid, qty: used, left: Number(it.count) || 0, at: Date.now() });
         }
     }
     function noteTalismanSpend(m) {
@@ -5343,8 +5346,11 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const tl = changed.length === 1 ? changed[0] : end.length === 1 ? end[0] : null;
         if (!tl) return;
         let all = {}; try { all = JSON.parse(localStorage.getItem(TALISMAN_SPEND_KEY) || "{}") || {}; } catch (_e) { all = {}; }
-        const rec = all[tl.id] || (all[tl.id] = { items: {}, first: Date.now() });
-        for (const u of usedItems) rec.items[u.hrid] = (rec.items[u.hrid] || 0) + u.qty;
+        const rec = all[tl.id] || (all[tl.id] = { items: {}, first: Date.now() }), was = talismans.get(tl.id);
+        const after = Array.isArray(tl.pendingModifiers) && tl.pendingModifiers.length ? tl.pendingModifiers : tl.modifiers;
+        // Another tab of this browser may have written the same use already (0.2.109).
+        usedItems = usedItems.filter(u => addUse(rec, { h: u.hrid, q: u.qty, l: u.left, at: Date.now(), k: useKey(u.hrid, was && was.modifiers, tl.lockedModifierHrid, after) }));
+        if (!usedItems.length) return;
         // The same orbs and cores come off the coins left of the crafting plan tied to this talisman (talismanSolverGame).
         try { const by = {}; for (const u of usedItems) by[u.hrid] = (by[u.hrid] || 0) + u.qty; talismanSolver.used(tl.id, by); } catch (_e) { /* no plan */ }
         rec.last = Date.now(); usedItems = [];
@@ -5359,16 +5365,51 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // home). `items` is what THIS browser saw used; `other` holds what each other browser saw, by its device id, so
     // importing the same file twice, or files from both sides in turn, never counts an orb twice: a device's entry is
     // replaced by the newer copy of it, and what a file says about this device is ignored (ours is the truth).
+    // 0.2.109 (operator, 2026-12-30: "make sure it checks for duplicates"): each use is kept in `uses` beside the counts,
+    // known by the orb, the lines before and the lines after (`k`) and how many were left (`l`). Two tabs, or two
+    // devices with the game open, see the same use: the same `k` and `l` within a few minutes (their clocks differ).
+    const USE_SAME_MS = 5 * 60e3;
+    function useKey(h, before, lock, after) {
+        const mods = a => (Array.isArray(a) ? a : []).map(q => `${q && q.hrid}:${Number(q && q.grade) || 0}`).join(",");
+        const s = `${h}|${mods(before)}|${lock || ""}|${mods(after)}`; let a = 5381, b = 52711;
+        for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a, 33) ^ c; b = Math.imul(b, 31) + c | 0; }
+        return (a >>> 0).toString(36) + (b >>> 0).toString(36);
+    }
+    const sameUse = (a, b, ms) => a.h === b.h && a.k === b.k && Math.abs(a.at - b.at) <= ms && (a.l == null || b.l == null || a.l === b.l);
+    // One use onto a record's counts; false when it is there already.
+    function addUse(rec, use) {
+        const uses = Array.isArray(rec.uses) ? rec.uses : (rec.uses = []);
+        if (uses.some(u => sameUse(u, use, use.l == null ? 3000 : USE_SAME_MS))) return false;
+        uses.push(use); rec.items[use.h] = (rec.items[use.h] || 0) + use.q; return true;
+    }
+    // Once, for counts made before 0.2.109: the uses are read back from the rolls recorded in this browser, and a roll
+    // written twice within three seconds (two tabs) comes off the count.
+    function backfillUses(all, rolls) {
+        let removed = 0;
+        for (const [id, rec] of Object.entries(all)) {
+            if (!rec || !rec.items || Array.isArray(rec.uses)) continue;
+            const uses = [];
+            for (const r of rolls) {
+                if (!r || String(r.id) !== String(id) || !r.orb || !(rec.items[r.orb] > 0) || Number(r.at) < (Number(rec.first) || 0) - 5000) continue;
+                const u = { h: r.orb, q: 1, at: Number(r.at), k: useKey(r.orb, r.before, r.lock, r.roll) };
+                if (uses.some(x => sameUse(x, u, 3000))) { if (rec.items[r.orb] > 1) { rec.items[r.orb]--; removed++; } } else uses.push(u);
+            }
+            // Never more uses of an orb than were counted: the oldest go first.
+            const seen = {}; rec.uses = uses.reverse().filter(u => (seen[u.h] = (seen[u.h] || 0) + 1) <= rec.items[u.h]).reverse();
+        }
+        return removed;
+    }
     function mergeTalismanSpend(mine, theirs, theirDevice, myDevice) {
         let changed = 0;
+        const okUses = a => (Array.isArray(a) ? a : []).filter(u => u && /^\/items\/\w+$/.test(u.h) && Number(u.q) > 0 && Number(u.at) > 0 && /^\w{1,16}$/.test(u.k)).slice(-3000).map(u => ({ h: u.h, q: Number(u.q), at: Number(u.at), k: String(u.k), ...(u.l == null ? {} : { l: Number(u.l) || 0 }) }));
         const okItems = o => { const out = {}; if (o && typeof o === "object") for (const [h, q] of Object.entries(o)) if (/^\/items\/\w+$/.test(h) && Number(q) > 0) out[h] = Number(q); return out; };
         const take = (rec, dev, src) => {
             if (!dev || dev === myDevice || !src || typeof src !== "object") return;
             const items = okItems(src.items); if (!Object.keys(items).length) return;
-            const other = rec.other || (rec.other = {}), prev = other[dev], last = Number(src.last) || 0;
+            const other = rec.other || (rec.other = {}), prev = other[dev], last = Number(src.last) || 0, uses = okUses(src.uses);
             if (prev && (Number(prev.last) || 0) > last) return;
-            if (prev && JSON.stringify(prev.items) === JSON.stringify(items)) return;
-            other[dev] = { items, last }; changed++;
+            if (prev && JSON.stringify(prev.items) === JSON.stringify(items) && (prev.uses || []).length >= uses.length) return;
+            other[dev] = { items, last, ...(uses.length ? { uses } : {}) }; changed++;
         };
         for (const [id, t] of Object.entries(theirs && typeof theirs === "object" ? theirs : {})) {
             if (!t || typeof t !== "object") continue;
@@ -5384,6 +5425,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     function talismanSpendTotal(rec) {
         const out = {}; if (!rec) return out;
         for (const src of [rec, ...Object.values(rec.other || {})]) for (const [h, q] of Object.entries((src && src.items) || {})) out[h] = (out[h] || 0) + (Number(q) || 0);
+        // A use two devices both saw counts once: each of one's uses pairs off with at most one of another's.
+        const kept = [];
+        for (const src of [rec, ...Object.values(rec.other || {})]) {
+            const free = kept.slice(), mine = [];
+            for (const u of (src && src.uses) || []) { const i = free.findIndex(x => sameUse(x, u, USE_SAME_MS)); if (i >= 0) { free.splice(i, 1); out[u.h] = Math.max(0, (out[u.h] || 0) - u.q); } else mine.push(u); }
+            kept.push(...mine);
+        }
         return out;
     }
     // </spend>
@@ -5392,6 +5440,14 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         if (n) { try { localStorage.setItem(TALISMAN_SPEND_KEY, JSON.stringify(all)); } catch (_e) { return 0; } }
         return n;
     }
+    try {
+        const all = talismanSpend();
+        if (Object.values(all).some(r => r && r.items && !Array.isArray(r.uses))) {
+            const n = backfillUses(all, JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]") || []);
+            localStorage.setItem(TALISMAN_SPEND_KEY, JSON.stringify(all));
+            if (n) info(`talisman spending: ${n} orbs counted twice taken off`);
+        }
+    } catch (error) { warn("talisman spend check", error); }
     // The window's line: what was used, and its worth at the market's asking price where there is one.
     function talismanSpendText(tl) {
         const rec = tl && talismanSpend(tl.id);
