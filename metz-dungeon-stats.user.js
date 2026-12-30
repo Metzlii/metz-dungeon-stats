@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.104
+// @version      0.2.105
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.104";
+    const VERSION = "0.2.105";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.4";
+    const BUILD = "2026-12-30.5";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1026,6 +1026,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     }
     // The Next price button's list, the most coins first (what is in the bag times the feed's price): in a dungeon, that
     // dungeon's pool; anywhere else, every item a price was looked up for since the page loaded.
+    const NEXT_PRICE_KEY = "mds-nextprice-v1", nextPriceOn = () => { try { return localStorage.getItem(NEXT_PRICE_KEY) !== "off"; } catch (_e) { return true; } };
+    const nextPriceTip = () => t("Optional: the price feed updates every hour on its own. This is for prices accurate to the second.") + " " + t("Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.") + " " + t("It can be turned off in Settings.");
     function liveQueue() {
         const feed = h => (prices.map && prices.map[h] && (prices.map[h].b || prices.map[h].a)) || 0;
         const pool = dungeonPool();
@@ -6676,6 +6678,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
   <div id="mds-subcols"></div>
   <div class="mds-bar"><label>Key and consumable times: amber under <input type="number" id="mds-key-amber" min="0" step="1" style="width:5em"> hours</label><label>red under <input type="number" id="mds-key-red" min="0" step="1" style="width:5em"> hours</label><span class="mds-note">Colours of the key and consumable times and warnings in the battle window.</span></div>
  </div>
+ <div class="mds-set"><span class="mds-set-title">Prices</span>
+  <div class="mds-bar"><label><input type="checkbox" id="mds-np-on"> Show the Next price button</label><span class="mds-note">Optional: the price feed updates every hour on its own. This is for prices accurate to the second.</span></div>
+ </div>
  <div class="mds-set"><span class="mds-set-title">Talisman lab</span>
   <div class="mds-bar"><label><input type="checkbox" id="mds-lab-on"> Record with the combat lab</label><label><input type="checkbox" id="mds-lab-show"> Show the combat lab panel</label><label><input type="checkbox" id="mds-lab-long"> Long lab recording</label><button id="mds-lab-delframes" class="danger" title="Delete every raw message the lab has kept, so the next Export frames holds only what is recorded from now on. The lab's rows and the rest of the record stay">Delete lab frames</button><span class="mds-note">Off by default. Records every hit from the battle messages in a small panel at the bottom right, under a label you type: damage, misses and crit rate per ability and per enemy, with your stated crit rate beside it. Export saves it all. The raw messages behind Export frames are written to this browser's record as they arrive: about two hours of a dungeon after the page loads, or about a day with Long lab recording ticked (up to some 350 MB of browser storage). Past that the page adds no more until it is reloaded, and each login keeps the newest. Export the frames before unticking it: the next login trims them back to two hours.</span></div>
  </div>
@@ -6744,6 +6749,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // book. A plain click moves on down the list; Shift-click passes an item over. Nothing is bought or sold.
             // 0.2.59 (operator, 2026-12-25): the marketplace covers the panel, so the first click also puts a copy of the button on
             // the marketplace's tab bar, which stays through the list: click, read, click, with nothing to reopen.
+            // Off (0.2.105; a player of the Helper's, 2026-12-30: "theres no way to make it go away"): no button and no box. Prices
+            // seen in the marketplace are used all the same.
+            { const np = root.querySelector("#mds-np-on"); np.checked = nextPriceOn(); np.addEventListener("change", () => { try { localStorage.setItem(NEXT_PRICE_KEY, np.checked ? "on" : "off"); } catch (_e) { /* fine */ } render(); drawLiveBox(); }); }
             const nextPrice = ev => { const q = liveQueue(); if (!q.next) { drawLiveBox(); return; }
                 if (ev.shiftKey) { live.skipped.add(q.next.itemHrid); render(); drawLiveBox(); return; }
                 live.floating = true; drawLiveBox(); goToMarket(q.next.itemHrid); };
@@ -6755,7 +6763,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 if (!r) { liveBox.style.visibility = "hidden"; return; }
                 liveBox.style.visibility = "visible"; liveBox.style.top = `${Math.max(0, Math.round(r.top + (r.height - liveBox.offsetHeight) / 2))}px`; liveBox.style.right = `${Math.max(0, Math.round(W.innerWidth - r.right))}px`; };
             function drawLiveBox() {
-                const q = live.floating && !ON_TEST_SERVER ? liveQueue() : null;
+                const q = live.floating && !ON_TEST_SERVER && nextPriceOn() ? liveQueue() : null;
                 if (!q || !q.next) { live.floating = false; if (liveBox) { liveBox.remove(); liveBox = null; } if (liveBoxTimer) { clearInterval(liveBoxTimer); liveBoxTimer = null; } return; }
                 if (!liveBox || !liveBox.isConnected) {
                     liveBox = document.createElement("div"); liveBox.setAttribute("translate", "no");
@@ -6771,7 +6779,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 }
                 const go = liveBox.querySelector(".mds-live-go");
                 go.textContent = t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: itemName(q.next.itemHrid) });
-                go.title = t("Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over.");
+                go.title = nextPriceTip();
                 placeLiveBox();
                 if (!liveBoxTimer) liveBoxTimer = setInterval(placeLiveBox, 250);
             }
@@ -9099,13 +9107,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector("#mds-banner").hidden = bannerDismissed || state.lootLogReadThisSession || !state.ready;
             { const u = root.querySelector("#mds-update"), show = !!UPDATE.latest && UPDATE.dismissed !== UPDATE.latest; u.hidden = !show; if (show) { root.querySelector("#mds-update-text").textContent = t("Version {v} is out. You have {cur}.", { v: UPDATE.latest, cur: VERSION }); root.querySelector("#mds-update-go").href = UPDATE_SCRIPT; } }
             setTimeout(() => perfTime("panel translate and fold counts", () => { foldSummaries(); localize(root); }), 0);
-            { const nLive = liveCount(), q = ON_TEST_SERVER ? { next: null } : liveQueue();
+            { const nLive = liveCount(), q = ON_TEST_SERVER || !nextPriceOn() ? { next: null } : liveQueue();
                 for (const n of root.querySelectorAll(".mds-prices-note")) { n.textContent = (prices.fetching ? t("fetching…") : prices.at ? t("prices as of {date}", { date: fmtTime(prices.at) }) : prices.error ? t("prices: {error}", { error: prices.error }) : t("prices not fetched yet")) + (nLive ? " · " + t("{n} seen in the marketplace since", { n: nLive }) : "");
                     n.title = nLive ? t("A price you saw in the game's marketplace after the price feed was made is used in the feed's place, until a newer feed arrives.") : ""; }
                 const b = root.querySelector("button.mds-next-price");
                 b.hidden = !q.next;
                 if (q.next) { b.setAttribute("translate", "no"); b.textContent = t("Next price ({i} of {n}): {item}", { i: q.done + q.skipped + 1, n: q.total, item: itemName(q.next.itemHrid) });
-                    b.title = t("Opens this one item in the game's marketplace, and its price as the game shows it is used in place of the feed's. Each click is one item, the most coins first; nothing is bought or sold. Shift-click passes an item over."); } }
+                    b.title = nextPriceTip(); } }
             if (tab === "overview") renderOverview();
             else if (tab === "runs") renderRuns(false);
             else if (tab === "damage") renderDamage();

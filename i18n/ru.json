@@ -729,5 +729,9 @@
  "Hide the meter. It keeps recording": "Скрыть счётчик. Запись продолжается",
  "Show the meter. It kept recording while hidden": "Показать счётчик. Пока он был скрыт, запись продолжалась",
  "Count this run from now. The recorded sessions stay as they are": "Считать этот забег с этого момента. Записанные сессии не меняются",
- "Count all runs from now. The recorded sessions stay as they are": "Считать все забеги с этого момента. Записанные сессии не меняются"
+ "Count all runs from now. The recorded sessions stay as they are": "Считать все забеги с этого момента. Записанные сессии не меняются",
+ "Prices": "Цены",
+ "Show the Next price button": "Показывать кнопку «Следующая цена»",
+ "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "Необязательно: лента цен сама обновляется каждый час. Это нужно для цен с точностью до секунды.",
+ "It can be turned off in Settings.": "Можно отключить на вкладке «Настройки»."
 }

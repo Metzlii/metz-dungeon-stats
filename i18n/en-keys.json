@@ -729,5 +729,9 @@
  "Hide the meter. It keeps recording",
  "Show the meter. It kept recording while hidden",
  "Count this run from now. The recorded sessions stay as they are",
- "Count all runs from now. The recorded sessions stay as they are"
+ "Count all runs from now. The recorded sessions stay as they are",
+ "Prices",
+ "Show the Next price button",
+ "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.",
+ "It can be turned off in Settings."
 ]

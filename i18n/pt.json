@@ -729,5 +729,9 @@
  "Hide the meter. It keeps recording": "Ocultar o medidor. Ele continua registrando",
  "Show the meter. It kept recording while hidden": "Mostrar o medidor. Ele continuou registrando enquanto oculto",
  "Count this run from now. The recorded sessions stay as they are": "Contar esta run a partir de agora. As sessões registradas não mudam",
- "Count all runs from now. The recorded sessions stay as they are": "Contar todas as runs a partir de agora. As sessões registradas não mudam"
+ "Count all runs from now. The recorded sessions stay as they are": "Contar todas as runs a partir de agora. As sessões registradas não mudam",
+ "Prices": "Preços",
+ "Show the Next price button": "Mostrar o botão Próximo preço",
+ "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "Opcional: o feed de preços se atualiza sozinho a cada hora. Isto é para ter preços exatos ao segundo.",
+ "It can be turned off in Settings.": "Pode ser desativado em Configurações."
 }

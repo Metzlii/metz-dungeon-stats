@@ -729,5 +729,9 @@
  "Hide the meter. It keeps recording": "メーターを隠します。記録は続きます",
  "Show the meter. It kept recording while hidden": "メーターを表示します。隠れている間も記録していました",
  "Count this run from now. The recorded sessions stay as they are": "この周回を今から数え直します。記録済みのセッションはそのままです",
- "Count all runs from now. The recorded sessions stay as they are": "全周回を今から数え直します。記録済みのセッションはそのままです"
+ "Count all runs from now. The recorded sessions stay as they are": "全周回を今から数え直します。記録済みのセッションはそのままです",
+ "Prices": "価格",
+ "Show the Next price button": "「次の価格」ボタンを表示する",
+ "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "任意です。価格フィードは 1 時間ごとに自動で更新されます。これは秒単位で正確な価格が欲しいとき用です。",
+ "It can be turned off in Settings.": "「設定」でオフにできます。"
 }

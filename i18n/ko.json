@@ -729,5 +729,9 @@
  "Hide the meter. It keeps recording": "미터를 숨깁니다. 기록은 계속됩니다",
  "Show the meter. It kept recording while hidden": "미터를 표시합니다. 숨겨진 동안에도 기록했습니다",
  "Count this run from now. The recorded sessions stay as they are": "이번 런을 지금부터 다시 셉니다. 기록된 세션은 그대로입니다",
- "Count all runs from now. The recorded sessions stay as they are": "모든 런을 지금부터 다시 셉니다. 기록된 세션은 그대로입니다"
+ "Count all runs from now. The recorded sessions stay as they are": "모든 런을 지금부터 다시 셉니다. 기록된 세션은 그대로입니다",
+ "Prices": "가격",
+ "Show the Next price button": "다음 가격 버튼 표시",
+ "Optional: the price feed updates every hour on its own. This is for prices accurate to the second.": "선택 사항입니다. 가격 피드는 매시간 자동으로 갱신됩니다. 이 기능은 초 단위로 정확한 가격이 필요할 때 씁니다.",
+ "It can be turned off in Settings.": "설정에서 끌 수 있습니다."
 }
