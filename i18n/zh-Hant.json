@@ -695,5 +695,16 @@
  "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "單次命中從一個敵人身上打掉的最多 HP。擊殺的一擊只算敵人剩餘的 HP",
  "Unattributed (offline)": "未歸屬（離線）",
  "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "遊戲訊息未送達期間（連線中斷）怪物損失的生命值。不計入任何人，也不計入任何合計。",
- "{n} lost while offline.": "離線期間損失 {n}。"
+ "{n} lost while offline.": "離線期間損失 {n}。",
+ "No crafting plan was sent for this talisman.": "尚未為此護符傳送製作方案。",
+ "Reading the plan…": "正在讀取方案…",
+ "The plan sent from the simulator could not be read. Send it again.": "無法讀取模擬器傳送的方案。請重新傳送。",
+ "Stop: the budget for this talisman is spent.": "停止：此護符的預算已用完。",
+ "Stop: nothing more is worth its cost with the coins left.": "停止：以剩餘的金幣，沒有更值得花費的操作了。",
+ "Worked out roll by roll · {left} left of {budget}": "逐次計算 · 剩餘 {left} / {budget}",
+ "Correct the coins left for this talisman": "修正此護符的剩餘金幣",
+ "Set coins left": "設定剩餘金幣",
+ "Follow the plan the simulator sent for a new talisman on this one": "在此護符上使用模擬器為新護符傳送的方案",
+ "Use the sent plan here": "在此使用已傳送的方案",
+ "Coins left for this talisman (for example 1.5B or 800M)": "此護符的剩餘金幣（例如 1.5B 或 800M）"
 }

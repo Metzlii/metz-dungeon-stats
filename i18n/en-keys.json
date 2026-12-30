@@ -695,5 +695,16 @@
  "The game's Collect All was not found; collect in the marketplace yourself.",
  "Unattributed (offline)",
  "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.",
- "{n} lost while offline."
+ "{n} lost while offline.",
+ "No crafting plan was sent for this talisman.",
+ "Reading the plan…",
+ "The plan sent from the simulator could not be read. Send it again.",
+ "Stop: the budget for this talisman is spent.",
+ "Stop: nothing more is worth its cost with the coins left.",
+ "Worked out roll by roll · {left} left of {budget}",
+ "Correct the coins left for this talisman",
+ "Set coins left",
+ "Follow the plan the simulator sent for a new talisman on this one",
+ "Use the sent plan here",
+ "Coins left for this talisman (for example 1.5B or 800M)"
 ]

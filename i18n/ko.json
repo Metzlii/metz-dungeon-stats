@@ -695,5 +695,16 @@
  "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "한 번의 타격으로 적 하나에게서 깎은 최대 HP. 처치하는 타격은 적에게 남아 있던 HP만 셉니다",
  "Unattributed (offline)": "미귀속 (오프라인)",
  "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "게임 메시지가 도착하지 않은 동안(연결 끊김) 몬스터가 잃은 HP입니다. 누구에게도 계산되지 않으며 합계에도 포함되지 않습니다.",
- "{n} lost while offline.": "오프라인 중 손실 {n}."
+ "{n} lost while offline.": "오프라인 중 손실 {n}.",
+ "No crafting plan was sent for this talisman.": "이 탈리스만용 제작 플랜이 전송되지 않았습니다.",
+ "Reading the plan…": "플랜을 읽는 중…",
+ "The plan sent from the simulator could not be read. Send it again.": "시뮬레이터에서 보낸 플랜을 읽을 수 없습니다. 다시 보내세요.",
+ "Stop: the budget for this talisman is spent.": "중지: 이 탈리스만의 예산을 다 썼습니다.",
+ "Stop: nothing more is worth its cost with the coins left.": "중지: 남은 코인으로는 비용만큼 가치 있는 것이 더 없습니다.",
+ "Worked out roll by roll · {left} left of {budget}": "굴림마다 계산 · {budget} 중 {left} 남음",
+ "Correct the coins left for this talisman": "이 탈리스만의 남은 코인 수정",
+ "Set coins left": "남은 코인 설정",
+ "Follow the plan the simulator sent for a new talisman on this one": "시뮬레이터가 새 탈리스만용으로 보낸 플랜을 이 탈리스만에 적용",
+ "Use the sent plan here": "보낸 플랜을 여기에 사용",
+ "Coins left for this talisman (for example 1.5B or 800M)": "이 탈리스만의 남은 코인 (예: 1.5B 또는 800M)"
 }

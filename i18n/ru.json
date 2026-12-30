@@ -695,5 +695,16 @@
  "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "Больше всего HP, снятых одним ударом с одного врага. Добивающий удар считает только HP, оставшиеся у врага",
  "Unattributed (offline)": "Не отнесено (нет связи)",
  "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "HP монстров, потерянные, пока сообщения игры не приходили (обрыв соединения). Никому не засчитаны и не входят в итоги.",
- "{n} lost while offline.": "{n} потеряно без связи."
+ "{n} lost while offline.": "{n} потеряно без связи.",
+ "No crafting plan was sent for this talisman.": "Для этого талисмана план создания не отправлен.",
+ "Reading the plan…": "Чтение плана…",
+ "The plan sent from the simulator could not be read. Send it again.": "Не удалось прочитать план, отправленный из симулятора. Отправьте его ещё раз.",
+ "Stop: the budget for this talisman is spent.": "Стоп: бюджет этого талисмана израсходован.",
+ "Stop: nothing more is worth its cost with the coins left.": "Стоп: на оставшиеся монеты больше ничего не окупается.",
+ "Worked out roll by roll · {left} left of {budget}": "Рассчитано бросок за броском · осталось {left} из {budget}",
+ "Correct the coins left for this talisman": "Исправить остаток монет для этого талисмана",
+ "Set coins left": "Задать остаток монет",
+ "Follow the plan the simulator sent for a new talisman on this one": "Использовать для этого талисмана план, отправленный симулятором для нового талисмана",
+ "Use the sent plan here": "Использовать отправленный план здесь",
+ "Coins left for this talisman (for example 1.5B or 800M)": "Остаток монет для этого талисмана (например, 1.5B или 800M)"
 }

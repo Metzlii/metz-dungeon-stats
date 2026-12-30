@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.16
+// @version      0.8.17
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,9 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.17 (2026-12-29), the simulator's roll-by-roll talisman plan in the game: Send to game on a worked-out row hands
+//   over that talisman's tables (kept in the game tab's own store), and the talisman window shows the next step, whether
+//   to keep a new roll, and the coins left of its budget, counted from the orbs and cores used on it.
 // 0.8.16 (2026-12-27), a party member with no loadout selected: the panel kept asking for their View Loadout, which
 // has nothing to show (Kim's report). Their party slot names no loadout, so they fight in what they wear and their
 // profile is their group gear: the note no longer names them, and their chip says "no loadout selected".

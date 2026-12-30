@@ -695,5 +695,16 @@
  "The most HP one hit took off one enemy. A killing blow only counts the HP the enemy had left": "El máximo de PV que un solo golpe quitó a un enemigo. Un golpe mortal solo cuenta los PV que le quedaban al enemigo",
  "Unattributed (offline)": "Sin atribuir (sin conexión)",
  "Monster HP lost while the game's messages did not arrive (a dropped connection). Nobody is credited with it and it is in no total.": "PV de monstruos perdidos mientras no llegaban los mensajes del juego (conexión caída). No se atribuyen a nadie ni entran en ningún total.",
- "{n} lost while offline.": "{n} perdidos sin conexión."
+ "{n} lost while offline.": "{n} perdidos sin conexión.",
+ "No crafting plan was sent for this talisman.": "No se envió ningún plan de fabricación para este talismán.",
+ "Reading the plan…": "Leyendo el plan…",
+ "The plan sent from the simulator could not be read. Send it again.": "No se pudo leer el plan enviado desde el simulador. Envíalo de nuevo.",
+ "Stop: the budget for this talisman is spent.": "Para: el presupuesto de este talismán está gastado.",
+ "Stop: nothing more is worth its cost with the coins left.": "Para: con las monedas que quedan, nada más vale lo que cuesta.",
+ "Worked out roll by roll · {left} left of {budget}": "Calculado tirada a tirada · quedan {left} de {budget}",
+ "Correct the coins left for this talisman": "Corrige las monedas que quedan para este talismán",
+ "Set coins left": "Fijar monedas restantes",
+ "Follow the plan the simulator sent for a new talisman on this one": "Sigue en este el plan que el simulador envió para un talismán nuevo",
+ "Use the sent plan here": "Usar aquí el plan enviado",
+ "Coins left for this talisman (for example 1.5B or 800M)": "Monedas restantes para este talismán (por ejemplo 1.5B u 800M)"
 }
