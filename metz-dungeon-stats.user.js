@@ -1659,9 +1659,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const pl = cur && cur.players[s.name]; if (!pl || !battle) return;
             const tm = pl.timing || (pl.timing = { fa: [0, 0, Infinity], fc: [0, 0, Infinity], fah: new Array(T_FIRST).fill(0), fch: new Array(T_FIRST).fill(0), sw: [0, 0, 0], swh: new Array(T_SWING).fill(0) });
             const auto = used === "auto", since = at - battle.startAt;
-            const first = (arr, hist) => { arr[0]++; arr[1] += since; arr[2] = Math.min(arr[2], since); hist[Math.max(0, Math.min(T_FIRST - 1, Math.floor(since / 100)))]++; };
-            if (auto && !s.seenAuto) { s.seenAuto = true; first(tm.fa, tm.fah); }
-            if (!auto && !s.seenCast) { s.seenCast = true; first(tm.fc, tm.fch); }
+            // "None yet" comes back from the record as null, which Math.min reads as 0.
+            const first = (which, hist) => { const arr = tm[which]; arr[0]++; arr[1] += since; arr[2] = arr[2] == null ? since : Math.min(arr[2], since); if (cfg.onFirst) cfg.onFirst(pl.name, which, since); hist[Math.max(0, Math.min(T_FIRST - 1, Math.floor(since / 100)))]++; };
+            if (auto && !s.seenAuto) { s.seenAuto = true; first("fa", tm.fah); }
+            if (!auto && !s.seenCast) { s.seenCast = true; first("fc", tm.fch); }
             // 0.2.35: not a swing that ended after the wave's last kill. Those are reported late, inside another player's
             // message (7-8% of the gaps in the operator's 9.5 h session, which put the average 90-100 ms over a middle of 0).
             if (auto && steps === 1 && !late && s.lastAct && s.lastAct.auto && s.lastAct.int > 0) {
@@ -2296,9 +2297,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         return dst;
     }
     // What a total has gained since an earlier copy of itself (0.2.103, the battle panel's Reset): meterAdd undone. Only
-    // the view is changed, in place; t must be a copy. A highest hit cannot be taken off: `tops` ({ player: { ability: hit } })
-    // holds the highest since then, kept as the hits come in (meterResetHit). A fastest time that is still the earlier
-    // copy's is left out until it is beaten. A field the view does not carry (the light one) is passed over.
+    // the view is changed, in place; t must be a copy. A highest hit and a fastest time cannot be taken off: `tops`
+    // ({ player: { ability: hit, "first:fa": ms } }) holds the best since then, kept as they come in (meterResetBest). A field the view does not carry (the light one) is passed over.
     function meterSub(t, b, at, tops) {
         const less = (x, y) => { const v = num(x) - num(y); return v > 1e-6 ? v : 0; };
         const cut = (a, c, keys) => { if (a && c) for (const k of keys) if (a[k] != null) a[k] = less(a[k], c[k]); };
@@ -2315,7 +2315,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (p.deathLog) p.deathLog = p.deathLog.filter(x => x.at > at);
             if (p.gap && q.gap) { cut(p.gap, q.gap, ["waves", "actions"]); map(p.gap.casts, q.gap.casts); }
             map(p.interrupted, q.interrupted);
-            if (p.timing && q.timing) { for (const k of ["fa", "fc"]) { const low = p.timing[k][2]; list(p.timing[k], q.timing[k].slice(0, 2)); p.timing[k][2] = low === q.timing[k][2] ? null : low; }
+            if (p.timing && q.timing) { for (const k of ["fa", "fc"]) { const low = p.timing[k][2], was = q.timing[k][2], kept = ((tops || {})[name] || {})["first:" + k]; list(p.timing[k], q.timing[k].slice(0, 2));
+                    const best = Math.min(kept == null ? Infinity : kept, low != null && (was == null || low < was) ? low : Infinity); p.timing[k][2] = best < Infinity ? best : null; }
                 list(p.timing.sw, q.timing.sw); for (const k of ["fah", "fch", "swh"]) list(p.timing[k], q.timing[k]); }
             // A window is counted to its end when it opens: of one still running at the reset, what was left then stays.
             for (const o of ["buffs", "debuffs"]) if (p[o] && q[o]) for (const [k, r] of Object.entries(p[o])) { const was = q[o][k]; if (was) r.ms = less(r.ms, num(was.ms) - Math.max(0, num(was.until) - at)); }
@@ -2352,18 +2353,19 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
 
     let buffSources = null;
     // The highest hit of each ability since the battle panel's Reset (operator, 2026-12-30: "It should be highest hit since
-    // the reset"), for each of its two settings, beside the recorded data and not in it. A hit counts for This run's reset
+    // the reset") and each player's fastest first attack and cast, for each of its two settings, beside the recorded data and
+    // not in it. One counts for This run's reset
     // in the battle it was pressed in, for All runs' at that place and tier. Written with the checkpoint, only when one moved.
     let meterTopsMoved = false;
-    function meterResetHit(name, ability, hit) {
-        const all = state.meta && state.meta.meterReset, s = state.meter.session; if (!isObj(all) || !s || !(hit > 0)) return;
+    function meterResetBest(name, what, v, least) {
+        const all = state.meta && state.meta.meterReset, s = state.meter.session; if (!isObj(all) || !s || !(least ? v >= 0 : v > 0)) return;
         for (const mode of ["run", "all"]) {
             const r = all[mode]; if (!r || !(mode === "run" ? num(s.startAt) === num(r.id) : streakKey(s) === r.place)) continue;
             const tops = state.meta.meterResetTops || (state.meta.meterResetTops = {}), of = tops[mode] || (tops[mode] = {}), mine = of[name] || (of[name] = {});
-            if (hit > num(mine[ability])) { mine[ability] = hit; meterTopsMoved = true; }
+            if (mine[what] == null || (least ? v < mine[what] : v > mine[what])) { mine[what] = v; meterTopsMoved = true; }
         }
     }
-    state.meter = createMeter({ onHit: meterResetHit, isBoss: h => !!(ref.bosses && ref.bosses.has(h)), taskKnown: (name, hrid) => taskKnown(name, hrid), taskSaved: () => tasksAll(), onTask: (name, hrid, isTask) => noteTask(name, hrid, isTask), ability: h => (ref.abilities && ref.abilities[h] && ref.abilities[h].meter) || null,
+    state.meter = createMeter({ onHit: (name, ability, hit) => meterResetBest(name, ability, hit), onFirst: (name, which, ms) => meterResetBest(name, "first:" + which, ms, true), isBoss: h => !!(ref.bosses && ref.bosses.has(h)), taskKnown: (name, hrid) => taskKnown(name, hrid), taskSaved: () => tasksAll(), onTask: (name, hrid, isTask) => noteTask(name, hrid, isTask), ability: h => (ref.abilities && ref.abilities[h] && ref.abilities[h].meter) || null,
         // The ability a buff comes from, by the buff's own id.
         // The drink a buff comes from: the one of that buff's drinks the player carries.
         buffItem: (u, cons) => ((ref.buffItems && ref.buffItems[u]) || []).find(h => (cons || []).includes(h)) || null,

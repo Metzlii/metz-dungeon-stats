@@ -52,4 +52,9 @@ assert.deepEqual(A.timing.fa, [3, 30, null]); assert.deepEqual(A.timing.fc, [1, 
 { const B = meterSub(copy(later), early, 1000000, { A: { x: 45, y: 20 } }).players.A.abilities; assert.equal(B.x.top, 45); assert.equal(B.y.top, 60); }
 // The meter reports every hit with its ability, once each, the number itself.
 { const seen = [], x = createMeter({ ability: h => info[h] || null, onHit: (...h) => seen.push(h) }); fight(x, 9, 1, 1, 300, T0); assert.deepEqual(seen, [["Mage", "/abilities/water_strike", 300], ["Mage", "/abilities/water_strike", 300], ["Mage", "/abilities/water_strike", 4400]]); }
+// The fastest times the same way, and the meter reports each wave's first cast.
+{ const tm = tops => meterSub(copy(later), early, 1000000, tops).players.A.timing; assert.deepEqual(tm({ A: { "first:fa": 12, "first:fc": 8 } }).fa, [3, 30, 12]); assert.equal(tm({ A: { "first:fc": 8 } }).fc[2], 3); assert.equal(tm({ A: { "first:fa": 0 } }).fa[2], 0); }
+{ const seen = [], x = createMeter({ ability: h => info[h] || null, onFirst: (...h) => seen.push(h) }); fight(x, 9, 1, 2, 300, T0); assert.deepEqual(seen, [["Mage", "fc", 1000], ["Mage", "fc", 1000]]);
+  // Kept and read back before anyone had acted: "none yet" is not 0.
+  const y = createMeter({ ability: h => info[h] || null }); const kept = copy(x.snapshot(T0)); kept.players.Mage.timing.fc = [0, 0, null]; y.restore(kept); fight(y, 9, 3, 3, 300, T0 + 1e4); assert.equal(y.session.players.Mage.timing.fc[2], 1000); }
 console.log("meter reset: ok");
