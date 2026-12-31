@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.115
+// @version      0.2.116
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.115";
+    const VERSION = "0.2.116";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.17";
+    const BUILD = "2026-12-30.18";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5852,7 +5852,9 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const mean = a => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
         S.avgClearMs = mean(S.clearMs); S.avgRunMs = mean(S.runMs); S.fastestMs = S.clearMs.length ? Math.min(...S.clearMs) : null; S.slowestMs = S.clearMs.length ? Math.max(...S.clearMs) : null;
         S.failRate = S.clears + S.fails ? S.fails / (S.clears + S.fails) : null;
-        const blocks = offline.map(o => { const b = { from: o.from, to: o.to, ms: o.to - o.from, chests: {}, chestTotal: 0, rewards: {}, keys: {}, xp: combatXp(o.xp), runsInLedger: kept.filter(r => r.startAt >= o.from && r.startAt <= o.to).length }; for (const it of o.items) { if (C.isChest(it.item)) { b.chests[it.item] = (b.chests[it.item] || 0) + n(it.delta); b.chestTotal += n(it.delta); } else if (C.isReward && C.isReward(it.item)) { if (n(it.delta) > 0) b.rewards[it.item] = (b.rewards[it.item] || 0) + n(it.delta); } else if (C.isKey(it.item)) b.keys[it.item] = (b.keys[it.item] || 0) + n(it.delta); } return b; }).filter(b => b.ms >= C.offlineMinMs && b.from >= windowStart); // a block that ended at the record's first login is before the record: its chests were in the baseline stock
+        // kept is in order of start: how many began before a moment (or at it), by one jump instead of a look at every run.
+        const keptBefore = (t, at) => { let lo = 0, hi = kept.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (at ? kept[mid].startAt <= t : kept[mid].startAt < t) lo = mid + 1; else hi = mid; } return lo; };
+        const blocks = offline.map(o => { const b = { from: o.from, to: o.to, ms: o.to - o.from, chests: {}, chestTotal: 0, rewards: {}, keys: {}, xp: combatXp(o.xp), runsInLedger: keptBefore(o.to, true) - keptBefore(o.from, false) }; for (const it of o.items) { if (C.isChest(it.item)) { b.chests[it.item] = (b.chests[it.item] || 0) + n(it.delta); b.chestTotal += n(it.delta); } else if (C.isReward && C.isReward(it.item)) { if (n(it.delta) > 0) b.rewards[it.item] = (b.rewards[it.item] || 0) + n(it.delta); } else if (C.isKey(it.item)) b.keys[it.item] = (b.keys[it.item] || 0) + n(it.delta); } return b; }).filter(b => b.ms >= C.offlineMinMs && b.from >= windowStart); // a block that ended at the record's first login is before the record: its chests were in the baseline stock
         return { runs: kept, summary: S, offline: blocks, markers: base.markers, base };
     }
     // The game's own count over the record (design 4.7: "The game's count is the reference; the record adds what the
@@ -6904,11 +6906,14 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // items, the chat ledger the runs. A block with no run over it, or runs of two dungeons, is not split.
         function offlineSpendFor(zone, runs) {
             const ws = state.meta.recordStart || 0, now = serverNow(); let cost = 0, unsplit = 0;
+            // The runs are in order of start; lastEnd[i] is the latest end among the first i + 1, so the look back from a block stops early.
+            const endOf = r => (r.endAt != null ? r.endAt : r.gapTo || now), lastEnd = []; for (const r of runs) lastEnd.push(Math.max(endOf(r), lastEnd.length ? lastEnd[lastEnd.length - 1] : -Infinity));
+            const before = t => { let lo = 0, hi = runs.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (runs[mid].startAt <= t) lo = mid + 1; else hi = mid; } return lo; };
             for (const o of state.timeline) {
                 if (o.kind !== "offline" || o.at < ws) continue;
                 let c = 0; for (const x of (o.items || [])) if (isConsumable(x.item) && num(x.delta) < 0) { const u = x.unitCost != null ? x.unitCost : ledgerAvg(x.item); if (u != null) c += u * -num(x.delta); }
                 if (!c) continue;
-                const zones = new Set(); for (const r of runs) if (ref.dungeons[r.zone] && r.startAt <= o.to && (r.endAt != null ? r.endAt : r.gapTo || now) >= o.from) zones.add(r.zone);
+                const zones = new Set(); for (let i = before(o.to) - 1; i >= 0 && lastEnd[i] >= o.from; i--) if (ref.dungeons[runs[i].zone] && endOf(runs[i]) >= o.from) zones.add(runs[i].zone);
                 if (zones.size === 1) { if (zones.has(zone)) cost += c; } else unsplit += c;
             }
             return { cost, unsplit };
@@ -7092,7 +7097,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             root.querySelector(".mds-head .mds-x").addEventListener("click", () => setOpen(false));
             root.querySelector("#mds-banner .mds-x").addEventListener("click", () => { bannerDismissed = true; render(); });
             root.querySelector("#mds-update .mds-x").addEventListener("click", () => { UPDATE.dismissed = UPDATE.latest; render(); });
-            root.querySelector(".mds-tabs").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (b) setTab(b.dataset.tab); });
+            root.querySelector(".mds-tabs").addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
             els["mds-filter"].addEventListener("change", e => { filter = e.target.value; els.wrap.scrollTop = 0; renderRows(true); });
             root.querySelector("#mds-export").addEventListener("click", exportRecord);
             root.querySelector("#mds-export-frames").addEventListener("click", exportFrames);
@@ -7296,7 +7301,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             dockApply();
             root.classList.add("docked"); root.hidden = false;
             if (root.parentNode !== parts.comp) parts.comp.appendChild(root);
-            open = true; render();
+            open = true; renderSoon();
         }
         // Idempotent: every write is guarded so re-applying under the observer never loops.
         function dockApply() {
@@ -7335,6 +7340,11 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (dock.active) { dock.active = false; root.classList.remove("docked"); root.hidden = true; open = false; }
             if (root && root.parentNode !== document.body) document.body.appendChild(root);
         }
+        // A click shows the tab at once, as it last looked, and brings it up to date right after that is on the screen
+        // (operator, 2026-12-30: the Overview "still a bit slower than I'd like").
+        let drawDue = false;
+        const showTab = k => { setTab(k, true); renderSoon(); };
+        function renderSoon() { if (drawDue) return; drawDue = true; requestAnimationFrame(() => setTimeout(() => { drawDue = false; render(); }, 0)); }
         function setTab(k, silent) {
             if (!TABS.some(t => t[0] === k) || (k === "damage" && !meterEnabled())) k = "overview";
             tab = k;
