@@ -98,9 +98,9 @@ const byLog = deriveMoney(timeline, X({ logKeys: () => ({ [ENTRY]: 40 }), logCra
 assert.equal(byLog.used, 40, "the game's count of chests is the keys that went");
 assert.equal(byLog.usedByLog, true);
 assert.equal(byLog.usedWatched, 3);
-assert.equal(byLog.usedExact, 3, "what this record watched keeps its lot cost");
+assert.equal(byLog.usedExact, 3, "what this record watched has a key of its own to its name");
 assert.equal(byLog.usedFallback, 37, "the rest is priced like any unwatched use");
-assert.equal(byLog.usedCost, 3 * 800 + 37 * 1000);
+assert.equal(byLog.usedCost, 3 * 900 + 37 * 1000, "the oldest keys on record cost 900; the 800 one device noted at the time is not read (0.2.111)");
 assert.equal(byLog.crafted, 300);
 assert.equal(byLog.craftedByLog, true);
 assert.equal(byLog.craftedWatched, 20);

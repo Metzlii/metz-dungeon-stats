@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.110
+// @version      0.2.111
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.110";
+    const VERSION = "0.2.111";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.11";
+    const BUILD = "2026-12-30.12";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -2870,7 +2870,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // Inventory mirror
     // ---------------------------------------------------------------------------------------------------------------
     const INV = "/item_locations/inventory";
-    function applyRows(rows, replace) {
+    function applyRows(rows, replace, keep = true) {
         const diffs = [];
         if (!Array.isArray(rows)) return diffs;
         if (replace) state.inventory.clear();
@@ -2883,7 +2883,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const next = { hash, itemHrid: row.itemHrid, itemLocationHrid: row.itemLocationHrid, enhancementLevel: num(row.enhancementLevel), count, id: row.id };
             if (count <= 0) state.inventory.delete(hash); else state.inventory.set(hash, next);
             if (!replace && count !== before && row.itemLocationHrid === INV) diffs.push({ item: row.itemHrid, level: num(row.enhancementLevel), delta: count - before, count, hash });
-            if (state.record) { if (count <= 0) state.record.remove("inventory", hash); else state.record.queue("inventory", next); }
+            if (keep && state.record) { if (count <= 0) state.record.remove("inventory", hash); else state.record.queue("inventory", next); }
         }
         return diffs;
     }
@@ -2958,6 +2958,17 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         return { unitCost: qty > 0 ? cost / qty : null, basis: [...basis].join("+"), fromLots: taken };
     }
     const keyAverages = new Map(); // keyItem -> {qty, cost} of observed crafts
+    // A false craft (falseCraft) leaves the lots, and the averages it pulled down are counted again from the real crafts.
+    function dropFalseCrafts() {
+        const ids = new Set(), items = new Set();
+        for (const e of state.timeline) if (falseCraft(e)) { ids.add(e.id); for (const o of e.outputs || []) items.add(o.item); }
+        for (const item of items) {
+            if (state.keyLots.has(item)) state.keyLots.set(item, state.keyLots.get(item).filter(l => !ids.has(l.craftId)));
+            const sum = { qty: 0, cost: 0 };
+            for (const e of state.timeline) if (e.kind === "craft" && e.unitCost != null && !ids.has(e.id)) for (const o of e.outputs || []) if (o.item === item) { sum.qty += num(o.qty); sum.cost += num(o.qty) * e.unitCost; }
+            if (sum.qty > 0) keyAverages.set(item, sum); else keyAverages.delete(item);
+        }
+    }
     function keyAverage(item) { const e = keyAverages.get(item); return e && e.qty > 0 ? e.cost / e.qty : null; }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -3673,9 +3684,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // The action queue first: battle messages keep coming while the record opens, and the damage meter and the
         // run tracker read the dungeon from the queue (0.2.1: sessions saved with no place after a reload).
         applyActions(m.characterActions);
+        // The bag too (0.2.111): opening a large record takes seconds, and a craft that came in meanwhile was measured
+        // against an empty bag, so the whole stack of keys read as crafted for nothing.
+        applyRows(m.characterItems, true, false);
         if (!state.record || switched) { const t = performance.now(); await openRecord(id); perfMark("record opened", `${(state.counts.events || 0).toLocaleString()} events, ${fmtInt(Math.round(performance.now() - t))} ms with the database waits`); }
         perfTime("load: login, bag, skills and actions", () => {
-        applyRows(m.characterItems, true);
+        if (state.record) for (const row of state.inventory.values()) state.record.queue("inventory", row); // as it is now, changes since the login included
         noteBuffs(m);
         for (const r of (Array.isArray(m.characterSkills) ? m.characterSkills : [])) if (isObj(r) && r.skillHrid && r.skillHrid !== "/skills/total_level") { state.lifetimeXp[r.skillHrid] = num(r.experience); if (r.level != null) state.levels[r.skillHrid] = num(r.level); }
         for (const r of (Array.isArray(m.characterAbilities) ? m.characterAbilities : [])) if (isObj(r) && r.abilityHrid) { state.lifetimeAbilityXp[r.abilityHrid] = num(r.experience); if (r.level != null) state.levels[r.abilityHrid] = num(r.level); }
@@ -4050,6 +4064,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const perKind = await Promise.all(TIMELINE_KINDS.map(k => state.record.getAll("events", "kind", IDBKeyRange.only(k))));
             perfTime("load: record timeline (sort and check)", () => {
             state.timeline = perKind.flat().sort((a, b) => a.at - b.at); state.timelineRev++;
+            dropFalseCrafts();
             const retaxed = state.timeline.filter(fixImportedTax);
             if (retaxed.length) { for (const e of retaxed) state.record.queue("events", e); for (const e of state.events) fixImportedTax(e); info(`imported sales re-taxed by the game's rule: ${retaxed.length}`); }
             });
@@ -5906,6 +5921,9 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         if (at != null) for (const [until, rate] of TAX_STEPS) if (at < until) return rate;
         return 0.04;
     }
+    // A key craft with no materials and no coins never happened: before 0.2.111 a craft that landed while the record was
+    // still opening counted the whole stack held as crafted, at a cost of 0.
+    const falseCraft = e => e.kind === "craft" && !(e.inputs || []).length && !(e.coins > 0) && !(e.unitCost > 0);
     function deriveMoney(events, X) {
         const n = v => (typeof v === "number" && isFinite(v)) ? v : 0;
         const ws = X.recordStart || 0;
@@ -5919,7 +5937,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (e.kind === "baseline") { baseline = e; continue; }
             if (e.at < ws || dup(e)) continue;
             switch (e.kind) {
-                case "buy": buys.push(e); break; case "sell": sells.push(e); break; case "craft": crafts.push(e); break;
+                case "buy": buys.push(e); break; case "sell": sells.push(e); break; case "craft": if (!falseCraft(e)) crafts.push(e); break;
                 case "open": opens.push(e); break; case "redeem": redeems.push(e); break; case "offline": offline.push(e); break;
                 case "clear": clears.push(e); break; case "keep": keeps.push(e); break; case "value": values.push(e); break;
                 default: break;
@@ -5947,9 +5965,32 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         for (const b of buys) { const r = bump(buyBy, b.item, () => ({ qty: 0, coins: 0 })); r.qty += n(b.qty); r.coins += n(b.coins); buyTotal += n(b.coins); }
         const craftCoins = crafts.reduce((s, c) => s + n(c.coins), 0);
         const spent = { buys: buyTotal, craftCoins, total: buyTotal + craftCoins, buyBy };
-        // A lot the record priced at the key's ask (keys held at record start, before 2026-11-01) is not a tracked
-        // cost; it is re-priced like any key whose craft was never seen.
-        const lotExact = kc => !!kc && kc.unitCost != null && !/ask|unknown/.test(String(kc.basis || ""));
+        // What a key cost (0.2.111; operator, 2026-12-30: "We have full market data from toolasha, and full crafting data
+        // from loot & xp log. There should never have been a reason/way that a refresh should have mattered"). The record is
+        // walked in time order, every device's events together: a craft's materials cost what the purchases up to then
+        // cost, a key carries its craft's cost (its price if bought, 0 out of a chest), and a use takes the oldest key.
+        // The cost a device noted at the time is not read: it knew only its own purchases.
+        const paidFor = item => (buyBy[item] && buyBy[item].qty > 0 ? buyBy[item].coins / buyBy[item].qty : X.avgOf(item) ?? X.askOf(item));
+        const stock = {}, keyLots = {}, lastKey = {}, keyAt = new Map(), madeOf = {};
+        const stockAdd = (item, q, each) => { if (!(q > 0) || each == null) return; const r = bump(stock, item, () => ({ qty: 0, cost: 0, last: each })); r.qty += q; r.cost += q * each; r.last = r.cost / r.qty; };
+        const stockTake = (item, q) => { const r = stock[item], had = r ? Math.min(q, r.qty) : 0, over = r ? r.last : paidFor(item); if (r) { r.qty -= had; r.cost -= had * r.last; } return had * (r ? r.last : 0) + (q > had ? (over == null ? NaN : (q - had) * over) : 0); };
+        const keyAdd = (k, q, each) => { if (!(q > 0) || each == null || !(each >= 0)) return; bump(keyLots, k, () => []).push({ qty: q, each }); if (each > 0) lastKey[k] = each; };
+        const keyTake = (k, q) => { const lots = keyLots[k] || []; let left = q, cost = 0; while (left > 0 && lots.length) { const t = Math.min(left, lots[0].qty); cost += t * lots[0].each; left -= t; lots[0].qty -= t; if (!(lots[0].qty > 0)) lots.shift(); } if (left > 0) { if (lastKey[k] == null) return null; cost += left * lastKey[k]; } return cost / q; };
+        for (const e of events.filter(e => e.kind === "baseline" || (e.at >= ws && ["buy", "craft", "open", "clear", "offline"].includes(e.kind) && !dup(e) && !falseCraft(e))).sort((a, b) => a.at - b.at)) {
+            if (e.kind === "baseline") { for (const i of e.items || []) stockAdd(i.item, n(i.qty), i.unitCost); for (const i of e.keys || []) keyAdd(i.item, n(i.qty), i.unitCost); }
+            else if (e.kind === "buy") { const each = n(e.qty) > 0 ? n(e.coins) / n(e.qty) : null; if (X.isKey(e.item)) keyAdd(e.item, n(e.qty), each); else stockAdd(e.item, n(e.qty), each); }
+            else if (e.kind === "craft") {
+                const outs = e.outputs || [], q = outs.reduce((a, o) => a + n(o.qty), 0); if (!(q > 0)) continue;
+                let cost = n(e.coins); for (const x of [...(e.inputs || []), ...(e.teas || [])]) cost += stockTake(x.item, n(x.qty));
+                if (!(e.inputs || []).length && !(cost > 0)) cost = n(e.unitCost) * q; // a craft that kept its cost and not its materials
+                if (!Number.isFinite(cost)) continue;
+                for (const o of outs) { keyAdd(o.item, n(o.qty), cost / q); const r = bump(madeOf, o.item, () => ({ qty: 0, cost: 0 })); r.qty += n(o.qty); r.cost += cost / q * n(o.qty); }
+            } else if (e.kind === "open") {
+                if (e.keyItem && n(e.count) > 0) { const each = keyTake(e.keyItem, n(e.count)); if (each != null) keyAt.set(e, each); }
+                for (const g of e.gains || []) if (X.isKey(g.item)) keyAdd(g.item, n(g.qty), 0);
+            } else if (e.kind === "clear") { const k = X.keyOf(e.zone); if (k && n(e.keysCharged) > 0) { const each = keyTake(k, n(e.keysCharged)); if (each != null) keyAt.set(e, each); } }
+            else for (const i of e.items || []) if (X.isKey(i.item) && n(i.delta) < 0) { const each = keyTake(i.item, -i.delta); if (each != null) keyAt.set(i, each); }
+        }
         // Chests opened: value at bid when opened, coins, the key each opening consumed, items only counted.
         const gained = {}, chestBy = {};
         // An opening is dungeon loot when it is a dungeon chest or a container a dungeon chest can drop (the game's drop
@@ -5983,7 +6024,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             }
             const cb = bump(chestBy, o.chest, () => ({ opened: 0, value: 0, coins: 0, keyCost: 0, keyBasis: {}, counted: {}, keyItem: o.keyItem || null, dungeon: X.isDungeonChest ? X.isDungeonChest(o.chest) : X.isChest(o.chest) }));
             cb.opened += cnt; cb.coins += n(o.coinsGained);
-            if (lotExact(o.keyCost)) { cb.keyCost += o.keyCost.unitCost * cnt; cb.keyExact = (cb.keyExact || 0) + cnt; cb.keyBasis[o.keyCost.basis || "?"] = (cb.keyBasis[o.keyCost.basis || "?"] || 0) + cnt; } else cb.keyPending = (cb.keyPending || 0) + cnt;
+            if (keyAt.has(o)) { cb.keyCost += keyAt.get(o) * cnt; cb.keyExact = (cb.keyExact || 0) + cnt; cb.keyBasis.craft = (cb.keyBasis.craft || 0) + cnt; } else cb.keyPending = (cb.keyPending || 0) + cnt;
             let v = 0;
             for (const g of (o.gains || [])) {
                 if (g.item === "/items/coin") continue;
@@ -6100,8 +6141,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         // Used in runs, at ledger cost: entry keys (live clears carry the lot cost; offline and older clears fall back
         // to the craft average, then the ask), chest keys at the opening, consumables (live uses plus offline deltas).
         const keysUsed = {};
-        for (const c of clears) { const k = X.keyOf(c.zone); if (!k || !n(c.keysCharged)) continue; const r = bump(keysUsed, k, () => ({ qty: 0, cost: 0, exact: 0, fallback: 0 })); r.qty += c.keysCharged; if (lotExact(c.keyCost)) { r.cost += c.keyCost.unitCost * c.keysCharged; r.exact += c.keysCharged; } else r.fallback += c.keysCharged; }
-        for (const o of offline) for (const it of (o.items || [])) if (X.isKey(it.item) && n(it.delta) < 0) { const r = bump(keysUsed, it.item, () => ({ qty: 0, cost: 0, exact: 0, fallback: 0 })); r.qty += -it.delta; r.fallback += -it.delta; }
+        for (const c of clears) { const k = X.keyOf(c.zone); if (!k || !n(c.keysCharged)) continue; const r = bump(keysUsed, k, () => ({ qty: 0, cost: 0, exact: 0, fallback: 0 })); r.qty += c.keysCharged; if (keyAt.has(c)) { r.cost += keyAt.get(c) * c.keysCharged; r.exact += c.keysCharged; } else r.fallback += c.keysCharged; }
+        for (const o of offline) for (const it of (o.items || [])) if (X.isKey(it.item) && n(it.delta) < 0) { const r = bump(keysUsed, it.item, () => ({ qty: 0, cost: 0, exact: 0, fallback: 0 })); r.qty += -it.delta; if (keyAt.has(it)) { r.cost += keyAt.get(it) * -it.delta; r.exact += -it.delta; } else r.fallback += -it.delta; }
         for (const [chest, cb] of Object.entries(chestBy)) if (cb.keyItem) { const r = bump(keysUsed, cb.keyItem, () => ({ qty: 0, cost: 0, exact: 0, fallback: 0 })); r.qty += cb.opened; r.cost += cb.keyCost; r.exact += cb.keyExact || 0; r.fallback += cb.keyPending || 0; }
         // Cost per key when this record has not seen the key crafted: the recipe's materials at their purchase ledger
         // average (asks for materials never bought), plus the recipe's coins. Full recipe quantities: an Artisan saving
@@ -6118,7 +6159,12 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             }
             return null;
         };
-        const keyPrice = k => { const u = X.keyAvg(k); if (u != null) return { unitCost: u, basis: "craft average" }; const rc = recipeCost(k); if (rc) return rc; const a = X.askOf(k); return a != null ? { unitCost: a, basis: "key ask now" } : null; };
+        const craftAverage = k => (madeOf[k] ? madeOf[k].cost / madeOf[k].qty : null);
+        const keyPrice = k => {
+            const u = craftAverage(k); if (u != null) return { unitCost: u, basis: "craft average" };
+            const rc = recipeCost(k); if (rc) return rc;
+            const a = X.askOf(k); return a != null ? { unitCost: a, basis: "key ask now" } : null;
+        };
         // Entry keys by the game's own count (design 4.7): the game charges one entry key for every chest a clear awards,
         // so the log's chests are the keys that went, on any device. What this record watched keeps its exact lot cost;
         // the rest is priced like every other use the record did not watch (craft average, then recipe, then ask).
@@ -6188,7 +6234,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const crafted = craftedByLog ? logCrafted[k] : craftedWatched;
             const bought = buyBy[k] ? buyBy[k].qty : 0, boughtCoins = buyBy[k] ? buyBy[k].coins : 0;
             const u = keysUsed[k] || { qty: 0, cost: 0, exact: 0, fallback: 0 };
-            const avg = X.keyAvg(k), price = keyPrice(k);
+            const avg = craftAverage(k), price = keyPrice(k);
             const base = ((baseline && baseline.keys) || []).find(b => b.item === k);
             keys[k] = { craftedByLog, craftedWatched, usedByLog: u.log != null && u.qty === u.log, usedWatched: u.watched != null ? u.watched : u.qty, crafted, bought, boughtAvg: bought ? boughtCoins / bought : null, used: u.qty, usedCost: u.cost, usedExact: u.exact, usedFallback: u.fallback, fallbackBasis: u.fallbackBasis || null, held: X.held(k), costPerKey: price ? price.unitCost : null, costBasis: price ? price.basis : "unknown", craftAvg: avg, baseline: base ? base.qty : 0, dropped: gained[k] ? gained[k].qty : 0 };
         }
@@ -6755,7 +6801,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const d = getDerived(), key = `${state.lootLogRev}|${state.timelineRev}|${d.summary.windowEnd}`;
             if (!gameT || gameKey !== key) {
                 gameT = logTotals([...state.lootLog.values()], d, { isDungeon: a => !!ref.dungeons[a], isKeyCraft: a => !!ref.keyActions[a],
-                    isChest: h => !!(ref.chestItems[h] && ref.chestItems[h].zone), isKey: h => ref.keyItems.has(h), crafts: state.timeline.filter(e => e.kind === "craft") });
+                    isChest: h => !!(ref.chestItems[h] && ref.chestItems[h].zone), isKey: h => ref.keyItems.has(h), crafts: state.timeline.filter(e => e.kind === "craft" && !falseCraft(e)) });
                 gameKey = key;
             }
             return gameT;
