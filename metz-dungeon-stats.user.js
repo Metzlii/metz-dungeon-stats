@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.111
+// @version      0.2.112
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.111";
+    const VERSION = "0.2.112";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.12";
+    const BUILD = "2026-12-30.13";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5882,7 +5882,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             }
         }
         const inside = (t, cover) => cover.some(([a, b]) => t >= a && t <= b);
-        for (const r of d.runs || []) if (r.result === "clear" && r.endAt != null && r.endAt >= ws && !inside(r.endAt, dungeonCover)) {
+        // The log closes a session at its last action, and that clear is recorded here about 3 s later (0.2.112: 13 last
+        // clears of a session counted twice, 17 chests and their entry keys): a run begun in the session is the session's.
+        const lastOf = r => r.startAt != null && dungeonCover.some(([a, b]) => r.startAt >= a - 60e3 && r.startAt < b && r.endAt >= b && r.endAt <= b + 5000);
+        for (const r of d.runs || []) if (r.result === "clear" && r.endAt != null && r.endAt >= ws && !inside(r.endAt, dungeonCover) && !lastOf(r)) {
             T.own.clears++; for (const c of r.chests || []) T.own.chests[c.item] = (T.own.chests[c.item] || 0) + n(c.qty);
             for (const c of r.rewards || []) T.own.rewards[c.item] = (T.own.rewards[c.item] || 0) + n(c.qty);
         }

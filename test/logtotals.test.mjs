@@ -72,9 +72,18 @@ assert.deepEqual(none.total, { clears: 3, chests: { [CHEST]: 16 }, rewards: {}, 
     const S = logTotals(ss, dd, { isDungeon: a => a === DUNGEON || a === OTHER, isKeyCraft: () => false, isChest: h => h === CHEST, isKey: () => false, crafts: [], only: e => e.action === DUNGEON && e.tier === 2, isCombatSkill: k => k === "/skills/magic" });
     assert.equal(S.sessions, 1);
     assert.deepEqual(S.log, { clears: 3, chests: { [CHEST]: 3 }, rewards: {}, crafted: {}, xp: { "/skills/magic": 60 } });
-    assert.deepEqual(S.own, { clears: 2, chests: { [CHEST]: 3 }, rewards: {}, crafted: {}, xp: { "/skills/magic": 9 } }, "the block with one of our runs in it counts, our chest only");
-    assert.equal(S.total.clears, 5);
+    assert.deepEqual(S.own, { clears: 1, chests: { [CHEST]: 3 }, rewards: {}, crafted: {}, xp: { "/skills/magic": 9 } }, "the block with one of our runs in it counts, our chest only");
+    assert.equal(S.total.clears, 4, "the run begun inside the session is the session's last clear, counted there (0.2.112)");
     assert.equal(S.xpMs, 900 + 50, "the chosen session's time plus the one run counted for XP");
+}
+
+// The last clear of a session is recorded about 3 s after the log closes it: it is in the log already. One well after the
+// session is not.
+{
+    const ss = [{ id: 1, action: DUNGEON, tier: 2, start: 10000, end: 900000, count: 2, drops: { [CHEST]: 3 } }];
+    const run = endAt => ({ result: "clear", startAt: endAt - 800000, endAt, chests: [{ item: CHEST, qty: 1 }] });
+    const S = logTotals(ss, { summary: { windowStart: 1000 }, runs: [run(903010), run(1703010)], offline: [] }, { isDungeon: a => a === DUNGEON, isKeyCraft: () => false, isChest: h => h === CHEST, isKey: () => false, crafts: [] });
+    assert.equal(S.own.clears, 1); assert.equal(S.total.clears, 3); assert.equal(S.total.chests[CHEST], 4);
 }
 
 // ---- 2. deriveMoney: entry keys and crafts by the game's count
