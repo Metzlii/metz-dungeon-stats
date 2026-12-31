@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.122
+// @version      0.2.123
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.122";
+    const VERSION = "0.2.123";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-31.3";
+    const BUILD = "2026-12-31.4";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -1687,6 +1687,18 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const had = u.fx.list.get("/buff_uniques/fury_damage"), st = had && had.until > at ? (had.stacks != null ? had.stacks : had.ratio / f) : 0, now = hit ? Math.min(5, st + 1) : st / 2;
             for (const [k, type] of [["/buff_uniques/fury_damage", "damage"], ["/buff_uniques/fury_accuracy", "accuracy"]]) { if (now > 0) u.fx.list.set(k, { type, flat: 0, ratio: f * now, stacks: now, until: at + 15000, src: "fury", by: u.name }); else u.fx.list.delete(k); }
         }
+        // Provoke (0.2.123, operator 2026-12-31): a monster that attacks whoever has Provoke up, hit or miss, loses armor and
+        // each resistance for 6 s, by the buff's ratio for each 100 Overall Resistance the holder has at that moment, at
+        // most half. The next attack on the same holder replaces it, weaker or not; between two holders the higher one
+        // stands (the kernel's apply_expose; the game sends nothing when it lands). Credited to the holder's Provoke.
+        const EXPOSE = [["/buff_uniques/expose_armor", "armor"], ["/buff_uniques/expose_water_resistance", "waterResistance"], ["/buff_uniques/expose_nature_resistance", "natureResistance"], ["/buff_uniques/expose_fire_resistance", "fireResistance"]];
+        function exposeBy(mon, pl, at) {
+            const x = pl.fx && pl.fx.list.get("/buff_uniques/provoke_expose"); if (!x || !(x.until > at) || !(x.ratio > 0) || !mon.debuffs || mon.hp <= 0) return;
+            const res = type => { let r = 0, f = 0; for (const b of pl.fx.list.values()) if (b.type === type && b.until > at) { r += b.ratio; f += b.flat; } return (pl.fx.resBase[type] || 0) * (1 + r) + f; };
+            const overall = (res("armor") + (res("waterResistance") + res("natureResistance") + res("fireResistance")) / 3) / 2, cut = Math.min(0.5, x.ratio * overall / 100); if (!(cut > 0)) return;
+            const had = mon.debuffs.get(EXPOSE[0][0]); if (had && had.until > at && had.by !== pl.name && -had.ratio > cut) return;
+            for (const [k, type] of EXPOSE) mon.debuffs.set(k, { type, flat: 0, ratio: -cut, until: at + 6000, src: "/abilities/provoke", by: pl.name });
+        }
         // Talisman lines with a state of their own (test server, 2026-11-25; kernel-zone/test-server/README.md). Rows
         // of their own, like the gear passives: "smite", "shatter", "consistency", "echo", "overkill", "fortify".
         //   Fortify: each hit a monster lands on the player adds a stack, up to 4, for 5 s from the last one; armor
@@ -2310,9 +2322,11 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const foodOf = (name, t) => { const f = (foods[name] || []).slice().reverse().find(x => t >= x.at - 1500 && t <= x.at + x.overMs + 1500); return f ? `food:${f.item}` : "food"; };
             const parrierOf = e => { if (parried) return parried; const all = battle.p.filter(u => u && u.parries && u.hp > 0); if (all.length === 1) return all[0]; const clean = listed.filter(x => x.s.parries && !(x.ddmg > 0) && !(x.dhp < 0)); return clean.length === 1 ? clean[0].s : e.s.parries ? e.s : null; };
             const weakenBy = (mon, pl) => { const w = Number(pl.cs.weaken) || 0; if (w > 0 && mon.debuffs) stackUp(mon.debuffs, "weaken", at, st => ({ type: "damage", flat: 0, ratio: -w * st, src: "weaken", by: pl.name })); };
+            // A parried attack is an attack on the parrier as well.
+            if (parried && ma.length) exposeBy(ma[0].s, parried, at);
             // Players: damage taken, healing, deaths. A splat with no HP lost while a monster acts: its attack missed.
             for (const e of ch) {
-                if (e.side === "p" && !e.dhp && e.ddmg > 0 && ma.length) { const p = P(e), src = ma[0].s.name; p.takenMiss[src] = (p.takenMiss[src] || 0) + 1; const rm = sub(p.takenSub || (p.takenSub = {}), src, ma[0].used); rm.misses++; if (rm.hits > 0) payGuard(guardShares(ma[0].s, e.s, ma[0].used, at, false, rm.amt / rm.hits), e.s.name); weakenBy(ma[0].s, e.s); continue; }
+                if (e.side === "p" && !e.dhp && e.ddmg > 0 && ma.length) { const p = P(e), src = ma[0].s.name; p.takenMiss[src] = (p.takenMiss[src] || 0) + 1; const rm = sub(p.takenSub || (p.takenSub = {}), src, ma[0].used); rm.misses++; if (rm.hits > 0) payGuard(guardShares(ma[0].s, e.s, ma[0].used, at, false, rm.amt / rm.hits), e.s.name); weakenBy(ma[0].s, e.s); exposeBy(ma[0].s, e.s, at); continue; }
                 if (e.side !== "p" || !e.dhp) continue;
                 const p = P(e);
                 if (e.dhp < 0) {
@@ -2326,7 +2340,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
                     p.takenBy[src] = (p.takenBy[src] || 0) + dmg; p.takenHits[src] = (p.takenHits[src] || 0) + 1;
                     const r = sub(p.takenSub || (p.takenSub = {}), src, how); r.amt += dmg; r.hits++;
                     parryPay();
-                    if (ma.length && !parryThorn.has(e)) { payGuard(guardShares(ma[0].s, e.s, how, at, true, dmg), e.s.name); if (ma[0].s.slowDone) payGuard(ma[0].s.slowDone.map(x => ({ by: x.by, src: x.src, amt: dmg * x.k })), e.s.name); weakenBy(ma[0].s, e.s); fortifyHit(e.s, at); }
+                    if (ma.length && !parryThorn.has(e)) { payGuard(guardShares(ma[0].s, e.s, how, at, true, dmg), e.s.name); if (ma[0].s.slowDone) payGuard(ma[0].s.slowDone.map(x => ({ by: x.by, src: x.src, amt: dmg * x.k })), e.s.name); weakenBy(ma[0].s, e.s); exposeBy(ma[0].s, e.s, at); fortifyHit(e.s, at); }
                     const rc = recent[e.s.name] || (recent[e.s.name] = []); rc.push({ at, src, how, dmg }); if (rc.length > 8) rc.shift();
                     if (e.s.hp <= 0 && !e.s.dead) {
                         e.s.dead = true; p.deaths++;
@@ -8634,7 +8648,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // finished run's endAt while its buffs run to now: read to its lastAt, or everything since that end is cut
             // from every buff (2026-12-03, operator: Elemental Affinity at 50% late in a run).
             const upEnd = Number(s && (s.live || s.streak ? Math.max(num(s.endAt), num(s.lastAt)) : (s.endAt || s.lastAt))) || 0;
-            const upOf = k => { const bs = (ref.abilities[k] && ref.abilities[k].meter && ref.abilities[k].meter.buffs) || []; let best = 0; for (const b of bs) { const r = ((b.to === "enemy" ? p.debuffs : p.buffs) || {})[b.u]; if (r) best = Math.max(best, r.ms - Math.max(0, r.until - upEnd)); } return bs.length && best > 0 ? pct1(Math.min(best / 1000, secs), secs) : "–"; };
+            // Provoke (0.2.123): what it does to the enemies, as every debuff's row reads; the buff itself is always up. A record
+            // from before 0.2.123 has no such figure and shows the buff's.
+            const upOf = k => { const onFoes = k === "/abilities/provoke" && p.debuffs && p.debuffs["/buff_uniques/expose_armor"]; if (onFoes) return pct1(Math.min(Math.max(0, onFoes.ms - Math.max(0, onFoes.until - upEnd)) / 1000, secs), secs);
+                const bs = (ref.abilities[k] && ref.abilities[k].meter && ref.abilities[k].meter.buffs) || []; let best = 0; for (const b of bs) { const r = ((b.to === "enemy" ? p.debuffs : p.buffs) || {})[b.u]; if (r) best = Math.max(best, r.ms - Math.max(0, r.until - upEnd)); } return bs.length && best > 0 ? pct1(Math.min(best / 1000, secs), secs) : "–"; };
             // A row with something added opens, on a click, into whose hits it was added to (the breakdown).
             const { allPlayers, savedTot, speedWorth } = meterSpeed(s, secs);
             // Drinks are one row (operator, 2026-11-23: the table was getting busy), open on a click into each drink.

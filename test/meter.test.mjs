@@ -836,3 +836,30 @@ if (capture) {
     assert.equal(got.length, 1); assert.equal(got[0].i.wave, 2); assert.equal(got[0].i.left, 300);
     assert.deepEqual(got[0].types, ["new_battle", "battle_updated"]);
 }
+
+// 0.2.123: Provoke. A monster that attacks its holder, hit, miss or parried, loses armor and resistances for 6 s, and what
+// that adds to the party's hits is the holder's.
+{
+    const PROVOKE = "/abilities/provoke", ARMOR = "/buff_uniques/expose_armor";
+    const abil = { ...info, [PROVOKE]: meterAbilityInfo({ abilityEffects: [{ effectType: "/ability_effect_types/buff", targetType: "self", buffs: [{ uniqueHrid: "/buff_uniques/provoke_expose", typeHrid: "/buff_types/expose", ratioBoost: 0.04, ratioBoostLevelBonus: 0.0004, duration: 65e9 }] }] }) };
+    // Overall Resistance (300 + the mean of 100, 100, 100) / 2 = 200; level 101 gives 0.08 for each 100, so 16%.
+    const start = () => {
+        const w = wave(31, 1, [monster("Golem", 100000), monster("Imp", 100000)]);
+        const tank = w.players[1]; tank.combatDetails = { ...tank.combatDetails, totalArmor: 300, totalWaterResistance: 100, totalNatureResistance: 100, totalFireResistance: 100 };
+        tank.combatAbilities = [{ abilityHrid: PROVOKE, level: 101 }]; tank.preparingAbilityHrid = PROVOKE; tank.isPreparingAutoAttack = false;
+        for (const u of w.monsters) u.combatDetails = { totalArmor: 100, combatStats: {} };
+        const m = createMeter({ ability: h => abil[h] || null }); m.newBattle(w, 0);
+        m.update(upd(31, { 1: { cHP: 2000, atkCounter: 1, isAutoAtk: true } }, {}), 100); // Provoke is up
+        return m;
+    };
+    const mageHit = (m, at) => m.update(upd(31, { 0: { cHP: 1000, atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 99000, dmgCounter: 1 } }), at);
+    const credit = m => { const a = m.snapshot().players.Tank.abilities[PROVOKE]; return Math.round((a && a.addedBy && a.addedBy.Mage) || 0); };
+    const attacks = { hit: { cHP: 1900, dmgCounter: 1 }, miss: { cHP: 2000, dmgCounter: 1 } };
+    // 100 armor halves the hit, 84 leaves 100/184 of it: 1,000 dealt holds 80 that Provoke added.
+    for (const [how, u] of Object.entries(attacks)) { const m = start(); m.update(upd(31, { 1: u }, { 0: { cHP: 100000, atkCounter: 1 } }), 1000); mageHit(m, 3000); assert.equal(credit(m), 80, how); assert.equal(m.snapshot().players.Tank.debuffs[ARMOR].ms, 2000, how); }
+    { const m = start(); m.update(upd(31, { 1: attacks.hit }, { 0: { cHP: 100000, atkCounter: 1 } }), 1000); mageHit(m, 7500); assert.equal(credit(m), 0, "gone after 6 s"); assert.equal(m.snapshot().players.Tank.debuffs[ARMOR].ms, 6000); }
+    { const m = start(); m.update(upd(31, { 2: { cHP: 800, dmgCounter: 1 } }, { 0: { cHP: 100000, atkCounter: 1 } }), 1000); mageHit(m, 3000); assert.equal(credit(m), 0, "an attack on another player does nothing"); }
+    { const m = start(); m.update(upd(31, { 1: attacks.hit }, { 1: { cHP: 100000, atkCounter: 1 } }), 1000); mageHit(m, 3000); assert.equal(credit(m), 0, "only the monster that attacked"); }
+    { const m = start(); m.update(upd(31, { 1: { cHP: 2000 } }, { 0: { cHP: 99900, atkCounter: 1, dmgCounter: 1 } }), 1000); m.update(upd(31, { 0: { cHP: 1000, atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 98900, dmgCounter: 2 } }), 3000); assert.equal(credit(m), 80, "a parried attack counts"); }
+    console.log("Provoke's debuff: ok");
+}
