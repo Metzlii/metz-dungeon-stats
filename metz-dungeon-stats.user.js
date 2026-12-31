@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.118
+// @version      0.2.119
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.118";
+    const VERSION = "0.2.119";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.20";
+    const BUILD = "2026-12-30.21";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3650,7 +3650,9 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         return state.planetLive;
     }
     function trackPlanet(m) {
-        if (num(m.wave) !== 0 || m.trialHrid) return;
+        if (m.trialHrid) return;
+        state.onPlanet = num(m.wave) === 0; // a dungeon's first wave is 1
+        if (!state.onPlanet) return;
         const start = Date.parse(m.combatStartTime || ""), self = (m.players || []).find(p => p && p.character && String(p.character.id) === state.characterId); if (!(start > 0) || !self) return;
         const list = planetLive(); let L = list.find(x => x.start === start);
         if (!L) { const a = currentPlanetAction(); if (!a) return; L = { id: "live:" + start, action: a.actionHrid, tier: num(a.difficultyTier), start }; list.push(L); if (list.length > 20) list.splice(0, list.length - 20); }
@@ -6961,7 +6963,9 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // (operator, 2026-12-26: "can we make average run follow the tier in progress? And XP/hr"); null when the last
         // run's tier is not known.
         function overviewScope() {
-            const a = currentDungeonAction() || currentPlanetAction(); if (a) return { zone: a.actionHrid, tier: num(a.difficultyTier), planet: !ref.dungeons[a.actionHrid] };
+            // The fight in progress decides (operator, 2026-12-30: "in a dungeon group, but we paused and I am solo planet"): a
+            // stopped group's dungeon can stay in the queue, so it wins only while the last fight was not a planet's.
+            const a = (state.onPlanet && currentPlanetAction()) || currentDungeonAction() || currentPlanetAction(); if (a) return { zone: a.actionHrid, tier: num(a.difficultyTier), planet: !ref.dungeons[a.actionHrid] };
             const runs = getDerived().runs, P = planetSessions().reduce((x, e) => (!x || e.end > x.end ? e : x), null);
             for (let i = runs.length - 1; i >= 0; i--) { const r = runs[i]; if (!ref.dungeons[r.zone]) continue; if (P && P.start > r.startAt) break; const tr = r.tier != null ? r.tier : sessionTier(r.startAt, r.zone); return { zone: r.zone, tier: tr != null ? num(tr) : null }; }
             if (P) return { zone: P.action, tier: num(P.tier), planet: true };
