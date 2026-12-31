@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.113
+// @version      0.2.114
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.113";
+    const VERSION = "0.2.114";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.14";
+    const BUILD = "2026-12-30.15";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -9193,6 +9193,30 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             for (const key of ["meterReset", "meterResetTops"]) state.record.queue("meta", { key, value: state.meta[key] });
             meterCheckpoint();
         }
+        // What the meter shows now: the setting's total, after its Reset if one applies.
+        function bmShown(light) {
+            let s = bmTotals(light); const cutAt = bmResetOf(s);
+            if (cutAt) s = meterSub(s.live || s.streak ? s : JSON.parse(JSON.stringify(s)), cutAt.base, num(cutAt.at), (state.meta.meterResetTops || {})[bmMode()]);
+            xpSince = (cutAt && cutAt.xp) || null;
+            return { s, cutAt };
+        }
+        // For Metz Battle Scene (0.2.114, operator 2026-12-30): it shows this meter on its own players' plates, so it asks
+        // for the totals here, and a click there opens the same details popup. While it does, <html> carries data-mbs-meter
+        // and the block below the cards keeps only its warnings (keys, food and drinks).
+        const bmInScene = () => document.documentElement.hasAttribute("data-mbs-meter");
+        const bmModeFlip = () => { try { localStorage.setItem(BM_MODE_KEY, bmPerRun() ? "all" : "run"); } catch (_e) { /* fine */ } };
+        const scene = {
+            v: 1,
+            meter: () => {
+                if (!bmOn() || !meterEnabled()) return null;
+                const { s } = bmShown(true), by = {};
+                for (const [name, p] of Object.entries((s && s.players) || {})) { const x = partyXp(name); by[name] = { dealt: num(p.dealt), taken: num(p.taken), healed: num(p.healed), xp: x ? x.total : 0 }; }
+                return { secs: sessSecs(s), total: sessTotal(s), by, perRun: bmPerRun() };
+            },
+            mode: () => { bmModeFlip(); bmHtml = ""; renderBattleMeter(); },
+            reset: () => { bmReset(); bmHtml = ""; renderBattleMeter(); },
+            open: name => { bmPopName = name; bmPopHtml = ""; metFoldsReset(); renderBattleMeter(); },
+        };
         function renderBattleMeter() {
             const host = battlePanel();
             const shut = bmShut();
@@ -9204,13 +9228,20 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 bmEl = document.createElement("div"); bmEl.id = "mds-bm";
                 bmEl.addEventListener("click", e => {
                     const b = e.target.closest("button[data-bm]");
-                    if (b && b.dataset.bm === "mode") { try { localStorage.setItem(BM_MODE_KEY, bmPerRun() ? "all" : "run"); } catch (_e) { /* fine */ } bmHtml = ""; renderBattleMeter(); return; }
+                    if (b && b.dataset.bm === "mode") { bmModeFlip(); bmHtml = ""; renderBattleMeter(); return; }
                     if (b && b.dataset.bm === "reset") { bmReset(); bmHtml = ""; renderBattleMeter(); return; }
                     if (b) { if (b.dataset.bm === "shut") { try { localStorage.setItem(BM_SHUT_KEY, bmShut() ? "0" : "1"); } catch (_e) { /* fine */ } renderBattleMeter(); } else { tab = "damage"; dmgPick = "live"; setTab("damage", true); setOpen(true); } return; }
                     const tr = e.target.closest("tr.mds-mrow"); if (!tr) return;
                     if (e.ctrlKey || e.metaKey) { const line = rowChatLine(tr); if (line && chatOut) { e.preventDefault(); chatOut(line, tr); } return; }
                     bmPopName = tr.dataset.player; bmPopHtml = ""; metFoldsReset(); metFoldsFor(e); renderBattleMeter();
                 });
+            }
+            if (bmInScene()) {
+                const warn_ = bmWarnings(), line = warn_ ? `<div class="mds-bm-head" style="margin-bottom:0">${warn_}</div>` : "";
+                if (!line) bmEl.remove();
+                else { if (bmEl.parentNode !== host) host.appendChild(bmEl); if (line !== bmHtml) { fastMorph(bmEl, line); bmHtml = line; localize(bmEl); } }
+                bmPopRender(bmPopName ? bmShown(false).s : null);
+                return;
             }
             const info = [...host.children].find(c => /BattlePanel_infoArea__/.test(c.className || ""));
             if (info) { if (info.nextElementSibling !== bmEl) info.after(bmEl); } else if (bmEl.parentNode !== host) host.appendChild(bmEl);
@@ -9220,9 +9251,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 if (line !== bmHtml || !bmEl.firstChild) { fastMorph(bmEl, line); bmHtml = line; localize(bmEl); }
                 return;
             }
-            let s = bmTotals(!bmPopName); const cutAt = bmResetOf(s);
-            if (cutAt) s = meterSub(s.live || s.streak ? s : JSON.parse(JSON.stringify(s)), cutAt.base, num(cutAt.at), (state.meta.meterResetTops || {})[bmMode()]);
-            xpSince = (cutAt && cutAt.xp) || null;
+            const { s, cutAt } = bmShown(!bmPopName);
             const tm = performance.now();
             const html = `<div class="mds-bm-head">${s ? (h => `<strong>${esc(t("Damage {n}", { n: "\u0001" })).replace("\u0001", `<span class="mds-fixd">${esc(h.total)}</span>`)}</strong><span class="mds-bm-dps"><span class="mds-fixp">${h.dps}</span> DPS</span><small>${h.line}${cutAt ? ` · ${esc(t("since {time}", { time: fmtClock(num(cutAt.at)) }))}` : ""}</small>${h.badge}`)(meterHeadShort(s)) : `<strong>Damage</strong><small>starts with the next wave</small>`}${bmWarnings()}<span class="mds-bm-btns"><button data-bm="mode" title="${bmPerRun() ? "Showing this run only. Click to show every run since the party went into combat" : "Showing every run since the party went into combat, on this page. Click to show this run only"}">${bmPerRun() ? "This run" : "All runs"}</button>${s ? `<button data-bm="reset" title="${esc(t(bmPerRun() ? "Count this run from now. The recorded sessions stay as they are" : "Count all runs from now. The recorded sessions stay as they are"))}">${esc(t("Reset"))}</button>` : ""}<button data-bm="open" title="Every saved session, in Dungeon Stats">Sessions</button><button data-bm="shut" title="${esc(t("Hide the meter. It keeps recording"))}">${esc(t("Hide"))}</button></span></div>${s ? `<div class="mds-bm-body">${meterView(s, bmExpanded, true).replace(/title="Click for /g, 'title="Details for ')}</div>` : ""}`;
             perfAdd("  └ meter: building the markup", performance.now() - tm, false, tm);
@@ -9436,7 +9465,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 renderDiag();
             }
         }
-        return { refresh, touch, render, moneyCtx, meterPing, dock: () => ({ docked: !!dock.strip, active: dock.active, worked: dock.worked }), show: () => setOpen(true) };
+        return { refresh, touch, render, moneyCtx, meterPing, scene, dock: () => ({ docked: !!dock.strip, active: dock.active, worked: dock.worked }), show: () => setOpen(true) };
     })();
 
     function download(name, text) { const blob = new Blob([text], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
@@ -9765,6 +9794,6 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
     const boot = () => { panel.refresh(); try { labMount(); } catch (error) { warn("lab panel", error); } };
     if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot, { once: true });
     // Diagnostics and the replay harness (test/index.html): feed() takes a frame as the game would send it.
-    W.__mds = { perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, labExportFrames, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importProgress, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
+    W.__mds = { scene: panel && panel.scene, perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, labExportFrames, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importProgress, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
     info(`v${VERSION} loaded`);
 })();
