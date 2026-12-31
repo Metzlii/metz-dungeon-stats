@@ -46,7 +46,7 @@
     const VERSION = "0.2.114";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.15";
+    const BUILD = "2026-12-30.16";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -9207,11 +9207,19 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const bmModeFlip = () => { try { localStorage.setItem(BM_MODE_KEY, bmPerRun() ? "all" : "run"); } catch (_e) { /* fine */ } };
         const scene = {
             v: 1,
-            meter: () => {
+            // full: also the columns switched on in Settings, in their order, each player's value written as in the table.
+            meter: full => {
                 if (!bmOn() || !meterEnabled()) return null;
-                const { s } = bmShown(true), by = {};
+                const { s } = bmShown(true), by = {}, secs = sessSecs(s), total = sessTotal(s);
                 for (const [name, p] of Object.entries((s && s.players) || {})) { const x = partyXp(name); by[name] = { dealt: num(p.dealt), taken: num(p.taken), healed: num(p.healed), xp: x ? x.total : 0 }; }
-                return { secs: sessSecs(s), total: sessTotal(s), by, perRun: bmPerRun() };
+                const out = { secs, total, by, perRun: bmPerRun() };
+                if (full && s && s.players) {
+                    const cols = meterColsOrdered().filter(c => !meterCols.hidden.includes(c.k)), top = Math.max(0, ...Object.values(s.players).map(p => num(p.dealt)));
+                    if (cols.some(c => c.k === "edps")) meterEdps = { secs, by: meterAdded(s, secs) };
+                    out.cols = cols.map(c => ({ k: c.k, label: t(c.label) }));
+                    for (const [name, p] of Object.entries(s.players)) by[name].cells = Object.fromEntries(cols.map(c => [c.k, c.cell(p, { secs, total, top }).replace(/<[^>]*>/g, "").trim()]));
+                }
+                return out;
             },
             mode: () => { bmModeFlip(); bmHtml = ""; renderBattleMeter(); },
             reset: () => { bmReset(); bmHtml = ""; renderBattleMeter(); },
