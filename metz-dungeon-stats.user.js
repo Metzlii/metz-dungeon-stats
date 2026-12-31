@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.120
+// @version      0.2.121
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.120";
+    const VERSION = "0.2.121";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-31.1";
+    const BUILD = "2026-12-31.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -6429,22 +6429,11 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         let e = 0, got = 0; for (const i of sure) { e += E[i]; got += drops[i] || 0; }
         return e >= 30 && got > 0 ? Math.min(5, Math.max(1, Math.round(e / got))) : null;
     }
-    // Got against expected at one price each, and the share of 2,000 rolls of the same dice that came out worse. Common drops are
-    // rolled together as one bell curve, rare ones each on their own. The dice are seeded: the same loot always reads the same.
+    // Got against expected, at one price each. One figure: how far above or below the average (operator, 2026-12-31).
     function luckOf(rolls, drops, priceOf) {
-        const E = expectOf(rolls), items = {}; let got = 0, expected = 0, mean = 0, vari = 0, seed = 7; const rare = new Map();
-        for (const [item, e] of Object.entries(E)) { const q = drops[item] || 0, v = priceOf(item) || 0; items[item] = { qty: q, expected: e }; got += q * v; expected += e * v; seed = (seed * 31 + Math.round(q * 7 + e * 100)) >>> 0; }
-        for (const r of rolls) {
-            const v = priceOf(r.item) || 0, l = r.n * r.p, c = (r.min + r.max) / 2; if (!(v > 0) || !(l > 0)) continue;
-            if (l > 40 || r.p > 0.5) { const m = r.p * c * (1 + r.q), m2 = r.p * ((r.max - r.min) ** 2 / 12 + c * c) * (1 + 3 * r.q); mean += r.n * m * v; vari += r.n * Math.max(0, m2 - m * m) * v * v; }
-            else { const k = r.item + "|" + c, x = rare.get(k) || { w: c * v, one: 0, two: 0 }; x.one += l * (1 - r.q); x.two += l * r.q; rare.set(k, x); }
-        }
-        if (!(expected > 0)) return null;
-        const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let x = seed; x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
-        const pois = l => { if (!(l > 0)) return 0; const L = Math.exp(-l); let k = 0, p = rnd(); while (p > L) { k++; p *= rnd(); } return k; };
-        const list = [...rare.values()], sd = Math.sqrt(vari), N = 2000; let worse = 0;
-        for (let i = 0; i < N; i++) { let x = mean + sd * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd()); for (const r of list) x += r.w * (pois(r.one) + 2 * pois(r.two)); worse += x < got - 1e-6 ? 1 : x <= got + 1e-6 ? 0.5 : 0; }
-        return { got, expected, ratio: got / expected, better: worse / N, items };
+        const items = {}; let got = 0, expected = 0;
+        for (const [item, e] of Object.entries(expectOf(rolls))) { const q = drops[item] || 0, v = priceOf(item) || 0; items[item] = { qty: q, expected: e }; got += q * v; expected += e * v; }
+        return expected > 0 ? { got, expected, ratio: got / expected, items } : null;
     }
     // What the player's own sales brought per item after tax: { item: { qty, net } }. A listing seen by both sources counts once.
     function salesByItem(listings, events, taxRate) {
@@ -7061,7 +7050,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 card("Loot", fmtCoins(loot), [t(planetSide === "ask" ? "At ask, after tax" : planetSide === "sold" ? "At your sale prices, after tax" : "At bid, after tax"), coins ? t("{a} of it Coins", { a: fmtCoins(coins.qty) }) : "", T && T.lootH != null ? `${tn}${fmtCoins(T.lootH)} / h` : ""]),
                 ...(best.length ? [card("Best drops", icon(best[0].item) + fmtCoins(best[0].value), best.map(r => `${fmtInt(r.qty)} ${it(r.item)} (${fmtCoins(r.value)})`))] : []),
                 card("Spent", food != null ? fmtCoins(food) : "–", [t("Food and drinks"), food == null ? t("No food or drinks seen here by this script") : T && T.foodH != null ? `${tn}${fmtCoins(T.foodH)} / h` : "", food != null && seen < 0.95 * ms ? t("Seen for {a} of {b}, the rest at the same rate", { a: fmtHm(seen), b: fmtHm(ms) }) : ""]),
-                card("Profit", net != null ? fmtCoins(net) : "–", net != null ? [t("Loot {a}", { a: fmtCoins(loot) }), t("− Spent {a}", { a: fmtCoins(food) }), T && T.profitH != null ? `${tn}${fmtCoins(T.profitH)} / h` : "", ms >= H ? t("{a} / day of time on this planet", { a: fmtCoins(net / (ms / 864e5)) }) : "", L ? `${tn}${t("Luck {a}, {b}", { a: luckPct(L), b: luckWords(L) })}` : ""] : []),
+                card("Profit", net != null ? fmtCoins(net) : "–", net != null ? [t("Loot {a}", { a: fmtCoins(loot) }), t("− Spent {a}", { a: fmtCoins(food) }), T && T.profitH != null ? `${tn}${fmtCoins(T.profitH)} / h` : "", ms >= H ? t("{a} / day of time on this planet", { a: fmtCoins(net / (ms / 864e5)) }) : "", L ? `${tn}${t("Luck {a}", { a: luckPct(L) })}` : ""] : []),
             ];
             const box = els["mds-cards"]; box.dataset.order = "planetcards"; box.innerHTML = sortCards("planetcards", cards).join("");
             renderOverviewTiles(getMoney());
@@ -7185,7 +7174,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
  <h4>Chests</h4>
  <div class="mds-cards" id="mds-chestcards"></div>
  <h4>Luck</h4>
- <div class="mds-wrap"><table data-key="chestluck"><thead><tr><th>Chest</th><th>Opened</th><th title="At today's bid, after tax">Got</th><th title="What this many hold on average, by the game's own drop table">Expected</th><th title="Luckier than: how much of the time the same openings would have given less">Luck</th></tr></thead><tbody id="mds-chestluck"></tbody></table></div>
+ <div class="mds-wrap"><table data-key="chestluck"><thead><tr><th>Chest</th><th>Opened</th><th title="At today's bid, after tax">Got</th><th title="What this many hold on average, by the game's own drop table">Expected</th><th title="How far your loot is above or below the average for these openings">Luck</th></tr></thead><tbody id="mds-chestluck"></tbody></table></div>
  <h4 data-noun="openings">Openings</h4>
  <div class="mds-wrap mds-wrap-chests"><table><thead><tr><th>Time</th><th>Chest</th><th>#</th><th>Contents</th><th>Value at bid</th><th>Coins</th><th>Key cost</th></tr></thead><tbody id="mds-chests"></tbody></table></div>
  <p class="mds-note" id="mds-chestsnote"></p>
@@ -7199,7 +7188,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <div class="mds-pane" data-pane="planets" hidden>
  <h4>Planets</h4>
  <div class="mds-bar"><span class="mds-note">Loot valued at</span><span class="mds-seg" role="group" aria-label="Loot valued at"><button type="button" data-planetprice="bid">Bid</button><button type="button" data-planetprice="ask">Ask</button><button type="button" data-planetprice="sold" title="Your own average sale price for what you have sold, today's bid for the rest">Sold</button></span></div>
- <div class="mds-wrap"><table data-key="planets"><thead><tr><th>Planet</th><th>Tier</th><th>Time</th><th>Fights</th><th title="At the price picked above, after tax">Loot / h</th><th title="Food and drinks used, per hour of the time this script saw them being used">Food / h</th><th>Profit / h</th><th title="Your loot against what these fights give on average, at the same prices. Luckier than: how much of the time the same fights would have given less">Luck</th><th>XP / h</th></tr></thead><tbody id="mds-planets"></tbody></table></div>
+ <div class="mds-wrap"><table data-key="planets"><thead><tr><th>Planet</th><th>Tier</th><th>Time</th><th>Fights</th><th title="At the price picked above, after tax">Loot / h</th><th title="Food and drinks used, per hour of the time this script saw them being used">Food / h</th><th>Profit / h</th><th title="How far your loot is above or below the average for these fights">Luck</th><th>XP / h</th></tr></thead><tbody id="mds-planets"></tbody></table></div>
  <p class="mds-note" id="mds-planetnote"></p>
 </div>
 <div class="mds-pane" data-pane="lifetime" hidden>
@@ -8056,7 +8045,6 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             luckMemo.set(memoKey, L); return L;
         }
         const luckPct = L => { const v = Math.round((L.ratio - 1) * 100); return `${L.guess ? "≈ " : ""}${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}%`; };
-        const luckWords = L => t("luckier than {p}%", { p: Math.min(99, Math.max(1, Math.round(L.better * 100))) });
         const fewQty = v => (v >= 10 ? fmtInt(Math.round(v)) : v.toFixed(v < 0.1 ? 2 : 1));
         const luckGuess = (L, g) => t("An estimate: party size and drop stats were recorded for {a} of {b} fights", { a: fmtInt(L.sure), b: fmtInt(g.fights) });
         // What came, with what was to be expected beside it; something due that never came is listed too.
@@ -8069,7 +8057,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const P = planetRows(), rows = P.rows || (P.rows = P.sum(P.all)), dash = v => (v == null ? "–" : fmtCoins(v)), n0 = v => fmtInt(Math.round(v));
             put(els["mds-planets"], rows.map(g => {
                 const L = planetLuck(P, g, P.all), open = planetOpen.has(g.key), seen = g.seenMs > 0 ? t("Food and drinks seen for {a} of {b}", { a: fmtHm(g.seenMs), b: fmtHm(g.ms) }) : t("No food or drinks seen here by this script");
-                const row = `<tr data-planet="${esc(g.key)}"><td class="k"><span class="mds-open" role="button" tabindex="0" aria-expanded="${open}" translate="no">${esc(planetName(g.action))}</span></td><td>T${g.tier}</td><td class="t">${fmtHm(g.ms)}</td><td>${n0(g.fights)}</td><td>${dash(g.lootH)}</td><td title="${esc(seen)}">${dash(g.foodH)}</td><td class="k">${dash(g.profitH)}</td><td${L && L.guess ? ` title="${esc(luckGuess(L, g))}"` : L ? "" : ` title="${esc(t(g.fights < LUCK_FIGHTS ? "Too few fights to say" : "Shows after the next fight this script sees"))}"`}>${L ? `${luckPct(L)}<small>${esc(luckWords(L))}</small>` : "–"}</td><td>${dash(g.xpH)}</td></tr>`;
+                const row = `<tr data-planet="${esc(g.key)}"><td class="k"><span class="mds-open" role="button" tabindex="0" aria-expanded="${open}" translate="no">${esc(planetName(g.action))}</span></td><td>T${g.tier}</td><td class="t">${fmtHm(g.ms)}</td><td>${n0(g.fights)}</td><td>${dash(g.lootH)}</td><td title="${esc(seen)}">${dash(g.foodH)}</td><td class="k">${dash(g.profitH)}</td><td${L && L.guess ? ` title="${esc(luckGuess(L, g))}"` : L ? "" : ` title="${esc(t(g.fights < LUCK_FIGHTS ? "Too few fights to say" : "Shows after the next fight this script sees"))}"`}>${L ? luckPct(L) : "–"}</td><td>${dash(g.xpH)}</td></tr>`;
                 if (!open) return row;
                 const h = g.ms / 36e5, head = [t("{a} loot", { a: fmtCoins(g.loot) }), g.seenMs > 0 ? (g.seenMs < 0.95 * g.ms ? t("{a} food and drinks (seen for {b} of {c})", { a: fmtCoins(g.food), b: fmtHm(g.seenMs), c: fmtHm(g.ms) }) : t("{a} food and drinks", { a: fmtCoins(g.food) })) : seen, t(g.sessions === 1 ? "{n} session" : "{n} sessions", { n: g.sessions }), `${fmtDate(g.from)} – ${fmtDate(g.to)}`].join(" · ");
                 return row + `<tr class="mds-sub" data-of="${esc(g.key)}"><td colspan="9"><small translate="no">${esc(head)}</small>${lootList(g.items, L && { ...L, priceOf: P.priceOf }, h)}</td></tr>`;
@@ -8196,7 +8184,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             }
             const { rows, priceOf } = chestLuckMemo;
             put(els["mds-chestluck"], rows.map(g => {
-                const open = planetOpen.has(g.item), row = `<tr data-planet="${esc(g.item)}"><td class="k"><span class="mds-open" role="button" tabindex="0" aria-expanded="${open}" translate="no">${itIcon(g.item)}</span></td><td>${fmtInt(g.n)}</td><td>${fmtCoins(g.L.got)}</td><td>${fmtCoins(g.L.expected)}</td><td class="k">${luckPct(g.L)}<small>${esc(luckWords(g.L))}</small></td></tr>`;
+                const open = planetOpen.has(g.item), row = `<tr data-planet="${esc(g.item)}"><td class="k"><span class="mds-open" role="button" tabindex="0" aria-expanded="${open}" translate="no">${itIcon(g.item)}</span></td><td>${fmtInt(g.n)}</td><td>${fmtCoins(g.L.got)}</td><td>${fmtCoins(g.L.expected)}</td><td class="k">${luckPct(g.L)}</td></tr>`;
                 if (!open) return row;
                 const items = Object.entries(g.drops).map(([item, qty]) => { const each = priceOf(item); return { item, qty, each, value: each == null ? null : each * qty }; }).sort((a, b) => (b.value == null ? -1 : b.value) - (a.value == null ? -1 : a.value) || b.qty - a.qty);
                 return row + `<tr class="mds-sub" data-of="${esc(g.item)}"><td colspan="5">${lootList(items, { ...g.L, priceOf }, null)}</td></tr>`;

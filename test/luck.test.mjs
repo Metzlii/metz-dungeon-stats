@@ -26,16 +26,10 @@ assert.equal(expectOf(planetRolls(zone, 1, 100, by, 0.2)).rune, undefined); // n
 const solo = planetRolls(zone, 2, 100, { ...by, n: 1 }, 0.2);
 assert.equal(partyFrom(solo, { hide: 78 }), 3); assert.equal(partyFrom(solo, { hide: 234 }), 1); assert.equal(partyFrom(planetRolls(zone, 2, 5, { ...by, n: 1 }, 0.2), { hide: 4 }), null);
 
-// The average is right against the dice themselves, and the same loot always reads the same.
+// One figure, got against the average; an item with no price is listed and counts for nothing.
 const price = i => ({ key: 1e6, hide: 100 }[i] || 0), rolls = [{ item: "key", n: 100, p: 0.02, min: 1, max: 1, q: 0 }, { item: "hide", n: 1000, p: 1, min: 1, max: 1, q: 0 }, { item: "odd", n: 10, p: 0.5, min: 1, max: 1, q: 0 }];
-const at = key => luckOf(rolls, { key, hide: 1000 }, price);
-near(at(2).ratio, 1); near(at(2).better, 0.135 + 0.271 + 0.271 / 2, 0.04); // Poisson 2: under, and half of the ties
-near(at(0).better, 0.135 / 2, 0.03); assert.ok(at(6).better > 0.98); assert.equal(at(2).better, at(2).better);
-assert.equal(at(2).items.odd.expected, 5); // no price: listed, worth nothing
-assert.equal(luckOf([rolls[2]], {}, price), null);
-
-// Many tries come out as a bell curve: 1,000 coin tosses, one spread above the average is luckier than 84%.
-near(luckOf([{ item: "key", n: 1000, p: 0.5, min: 1, max: 1, q: 0 }], { key: 516 }, price).better, 0.844, 0.03);
+near(luckOf(rolls, { key: 2, hide: 1000 }, price).ratio, 1); near(luckOf(rolls, { key: 3, hide: 1000 }, price).ratio, 3.1 / 2.1); near(luckOf(rolls, {}, price).ratio, 0);
+assert.equal(luckOf(rolls, {}, price).items.odd.expected, 5); assert.equal(luckOf([rolls[2]], {}, price), null);
 
 // Own sales: a listing in both sources counts once, the fuller one; purchases and enhanced items stay out; tax is taken off.
 const sales = salesByItem([{ id: 1, item: "hide", qty: 10, price: 100, isSell: true, level: 0, at: 1 }, { id: 2, item: "hide", qty: 5, price: 999, isSell: false }, { id: 3, item: "hide", qty: 1, price: 999, isSell: true, level: 5 }], [{ listingId: 1, item: "hide", qty: 4, net: 380 }, { listingId: 7, item: "hide", qty: 6, net: 600 }, { listingId: 7, item: "hide", qty: 4, net: 400 }, { listingId: null, item: "key", qty: 1, net: 5 }], () => 0.05);
