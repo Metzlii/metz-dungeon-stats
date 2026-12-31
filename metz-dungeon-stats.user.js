@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.112
+// @version      0.2.113
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -25,7 +25,7 @@
 // @grant        GM_getResourceText
 // @noframes
 // @require      https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js
-// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@49529ef0e4bd019e0bdce9e55879b55e656e074d/i18n/locales.json
+// @resource     mdsLocales https://cdn.jsdelivr.net/gh/Metzlii/metz-dungeon-stats@ce29711be09409646ef11c51b743c54eebf46909/i18n/locales.json
 // ==/UserScript==
 
 /*
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.112";
+    const VERSION = "0.2.113";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.13";
+    const BUILD = "2026-12-30.14";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -7415,12 +7415,12 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         let cardOrders = {};
         try { cardOrders = JSON.parse(localStorage.getItem(CARDS_KEY) || "{}") || {}; } catch (_e) { cardOrders = {}; }
         // Default order of the Overview cards (operator's, 2026-11-01); a saved order replaces it, unknown cards follow.
-        const DEFAULT_CARD_ORDER = { cards: ["clears", "average-run", "chests-earned", "holdover-chests", "loot-at-open", "spent", "net", "sold", "tax-paid", "cowbells", "in-dungeons", "between-runs"] };
+        const DEFAULT_CARD_ORDER = { cards: ["clears", "average-run", "chests-earned", "holdover-chests", "loot-at-open", "spent", "net", "net-with-used-loot", "sold", "tax-paid", "cowbells", "in-dungeons", "between-runs"] };
         function sortCards(container, htmls) {
             let order = cardOrders[container] || DEFAULT_CARD_ORDER[container] || [];
             // A card added after the order was saved sits beside its neighbour in the default order, not at the end.
             const def = DEFAULT_CARD_ORDER[container] || [];
-            for (const [k, after] of [["tax-paid", "sold"]]) if (def.includes(k) && !order.includes(k) && order.includes(after)) { order = order.slice(); order.splice(order.indexOf(after) + 1, 0, k); }
+            for (const [k, after] of [["tax-paid", "sold"], ["net-with-used-loot", "net"]]) if (def.includes(k) && !order.includes(k) && order.includes(after)) { order = order.slice(); order.splice(order.indexOf(after) + 1, 0, k); }
             const keyOf = h => (h.match(/data-card="([^"]*)"/) || [])[1] || "";
             return htmls.map((h, i) => ({ h, i, pos: order.indexOf(keyOf(h)) })).sort((a, b) => (a.pos < 0 ? 1e9 + a.i : a.pos) - (b.pos < 0 ? 1e9 + b.i : b.pos)).map(x => x.h);
         }
@@ -7460,7 +7460,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             for (const h of Object.keys(perType)) if (!ours(h)) delete perType[h];
             const M = getMoney();
             const DM = scope ? (() => { const dg = ref.dungeons[scope.zone], off = offlineSpendFor(scope.zone, getDerived().runs); return dungeonMoney(M, { zone: scope.zone, entryKey: dg.keyItem, chests: dg.chests, chestKeys: dg.chests.map(c => ref.chestItems[c] && ref.chestItems[c].key), consumed: state.consumeByZone.get(shortAction(scope.zone)), offlineCost: off.cost, unsplit: off.unsplit }); })() : null;
-            const SP = DM ? DM.spent : M.spent, LT = DM ? DM.loot : M.loot, SO = DM ? DM.sold : M.sold.loot, BB = DM ? DM.belowBid : M.belowBid, NET = DM ? DM.net : M.net;
+            const SP = DM ? DM.spent : M.spent, LT = DM ? DM.loot : M.loot, SO = DM ? DM.sold : M.sold.loot, BB = DM ? DM.belowBid : M.belowBid, NET = DM ? DM.net : M.net, USED = DM ? DM.missingLoot : M.missingLoot;
             const Mc = M.chests; const baseRows = holdover().rows.filter(c => ours(c.item)); const earnedNow = {}, holdNow = {};
             for (const h of new Set([...Object.keys(perType), ...baseRows.map(c => c.item)])) { const base = (baseRows.find(c => c.item === h) || {}).qty || 0; const opened = Mc[h] ? Mc[h].opened : 0; holdNow[h] = Math.max(0, base - opened); earnedNow[h] = perType[h] || 0; } // earned since the record began, opened or not (operator 2026-11-01: it has to line up with Loot at open, Spent, Sold and Net)
             // Containers that came out of those chests (Large Treasure Chest) count as chests earned too: a dungeon runner
@@ -7491,7 +7491,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 card("Loot at open", fmtCoins(LT.atOpen), [`${LT.opened} Dungeon chest${LT.opened === 1 ? "" : "s"} opened, at bid`, LT.nestedOpened ? `${LT.nestedOpened} Chest${LT.nestedOpened === 1 ? "" : "s"} from inside them` : "", LT.tokens.value ? `${fmtCoins(LT.tokens.value)} of it Tokens` : "", LT.rewards > 0 ? t("{a} of it from the clears themselves", { a: fmtCoins(LT.rewards) }) : "", ...Object.entries(LT.droppedKeys).map(([k, q]) => `${fmtQ(q)} ${it(k)}${q === 1 ? "" : "s"} dropped, used as chest keys at no cost`), `+ ${fmtCoins(LT.coins)} Coins`]),
                 card("Sold", fmtCoins(SO.net), [`${fmtQ(Math.round(SO.qty))} Items, after tax`, DM ? "" : M.sold.other.net ? `Other sales ${fmtCoins(M.sold.other.net)} not counted` : ""]),
                 card("Tax paid", fmtCoins(SO.tax), [`${(M.tax.rate * 100).toFixed(1)}% of ${fmtCoins(SO.gross)} loot sold${assumed}`, BB.value >= 0 ? `Sold ${fmtCoins(BB.value)} below the bid at open` : `Sold ${fmtCoins(-BB.value)} above the bid at open`, Math.round(BB.unpriced) ? `${fmtQ(Math.round(BB.unpriced))} sold with no bid at open, left out` : ""]),
-                card("Net", fmtCoins(NET), [`Sold before tax ${fmtCoins(SO.gross)}`, `− Tax ${fmtCoins(SO.tax)}`, `+ Chest coins ${fmtCoins(LT.coins)}`, `− Spent ${fmtCoins(SP.total)}`, DM ? (S.dungeonMs >= 36e5 ? t("{a} / day of time in this dungeon", { a: fmtCoins(NET / (S.dungeonMs / 864e5)) }) : "") : S.totalMs >= 864e5 ? `${fmtCoins(M.net / (S.totalMs / 864e5))} / day over ${(S.totalMs / 864e5).toFixed(1)} days` : "", `Held loot ${fmtCoins(DM ? DM.heldLoot : M.heldLoot)} at bid`, !DM && M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", `No longer held ${fmtCoins(DM ? DM.missingLoot : M.missingLoot)}`, M.reviewRows ? `<button class="mds-act" data-act="goto" data-tab="loot" data-target="mds-missing" title="Loot no longer held whose bid moved more than 50% since the open, or has no bid: left out of Net until you accept a value for it on the Loot tab">${M.reviewRows} to value on the Loot tab</button>` : ""]),
+                card("Net", fmtCoins(NET), [`Sold before tax ${fmtCoins(SO.gross)}`, `− Tax ${fmtCoins(SO.tax)}`, `+ Chest coins ${fmtCoins(LT.coins)}`, `− Spent ${fmtCoins(SP.total)}`, DM ? (S.dungeonMs >= 36e5 ? t("{a} / day of time in this dungeon", { a: fmtCoins(NET / (S.dungeonMs / 864e5)) }) : "") : S.totalMs >= 864e5 ? `${fmtCoins(M.net / (S.totalMs / 864e5))} / day over ${(S.totalMs / 864e5).toFixed(1)} days` : "", `Held loot ${fmtCoins(DM ? DM.heldLoot : M.heldLoot)} at bid`, !DM && M.holdoverLoot ? `Holdover ${fmtCoins(M.holdoverLoot)} not counted` : "", USED > 0 ? "" : `No longer held ${fmtCoins(USED)}`, M.reviewRows ? `<button class="mds-act" data-act="goto" data-tab="loot" data-target="mds-missing" title="Loot no longer held whose bid moved more than 50% since the open, or has no bid: left out of Net until you accept a value for it on the Loot tab">${M.reviewRows} to value on the Loot tab</button>` : ""]),
+                // Loot the player used (operator, 2026-12-30: refinement shards that went into his gloves "saved me money vs
+                // buying from the market"): its own card, Net stays what was sold.
+                ...(USED > 0 ? [card("Net with used loot", fmtCoins(NET + USED), [`Net ${fmtCoins(NET)}`, `+ No longer held ${fmtCoins(USED)}, after tax`, DM ? (S.dungeonMs >= 36e5 ? t("{a} / day of time in this dungeon", { a: fmtCoins((NET + USED) / (S.dungeonMs / 864e5)) }) : "") : S.totalMs >= 864e5 ? `${fmtCoins((NET + USED) / (S.totalMs / 864e5))} / day over ${(S.totalMs / 864e5).toFixed(1)} days` : ""])] : []),
             );
             els["mds-cards"].innerHTML = sortCards("cards", cards).join("");
             // Consumables as Insight laid them out: icon, quantity held, name; the tile opens the item in the marketplace.
