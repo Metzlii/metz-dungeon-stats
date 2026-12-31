@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.121
+// @version      0.2.122
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.121";
+    const VERSION = "0.2.122";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-31.2";
+    const BUILD = "2026-12-31.3";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -7259,7 +7259,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // Planets: the price side, and a planet's row opens and closes its loot.
             root.addEventListener("click", e => {
                 const p = e.target.closest("button[data-planetprice]"); if (p) { planetSide = p.dataset.planetprice; try { localStorage.setItem(PLANET_KEY, planetSide); } catch (_e) { /* fine */ } renderPlanets(); localize(root); return; }
-                const r = e.target.closest("tr[data-planet]"); if (r) planetToggle(r.dataset.planet);
+                const r = e.target.closest("tr[data-planet]"); if (r && !(e.ctrlKey || e.metaKey)) planetToggle(r.dataset.planet); // Ctrl+click links the row in chat
             });
             root.addEventListener("keydown", e => { if (e.key !== "Enter" && e.key !== " ") return; const o = e.target.closest(".mds-open"); if (!o) return; e.preventDefault(); const k = o.closest("tr").dataset.planet; planetToggle(k); const again = [...root.querySelectorAll("tr[data-planet]")].find(x => x.dataset.planet === k); if (again) again.querySelector(".mds-open").focus(); });
             // Row actions: Keep N (moves loot into supplies), Accept (freezes a valuation of loot no longer held).
@@ -7312,7 +7312,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             // column headers and values in the order shown. Nothing is sent; the player sends it.
             root.addEventListener("click", e => {
                 if (!(e.ctrlKey || e.metaKey) || e.target.closest("button, a, input, select, th")) return;
-                const tr = e.target.closest("tbody tr"); if (!tr || !root.contains(tr)) return;
+                let tr = e.target.closest("tbody tr"); if (tr && tr.matches(".mds-sub[data-of]")) tr = tr.previousElementSibling; if (!tr || !root.contains(tr)) return; // an opened planet or chest links its own row
                 const line = rowChatLine(tr); if (!line) return;
                 e.preventDefault(); toChatInput(line, tr);
             });
