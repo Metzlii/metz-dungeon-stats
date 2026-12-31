@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.114
+// @version      0.2.115
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.114";
+    const VERSION = "0.2.115";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.16";
+    const BUILD = "2026-12-30.17";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -5654,7 +5654,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // events (start/clear/fail/stop from the socket) fill in waves, chests, keys charged, deaths and XP, and stand in
     // for the ledger when there is none (solo, or chat history lost).
     // <derive>
-    function derive(events, nowMs, cfg) {
+    // Two steps: the runs, which are the same for every view of the record, then one view's counts and times. A caller
+    // that wants several views passes the first step's result on as cfg.base (2026-12-30: the Overview needs three, and
+    // each one built every run again).
+    function deriveRuns(events, nowMs, cfg) {
         // What a clear gave: its chests, and the items that are no chest (up to 0.2.106 one dungeon's clears held the Purity
         // Rune among the chests).
         const givenBy = e => { const got = e && Array.isArray(e.chests) ? e.chests : null, isReward = C.isReward || (() => false);
@@ -5757,20 +5760,27 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             if (run.endAt != null) run.durationMs = run.endAt - run.startAt;
             runs.push(run);
         }
-        // Live runs the ledger does not cover (solo, or history lost).
-        const inside = (t, slack) => runs.some(r => r.result !== "unknown" && t >= r.startAt - 10e3 && (r.endAt == null ? t <= nowMs : t < r.endAt + slack));
+        // Live runs the ledger does not cover (solo, or history lost). Is there a run over a moment? Each list below is in
+        // order of start, with the latest end so far beside every run, so one jump answers it. Looking through every run
+        // took 140 ms on a record synced between two PCs: both write a start and an end for the same run, and the second
+        // of each pair is asked about here (operator, 2026-12-30: "a huge amount of lag when I click on overview").
+        const spans = () => ({ at: [], end: [], open: [] });
+        const spanAdd = (L, r) => { if (r.result === "unknown") return; const k = L.at.length; L.at.push(r.startAt); L.end.push(Math.max(k ? L.end[k - 1] : -Infinity, r.endAt == null ? -Infinity : r.endAt)); L.open.push((k ? L.open[k - 1] : false) || r.endAt == null); };
+        const spanHas = (L, t, slack) => { let lo = 0, hi = L.at.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (L.at[mid] - 10e3 <= t) lo = mid + 1; else hi = mid; } return lo > 0 && (t < L.end[lo - 1] + slack || (L.open[lo - 1] && t <= nowMs)); };
+        const byChat = spans(), byLive = spans(); let lastLoneEnd = -Infinity; for (const r of runs) spanAdd(byChat, r);
+        const inside = (t, slack) => spanHas(byChat, t, slack) || spanHas(byLive, t, slack) || t < lastLoneEnd + slack;
         const endsByRun = new Map(); for (const e of liveEnds) if (e.runId) { const l = endsByRun.get(e.runId); if (l) l.push(e); else endsByRun.set(e.runId, [e]); }
         for (const ls of liveStarts) {
             if (usedLive.has(ls.id)) continue; usedLive.add(ls.id);
             if (inside(ls.at, 0)) continue;
             const le = ls.runId ? (endsByRun.get(ls.runId) || []).find(e => !usedLive.has(e.id)) || null : null; if (le) usedLive.add(le.id);
             const result = le ? (le.kind === "stop" ? "cancelled" : le.kind) : (nowMs - ls.at <= C.maxRunMs ? "open" : "unknown");
-            runs.push({ zone: ls.zone, tier: ls.tier != null ? ls.tier : (le ? le.tier : null), startAt: ls.at, endAt: le ? le.at : null, durationMs: le ? le.at - ls.at : null, result, waves: le ? le.waves : null, ...givenBy(le), keysCharged: le && le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le && le.keysCharged != null ? "clear message" : null, deaths: le ? deathsOf.get(le.id) ?? null : null, xpBySkill: le ? le.xpBySkill || null : null, xpPartial: !!ls.partial, battleId: ls.battleId, source: "live", partial: !!ls.partial, clearAt: le && le.kind === "clear" ? le.at : null, note: ls.partial ? "seen from a join, start time is the join" : null });
+            const lone = { zone: ls.zone, tier: ls.tier != null ? ls.tier : (le ? le.tier : null), startAt: ls.at, endAt: le ? le.at : null, durationMs: le ? le.at - ls.at : null, result, waves: le ? le.waves : null, ...givenBy(le), keysCharged: le && le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le && le.keysCharged != null ? "clear message" : null, deaths: le ? deathsOf.get(le.id) ?? null : null, xpBySkill: le ? le.xpBySkill || null : null, xpPartial: !!ls.partial, battleId: ls.battleId, source: "live", partial: !!ls.partial, clearAt: le && le.kind === "clear" ? le.at : null, note: ls.partial ? "seen from a join, start time is the join" : null }; runs.push(lone); spanAdd(byLive, lone);
         }
         for (const le of liveEnds) {
             if (usedLive.has(le.id) || inside(le.at, 5e3)) continue; usedLive.add(le.id);
             const startAt = le.at - (n(le.durationMs) || 0);
-            runs.push({ zone: le.zone, tier: le.tier != null ? le.tier : null, startAt, endAt: le.at, durationMs: n(le.durationMs) || null, result: le.kind === "stop" ? "cancelled" : le.kind, waves: le.waves, ...givenBy(le), keysCharged: le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le.keysCharged != null ? "clear message" : null, deaths: deathsOf.get(le.id) ?? null, xpBySkill: le.xpBySkill || null, xpPartial: true, battleId: le.battleId, source: "live", clearAt: le.kind === "clear" ? le.at : null, note: "end seen without its start" });
+            runs.push({ zone: le.zone, tier: le.tier != null ? le.tier : null, startAt, endAt: le.at, durationMs: n(le.durationMs) || null, result: le.kind === "stop" ? "cancelled" : le.kind, waves: le.waves, ...givenBy(le), keysCharged: le.keysCharged != null ? n(le.keysCharged) : null, keysSrc: le.keysCharged != null ? "clear message" : null, deaths: deathsOf.get(le.id) ?? null, xpBySkill: le.xpBySkill || null, xpPartial: true, battleId: le.battleId, source: "live", clearAt: le.kind === "clear" ? le.at : null, note: "end seen without its start" }); lastLoneEnd = le.at; // the ends come in time order
         }
         runs.sort((a, b) => a.startAt - b.startAt);
         // The record window. Runs that began before it count only if they were still going when it began.
@@ -5790,6 +5800,13 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         for (const r of runs) if (r.xpBySkill) { const o = combatXp(r.xpBySkill); r.xpBySkill = Object.keys(o).length ? o : null; }
         const keptAll = runs.filter(r => r.startAt >= windowStart || (r.endAt == null ? r.result === "open" : r.endAt > windowStart));
         for (const r of keptAll) if (r.startAt < windowStart) r.spansRecordStart = true;
+        return { nowMs, keptAll, windowStart, windowEnd, offline, crafts, opens, combatXp, markers: markers.length };
+    }
+    function derive(events, nowMs, cfg) {
+        const base = (cfg && cfg.base) || deriveRuns(events, nowMs, cfg); nowMs = base.nowMs;
+        const { keptAll, windowStart, windowEnd, offline, crafts, opens, combatXp } = base;
+        const C = Object.assign({ selfName: null, recordStart: 0, maxRunMs: 60 * 60e3, craftBurstMs: 90e3, offlineMinMs: 60e3, isChest: () => false, isKey: () => false, keyOf: () => null }, cfg || {});
+        const n = v => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
         // One dungeon at one tier (C.scope = { zone, tier }; the Overview follows the dungeon in progress since 0.2.68).
         // A run the chat ledger rebuilt carries no tier: C.tierAt asks the game's Loot & XP Log for the session over it,
         // and a run whose tier is still unknown is counted in tierUnknown and left out, never guessed.
@@ -5836,7 +5853,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         S.avgClearMs = mean(S.clearMs); S.avgRunMs = mean(S.runMs); S.fastestMs = S.clearMs.length ? Math.min(...S.clearMs) : null; S.slowestMs = S.clearMs.length ? Math.max(...S.clearMs) : null;
         S.failRate = S.clears + S.fails ? S.fails / (S.clears + S.fails) : null;
         const blocks = offline.map(o => { const b = { from: o.from, to: o.to, ms: o.to - o.from, chests: {}, chestTotal: 0, rewards: {}, keys: {}, xp: combatXp(o.xp), runsInLedger: kept.filter(r => r.startAt >= o.from && r.startAt <= o.to).length }; for (const it of o.items) { if (C.isChest(it.item)) { b.chests[it.item] = (b.chests[it.item] || 0) + n(it.delta); b.chestTotal += n(it.delta); } else if (C.isReward && C.isReward(it.item)) { if (n(it.delta) > 0) b.rewards[it.item] = (b.rewards[it.item] || 0) + n(it.delta); } else if (C.isKey(it.item)) b.keys[it.item] = (b.keys[it.item] || 0) + n(it.delta); } return b; }).filter(b => b.ms >= C.offlineMinMs && b.from >= windowStart); // a block that ended at the record's first login is before the record: its chests were in the baseline stock
-        return { runs: kept, summary: S, offline: blocks, markers: markers.length };
+        return { runs: kept, summary: S, offline: blocks, markers: base.markers, base };
     }
     // The game's own count over the record (design 4.7: "The game's count is the reference; the record adds what the
     // log does not have"). The Loot & XP Log is the server's tally of every session of a character action: clears,
@@ -6870,7 +6887,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (!scope) return getDerived();
             const slot = scope.tier == null ? "all" : "tier", key = `${scope.zone}|${scope.tier}|${state.timelineRev}|${state.lootLogRev}`, c = derivedSc[slot];
             if (c && c.key === key && Date.now() - c.at <= 30000) return c.d;
-            const d = perfTime("run summary, one dungeon (derive)", () => derive(state.timeline, serverNow(), { ...deriveCfg(), scope, tierAt: sessionTier }));
+            const d = perfTime("run summary, one dungeon (derive)", () => derive(state.timeline, serverNow(), { ...deriveCfg(), scope, tierAt: sessionTier, base: getDerived().base }));
             derivedSc[slot] = { key, at: Date.now(), d }; return d;
         }
         function gameTotalsFor(scope) {
