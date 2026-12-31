@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.119
+// @version      0.2.120
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.119";
+    const VERSION = "0.2.120";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-30.21";
+    const BUILD = "2026-12-31.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -956,6 +956,15 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         Object.entries(ref.dungeons).sort((a, b) => a[1].sortIndex - b[1].sortIndex).forEach(([, dg], i) => { dg.index = i + 1; });
         // What one box holds on average, by the game's own drop table: for boxes the player has opened too few of.
         ref.boxDrops = {}; for (const [box, list] of Object.entries(data.openableLootDropMap || {})) ref.boxDrops[box] = (list || []).filter(d => d && d.itemHrid && !(num(d.minDifficultyTier) > 0)).map(d => [d.itemHrid, num(d.dropRate) * (num(d.minCount) + num(d.maxCount)) / 2]);
+        ref.boxRolls = {}; for (const [box, list] of Object.entries(data.openableLootDropMap || {})) ref.boxRolls[box] = (list || []).filter(d => d && d.itemHrid && !(num(d.minDifficultyTier) > 0)).map(d => ({ item: d.itemHrid, p: num(d.dropRate), min: num(d.minCount), max: num(d.maxCount) }));
+        // Each planet's monsters a fight on average, and what each of them drops: for the luck figures.
+        ref.planets = {};
+        for (const [hrid, action] of Object.entries(data.actionDetailMap || {})) {
+            const z = action.combatZoneInfo, f = z && !z.isDungeon && z.fightInfo; if (!f) continue;
+            const boss = (f.bossSpawns || []).map(b => b.combatMonsterHrid), mobs = spawnAverage(f.randomSpawnInfo || {}), drops = {};
+            for (const m of [...boss, ...Object.keys(mobs)]) { const x = (data.combatMonsterDetailMap || {})[m] || {}, row = rare => r => ({ item: r.itemHrid, rate: num(r.dropRate), perTier: num(r.dropRatePerDifficultyTier), min: num(r.minCount), max: num(r.maxCount), from: num(r.minDifficultyTier), rare }); drops[m] = [...(x.dropTable || []).map(row(false)), ...(x.rareDropTable || []).map(row(true))]; }
+            ref.planets[hrid] = { boss, every: num(f.battlesPerBoss), mobs, drops };
+        }
         ref.dungeonLoot = new Set(); for (const [chest, c] of Object.entries(ref.chestItems)) if (c.zone) for (const d of ((data.openableLootDropMap || {})[chest] || [])) if (d && d.itemHrid) ref.dungeonLoot.add(d.itemHrid);
         ref.realKeys = new Set([...Object.values(ref.dungeons).map(d => d.keyItem), ...Object.values(ref.chestItems).map(c => c.key)].filter(Boolean));
         // Token shop: shop items paid with exactly one kind of token (the site's chestValue.mjs rule, ZONE-12).
@@ -3649,14 +3658,22 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         try { const v = JSON.parse(localStorage.getItem(PLANET_LIVE_KEY) || "null"); if (v && v.who === state.characterId && Array.isArray(v.list)) state.planetLive = v.list.filter(x => x && x.action && x.start && x.end); } catch (_e) { /* fine */ }
         return state.planetLive;
     }
+    // The player's own drop stats, from the last fight's message; a session keeps the ones it was fought with.
+    const DROP_STATS_KEY = "mds-dropstats-v1";
+    function dropStats() { if (!state.dropStats || state.dropStatsWho !== state.characterId) { state.dropStats = null; state.dropStatsWho = state.characterId; try { const v = JSON.parse(localStorage.getItem(DROP_STATS_KEY) || "null"); if (v && v.who === state.characterId) state.dropStats = v.stats; } catch (_e) { /* fine */ } } return state.dropStats; }
+    function noteDropStats(c) {
+        const x = { rate: num(c.combatDropRate), rare: num(c.combatRareFind), qty: num(c.combatDropQuantity), gap: num(c.debuffOnLevelGap) }; if (JSON.stringify(x) === JSON.stringify(dropStats())) return;
+        state.dropStats = x; try { localStorage.setItem(DROP_STATS_KEY, JSON.stringify({ who: state.characterId, stats: x })); } catch (_e) { /* fine */ }
+    }
     function trackPlanet(m) {
         if (m.trialHrid) return;
+        { const me = (m.players || []).find(p => p && p.character && String(p.character.id) === state.characterId), c = me && me.combatDetails && me.combatDetails.combatStats; if (c) noteDropStats(c); }
         state.onPlanet = num(m.wave) === 0; // a dungeon's first wave is 1
         if (!state.onPlanet) return;
         const start = Date.parse(m.combatStartTime || ""), self = (m.players || []).find(p => p && p.character && String(p.character.id) === state.characterId); if (!(start > 0) || !self) return;
         const list = planetLive(); let L = list.find(x => x.start === start);
         if (!L) { const a = currentPlanetAction(); if (!a) return; L = { id: "live:" + start, action: a.actionHrid, tier: num(a.difficultyTier), start }; list.push(L); if (list.length > 20) list.splice(0, list.length - 20); }
-        L.end = Math.max(start, serverNow()); L.count = Math.max(0, num(m.battleId) - 1); L.xp = { ...(self.totalSkillExperienceMap || {}) }; L.drops = {};
+        L.end = Math.max(start, serverNow()); L.count = Math.max(0, num(m.battleId) - 1); L.xp = { ...(self.totalSkillExperienceMap || {}) }; L.drops = {}; if (dropStats()) L.by = { n: Math.max(1, (m.players || []).filter(p => p && !p.leftCombat).length), ...dropStats() };
         for (const r of Object.values(self.totalLootMap || {})) if (r && r.itemHrid && num(r.count) > 0) { const k = r.itemHrid + (num(r.enhancementLevel) ? "::" + r.enhancementLevel : ""); L.drops[k] = (L.drops[k] || 0) + num(r.count); }
         state.planetLiveRev = (state.planetLiveRev || 0) + 1;
         try { localStorage.setItem(PLANET_LIVE_KEY, JSON.stringify({ who: state.characterId, list })); } catch (_e) { /* fine */ }
@@ -3799,6 +3816,8 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
             const e = normLootLog(raw); if (!e) continue;
             const prev = state.lootLog.get(e.id);
             if (prev && prev.first) e.first = prev.first;
+            if (prev && prev.by) e.by = prev.by;
+            if (/\/combat\//.test(e.action) && !ref.dungeons[e.action]) { const L = planetLive().find(x => x.by && x.action === e.action && x.tier === e.tier && x.start >= e.start - 5e3 && x.start <= e.start + 60e3); if (L) e.by = L.by; }
             // A session the game reports as running (its end is the time of the read) gets a snapshot, so later reads
             // and this record can be compared from that moment on, exactly.
             if (!e.first && source === "game" && Math.abs(e.end - serverNow()) < 15e3) e.first = { at: serverNow(), count: e.count, drops: { ...e.drops }, xp: { ...e.xp } };
@@ -3964,7 +3983,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const metaOf = key => { const r = (Array.isArray(d.meta) ? d.meta : []).find(m => m && m.key === key); return r ? (r.value !== undefined ? r.value : r) : undefined; };
         const rs = num(metaOf("recordStart"));
         if (rs > 0 && (!state.meta.recordStart || rs < state.meta.recordStart)) { state.meta.recordStart = rs; state.record.queue("meta", { key: "recordStart", value: rs }); out.recordStart = rs; }
-        const ll = metaOf("lootLog"); if (Array.isArray(ll)) { let n = 0; for (const e of ll) { if (!isObj(e) || e.id == null) continue; const prev = state.lootLog.get(e.id); if (!prev || num(e.end) > num(prev.end) || num(e.count) > num(prev.count)) { if (prev && prev.first && !e.first) e.first = prev.first; state.lootLog.set(e.id, e); n++; } } if (n) { state.lootLogRev++; state.record.queue("meta", { key: "lootLog", value: [...state.lootLog.values()] }); } out.lootLog = n; }
+        const ll = metaOf("lootLog"); if (Array.isArray(ll)) { let n = 0; for (const e of ll) { if (!isObj(e) || e.id == null) continue; const prev = state.lootLog.get(e.id); if (!prev || num(e.end) > num(prev.end) || num(e.count) > num(prev.count)) { if (prev && prev.first && !e.first) e.first = prev.first; if (prev && prev.by && !e.by) e.by = prev.by; state.lootLog.set(e.id, e); n++; } else if (e.by && !prev.by) { prev.by = e.by; n++; } } if (n) { state.lootLogRev++; state.record.queue("meta", { key: "lootLog", value: [...state.lootLog.values()] }); } out.lootLog = n; }
         const mh = metaOf("marketHistory"); if (Array.isArray(mh) && mh.length) out.marketHistory = addMarketHistory(mh, `record:${d.device || label || "import"}`);
         const xpm = metaOf("xpRecord"); if (isObj(xpm)) { const R = xpRec(); let n = 0; if (isObj(xpm.startSnap) && (!R.startSnap || num(xpm.startAt) < num(R.startAt))) { R.startSnap = { ...xpm.startSnap }; R.startAt = num(xpm.startAt) || R.startAt; n++; } for (const [k, d] of Object.entries(isObj(xpm.days) ? xpm.days : {})) { if (!isObj(d) || !isObj(d.snap)) continue; const mine = R.days[k]; if (!mine) { R.days[k] = { snap: { ...d.snap }, activeMs: num(d.activeMs), offlineMs: num(d.offlineMs) }; n++; } else { for (const [sk, v] of Object.entries(d.snap)) if (mine.snap[sk] == null || v < mine.snap[sk]) mine.snap[sk] = v; mine.activeMs += num(d.activeMs); mine.offlineMs += num(d.offlineMs); } } R.activeMs += num(xpm.activeMs); R.offlineMs += num(xpm.offlineMs); if (num(xpm.lastTickAt) > R.lastTickAt) R.lastTickAt = num(xpm.lastTickAt); xpSave(); out.xp = n; }
         const cs = metaOf("chatSeen"); if (Array.isArray(cs)) { for (const k of cs) state.chatSeen.add(k); if (state.chatSeen.size > 1200) { const old = [...state.chatSeen].slice(0, state.chatSeen.size - 1200); for (const k of old) state.chatSeen.delete(k); } state.record.queue("meta", { key: "chatSeen", value: [...state.chatSeen] }); }
@@ -6386,6 +6405,57 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         const low = v => (v == null ? -Infinity : v);
         return rows.sort((a, b) => (low(b.profitH) === low(a.profitH) ? low(b.lootH) - low(a.lootH) : low(b.profitH) - low(a.profitH)));
     }
+    // Monsters a fight on average: picked by weight, one after another, until the count or the strength is used up.
+    function spawnAverage(info) {
+        const list = info.spawns || [], T = list.reduce((a, x) => a + x.rate, 0), out = {}; if (!(T > 0)) return out;
+        (function pick(i, strength, p) { if (i >= info.maxSpawnCount || p < 1e-6) return; for (const x of list) { const q = p * x.rate / T, all = strength + x.strength; if (!q || all > info.maxTotalStrength) continue; out[x.combatMonsterHrid] = (out[x.combatMonsterHrid] || 0) + q; pick(i + 1, all, q); } })(0, 0, 1);
+        return out;
+    }
+    // Luck (operator, 2026-12-30: "generate a loot luck type metric for the planets and chests"). A roll is { item, n, p, min, max, q }:
+    // n tries at chance p for min to max of the item, and q the chance that it comes twice (Combat Drop Quantity).
+    // The rolls behind some fights of a planet. by: { n party size, rate, rare, qty, gap }, the player's own combat stats.
+    //   A drop's chance is (1 + tierRate x tier) x (rate + perTier x tier), at most 1, then the player's drop rate, at most 1; a rare
+    //   one takes rare find and no tier. Each drop goes to one of the party. The boss comes every so many fights.
+    function planetRolls(zone, tier, fights, by, tierRate) {
+        const out = [], bosses = zone.boss.length && zone.every ? Math.floor(fights / zone.every) : 0;
+        const add = (m, n) => { for (const r of zone.drops[m] || []) { if (r.from > tier) continue; const p = r.rare ? r.rate * (1 + by.rare) : Math.min(1, Math.max(0, Math.min(1, (1 + tierRate * tier) * (r.rate + r.perTier * tier))) * (1 + by.rate)); if (p > 0 && n > 0) out.push({ item: r.item, n, p: Math.min(1, p) * (1 + (by.gap || 0)) / Math.max(1, by.n), min: r.min, max: r.max, q: by.qty }); } };
+        for (const m of zone.boss) add(m, bosses); for (const [m, k] of Object.entries(zone.mobs)) add(m, k * (fights - bosses));
+        return out;
+    }
+    const expectOf = rolls => { const out = {}; for (const r of rolls) out[r.item] = (out[r.item] || 0) + r.n * r.p * (r.min + r.max) / 2 * (1 + r.q); return out; };
+    // The party size the log does not keep: what always drops was shared out, so the share says between how many.
+    function partyFrom(rolls1, drops) {
+        const E = expectOf(rolls1), sure = new Set(rolls1.map(r => r.item)); for (const r of rolls1) if (r.p < 0.999) sure.delete(r.item);
+        let e = 0, got = 0; for (const i of sure) { e += E[i]; got += drops[i] || 0; }
+        return e >= 30 && got > 0 ? Math.min(5, Math.max(1, Math.round(e / got))) : null;
+    }
+    // Got against expected at one price each, and the share of 2,000 rolls of the same dice that came out worse. Common drops are
+    // rolled together as one bell curve, rare ones each on their own. The dice are seeded: the same loot always reads the same.
+    function luckOf(rolls, drops, priceOf) {
+        const E = expectOf(rolls), items = {}; let got = 0, expected = 0, mean = 0, vari = 0, seed = 7; const rare = new Map();
+        for (const [item, e] of Object.entries(E)) { const q = drops[item] || 0, v = priceOf(item) || 0; items[item] = { qty: q, expected: e }; got += q * v; expected += e * v; seed = (seed * 31 + Math.round(q * 7 + e * 100)) >>> 0; }
+        for (const r of rolls) {
+            const v = priceOf(r.item) || 0, l = r.n * r.p, c = (r.min + r.max) / 2; if (!(v > 0) || !(l > 0)) continue;
+            if (l > 40 || r.p > 0.5) { const m = r.p * c * (1 + r.q), m2 = r.p * ((r.max - r.min) ** 2 / 12 + c * c) * (1 + 3 * r.q); mean += r.n * m * v; vari += r.n * Math.max(0, m2 - m * m) * v * v; }
+            else { const k = r.item + "|" + c, x = rare.get(k) || { w: c * v, one: 0, two: 0 }; x.one += l * (1 - r.q); x.two += l * r.q; rare.set(k, x); }
+        }
+        if (!(expected > 0)) return null;
+        const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let x = seed; x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+        const pois = l => { if (!(l > 0)) return 0; const L = Math.exp(-l); let k = 0, p = rnd(); while (p > L) { k++; p *= rnd(); } return k; };
+        const list = [...rare.values()], sd = Math.sqrt(vari), N = 2000; let worse = 0;
+        for (let i = 0; i < N; i++) { let x = mean + sd * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd()); for (const r of list) x += r.w * (pois(r.one) + 2 * pois(r.two)); worse += x < got - 1e-6 ? 1 : x <= got + 1e-6 ? 0.5 : 0; }
+        return { got, expected, ratio: got / expected, better: worse / N, items };
+    }
+    // What the player's own sales brought per item after tax: { item: { qty, net } }. A listing seen by both sources counts once.
+    function salesByItem(listings, events, taxRate) {
+        const n = v => Number(v) || 0, ids = new Map(), out = {}, add = x => { const o = out[x.item] || (out[x.item] = { qty: 0, net: 0 }); o.qty += x.qty; o.net += x.net; };
+        for (const l of listings) if (l.isSell && n(l.qty) > 0 && !n(l.level)) ids.set(String(l.id), { item: l.item, qty: n(l.qty), net: n(l.qty) * n(l.price) * (1 - taxRate(l.item, l.at)) });
+        const seen = new Map();
+        for (const e of events) { if (n(e.level) || !(n(e.qty) > 0) || e.net == null) continue; if (e.listingId == null) { add({ item: e.item, qty: n(e.qty), net: n(e.net) }); continue; } const k = String(e.listingId), x = seen.get(k) || { item: e.item, qty: 0, net: 0 }; x.qty += n(e.qty); x.net += n(e.net); seen.set(k, x); }
+        for (const [k, x] of seen) if (!ids.has(k) || ids.get(k).qty < x.qty) ids.set(k, x);
+        for (const x of ids.values()) add(x);
+        return out;
+    }
     // The sessions the fight messages told of, put with the log's. A planet's session starts in the log up to 20 s before
     // its first fight (measured 2026-12-30), so one that starts there is the same one: the further of the two counts, never both.
     function withPlanetLive(sessions, live) {
@@ -6393,7 +6463,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
         for (const L of live) {
             const near = e => e.action === L.action && Number(e.tier) === Number(L.tier) && L.start >= e.start - 5e3 && L.start <= e.start + 60e3 && e.end >= L.start - 20e3;
             const i = out.findIndex(near);
-            if (i >= 0) { const e = out[i]; if (L.end > e.end) out[i] = { ...e, end: L.end, count: Math.max(L.count, Number(e.count) || 0), drops: L.drops, xp: L.xp }; continue; }
+            if (i >= 0) { const e = out[i]; if (L.end > e.end) out[i] = { ...e, end: L.end, count: Math.max(L.count, Number(e.count) || 0), drops: L.drops, xp: L.xp, by: L.by || e.by }; else if (L.by && !e.by) out[i] = { ...e, by: L.by }; continue; }
             if (!out.some(e => e.start < L.end && e.end > L.start)) out.push(L); // inside another session: the log has it already
         }
         return out;
@@ -6471,7 +6541,7 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
 #mds-root th.mds-sort-asc::after{content:" ▲";color:#45c8d8}
 #mds-root th.mds-sort-desc::after{content:" ▼";color:#45c8d8}
 #mds-root table[data-key] th:hover{color:#e6eff3}
-#mds-root th{position:sticky;top:0;background:#1c2a35;text-align:left;cursor:pointer;user-select:none;font-size:.786em;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:rgba(230,239,243,.6);padding:7px 9px;border-bottom:1px solid rgba(230,239,243,.16)}
+#mds-root th{position:sticky;top:0;z-index:1;background:#1c2a35;text-align:left;cursor:pointer;user-select:none;font-size:.786em;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:rgba(230,239,243,.6);padding:7px 9px;border-bottom:1px solid rgba(230,239,243,.16)}
 #mds-root td{padding:6px 9px;border-bottom:1px solid rgba(230,239,243,.08);vertical-align:top;line-height:1.4;text-align:left}
 #mds-root .mds-card,#mds-root .mds-cards,#mds-root p,#mds-root h4,#mds-root .mds-bar{text-align:left}
 #mds-root tbody tr:hover td{background:rgba(230,239,243,.04)}
@@ -6483,9 +6553,10 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
 #mds-root .mds-seg{display:inline-flex;border:1px solid rgba(230,239,243,.16);border-radius:8px;overflow:hidden}
 #mds-root .mds-bar .mds-seg button{border:0;border-radius:0;padding:6px 12px}#mds-root .mds-bar .mds-seg button+button{border-left:1px solid rgba(230,239,243,.16)}
 #mds-root .mds-bar .mds-seg button[aria-pressed="true"]{color:#45c8d8;box-shadow:inset 0 0 0 1px #45c8d8}#mds-root .mds-bar .mds-seg button:first-child{border-radius:7px 0 0 7px}#mds-root .mds-bar .mds-seg button:last-child{border-radius:0 7px 7px 0}
-#mds-planets tr[data-planet]{cursor:pointer}#mds-planets .mds-open::before{content:"›";display:inline-block;width:.9em;color:#45c8d8;transition:transform .12s}#mds-planets .mds-open[aria-expanded="true"]::before{transform:rotate(90deg)}
-#mds-planets tr.mds-sub>td{background:rgba(230,239,243,.03);padding:8px 12px 10px 20px}
-#mds-planets .mds-drops{display:grid;grid-template-columns:minmax(150px,auto) repeat(4,max-content);gap:3px 22px;justify-content:start;margin-top:6px}#mds-planets .mds-drops b{font-weight:500;color:#c5d4de;font-size:.857em}#mds-planets .mds-drops span:not(.i),#mds-planets .mds-drops b:not(:first-child){text-align:right}
+#mds-root tr[data-planet]{cursor:pointer}#mds-root .mds-open::before{content:"›";display:inline-block;width:.9em;color:#45c8d8;transition:transform .12s}#mds-root .mds-open[aria-expanded="true"]::before{transform:rotate(90deg)}
+#mds-root tr.mds-sub>td{background:rgba(230,239,243,.03);padding:8px 12px 10px 20px}
+#mds-root .mds-drops{display:grid;grid-template-columns:minmax(150px,auto) repeat(5,max-content);gap:3px 22px;justify-content:start;margin-top:6px}#mds-root .mds-drops b{font-weight:500;color:#c5d4de;font-size:.857em}#mds-root .mds-drops span:not(.i),#mds-root .mds-drops b:not(:first-child){text-align:right}
+#mds-root .mds-drops.mds-drops5{grid-template-columns:minmax(150px,auto) repeat(4,max-content)}
 #mds-root tr.clear td.k{color:#a9e9f1}
 #mds-root tr.fail td.k,#mds-root tr.stop td.k{color:#e6be62}
 #mds-root tr.cancelled td.k,#mds-root tr.offline td{color:#c5d4de}
@@ -6714,7 +6785,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // Column switches, every table: a checkbox per column, grouped by tab in Settings. Keyed by the table (its
         // tbody id) and the column's original index; everything on by default except the Runs table's Seen-by.
         const COLS_KEY = PANEL_KEY + "-cols2";
-        const TABLE_TITLES = { partycons: "Party consumables", restock: "Restock", wavetimes: "Time by wave", changes: "Changes", runs: "Runs", sessions: "Sessions in the game's Loot & XP Log", keys: "Keys", mats: "Materials", loot: "Loot to sell", tokens: "Dungeon tokens", supplies: "Supplies kept for future runs", missing: "Loot no longer held", chests: "Openings", "life-dungeons": "Dungeons", "life-keys": "Key crafts", "xp-skills": "Skills", "xp-days": "Days", "xp-abilities": "Abilities", "life-skills": "Combat skills", "dmg-sessions": "Damage sessions", review: "Review", tbody: "Capture log", plan: "Key crafting", enemies: "Enemies", planets: "Planets" };
+        const TABLE_TITLES = { partycons: "Party consumables", restock: "Restock", wavetimes: "Time by wave", changes: "Changes", runs: "Runs", sessions: "Sessions in the game's Loot & XP Log", keys: "Keys", mats: "Materials", loot: "Loot to sell", tokens: "Dungeon tokens", supplies: "Supplies kept for future runs", missing: "Loot no longer held", chests: "Openings", "life-dungeons": "Dungeons", "life-keys": "Key crafts", "xp-skills": "Skills", "xp-days": "Days", "xp-abilities": "Abilities", "life-skills": "Combat skills", "dmg-sessions": "Damage sessions", review: "Review", tbody: "Capture log", plan: "Key crafting", enemies: "Enemies", planets: "Planets", chestluck: "Chest luck" };
         const DEFAULT_OFF = { runs: ["Seen by"] };
         let colVis = {};
         try { colVis = JSON.parse(localStorage.getItem(COLS_KEY) || "{}") || {}; } catch (_e) { colVis = {}; }
@@ -6979,6 +7050,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             const food = foodH != null ? foodH * ms / H : null, net = food != null ? loot - food : null, T = rows.find(g => g.tier === ov.tier), tn = `T${ov.tier}: `, xp = sum(g => g.xp);
             const items = {}; for (const g of rows) for (const r of g.items) { const x = items[r.item] || (items[r.item] = { item: r.item, qty: 0, value: null }); x.qty += r.qty; if (r.value != null) x.value = (x.value || 0) + r.value; }
             const list = Object.values(items), coins = items["/items/coin"], boxes = list.filter(r => ref.items[r.item] && ref.items[r.item].openable), best = list.filter(r => r.value > 0 && r.item !== "/items/coin").sort((a, b) => b.value - a.value).slice(0, 4);
+            const L = T ? planetLuck(P, T, P.all.filter(e => e.start >= ws)) : null;
             root.querySelector("#mds-ovscope").innerHTML = `${esc(planetName(ov.zone))} · T${ov.tier}`;
             const cards = [
                 card("Fights", fmtInt(fights), rows.length > 1 ? rows.slice().sort((a, b) => b.tier - a.tier).map(g => `T${g.tier}: ${fmtInt(g.fights)}`) : []),
@@ -6986,10 +7058,10 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 card("Time on this planet", fmtHm(ms), rows.length > 1 ? rows.slice().sort((a, b) => b.tier - a.tier).map(g => `T${g.tier}: ${fmtHm(g.ms)}`) : []),
                 ...(boxes.length ? [card("Chests earned", fmtInt(boxes.reduce((a, r) => a + r.qty, 0)), boxes.map(r => `${fmtInt(r.qty)} ${it(r.item)}`))] : []),
                 ...(xp > 0 ? [card("XP", fmtCoins(xp), [T && T.xpH ? `${tn}${fmtCoins(T.xpH)} / h` : ""])] : []),
-                card("Loot", fmtCoins(loot), [t(planetSide === "ask" ? "At ask, after tax" : "At bid, after tax"), coins ? t("{a} of it Coins", { a: fmtCoins(coins.qty) }) : "", T && T.lootH != null ? `${tn}${fmtCoins(T.lootH)} / h` : ""]),
+                card("Loot", fmtCoins(loot), [t(planetSide === "ask" ? "At ask, after tax" : planetSide === "sold" ? "At your sale prices, after tax" : "At bid, after tax"), coins ? t("{a} of it Coins", { a: fmtCoins(coins.qty) }) : "", T && T.lootH != null ? `${tn}${fmtCoins(T.lootH)} / h` : ""]),
                 ...(best.length ? [card("Best drops", icon(best[0].item) + fmtCoins(best[0].value), best.map(r => `${fmtInt(r.qty)} ${it(r.item)} (${fmtCoins(r.value)})`))] : []),
                 card("Spent", food != null ? fmtCoins(food) : "–", [t("Food and drinks"), food == null ? t("No food or drinks seen here by this script") : T && T.foodH != null ? `${tn}${fmtCoins(T.foodH)} / h` : "", food != null && seen < 0.95 * ms ? t("Seen for {a} of {b}, the rest at the same rate", { a: fmtHm(seen), b: fmtHm(ms) }) : ""]),
-                card("Profit", net != null ? fmtCoins(net) : "–", net != null ? [t("Loot {a}", { a: fmtCoins(loot) }), t("− Spent {a}", { a: fmtCoins(food) }), T && T.profitH != null ? `${tn}${fmtCoins(T.profitH)} / h` : "", ms >= H ? t("{a} / day of time on this planet", { a: fmtCoins(net / (ms / 864e5)) }) : ""] : []),
+                card("Profit", net != null ? fmtCoins(net) : "–", net != null ? [t("Loot {a}", { a: fmtCoins(loot) }), t("− Spent {a}", { a: fmtCoins(food) }), T && T.profitH != null ? `${tn}${fmtCoins(T.profitH)} / h` : "", ms >= H ? t("{a} / day of time on this planet", { a: fmtCoins(net / (ms / 864e5)) }) : "", L ? `${tn}${t("Luck {a}, {b}", { a: luckPct(L), b: luckWords(L) })}` : ""] : []),
             ];
             const box = els["mds-cards"]; box.dataset.order = "planetcards"; box.innerHTML = sortCards("planetcards", cards).join("");
             renderOverviewTiles(getMoney());
@@ -7112,6 +7184,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <div class="mds-pane" data-pane="chests" hidden>
  <h4>Chests</h4>
  <div class="mds-cards" id="mds-chestcards"></div>
+ <h4>Luck</h4>
+ <div class="mds-wrap"><table data-key="chestluck"><thead><tr><th>Chest</th><th>Opened</th><th title="At today's bid, after tax">Got</th><th title="What this many hold on average, by the game's own drop table">Expected</th><th title="Luckier than: how much of the time the same openings would have given less">Luck</th></tr></thead><tbody id="mds-chestluck"></tbody></table></div>
  <h4 data-noun="openings">Openings</h4>
  <div class="mds-wrap mds-wrap-chests"><table><thead><tr><th>Time</th><th>Chest</th><th>#</th><th>Contents</th><th>Value at bid</th><th>Coins</th><th>Key cost</th></tr></thead><tbody id="mds-chests"></tbody></table></div>
  <p class="mds-note" id="mds-chestsnote"></p>
@@ -7124,8 +7198,8 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 </div>
 <div class="mds-pane" data-pane="planets" hidden>
  <h4>Planets</h4>
- <div class="mds-bar"><span class="mds-note">Loot valued at</span><span class="mds-seg" role="group" aria-label="Loot valued at"><button type="button" data-planetprice="bid">Bid</button><button type="button" data-planetprice="ask">Ask</button></span></div>
- <div class="mds-wrap"><table data-key="planets"><thead><tr><th>Planet</th><th>Tier</th><th>Time</th><th>Fights</th><th title="Today's prices, after tax">Loot / h</th><th title="Food and drinks used, per hour of the time this script saw them being used">Food / h</th><th>Profit / h</th><th>XP / h</th></tr></thead><tbody id="mds-planets"></tbody></table></div>
+ <div class="mds-bar"><span class="mds-note">Loot valued at</span><span class="mds-seg" role="group" aria-label="Loot valued at"><button type="button" data-planetprice="bid">Bid</button><button type="button" data-planetprice="ask">Ask</button><button type="button" data-planetprice="sold" title="Your own average sale price for what you have sold, today's bid for the rest">Sold</button></span></div>
+ <div class="mds-wrap"><table data-key="planets"><thead><tr><th>Planet</th><th>Tier</th><th>Time</th><th>Fights</th><th title="At the price picked above, after tax">Loot / h</th><th title="Food and drinks used, per hour of the time this script saw them being used">Food / h</th><th>Profit / h</th><th title="Your loot against what these fights give on average, at the same prices. Luckier than: how much of the time the same fights would have given less">Luck</th><th>XP / h</th></tr></thead><tbody id="mds-planets"></tbody></table></div>
  <p class="mds-note" id="mds-planetnote"></p>
 </div>
 <div class="mds-pane" data-pane="lifetime" hidden>
@@ -7192,13 +7266,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
 <div class="mds-wrap"><table><thead><tr><th>Time</th><th>Kind</th><th>What</th><th>Source</th></tr></thead><tbody id="mds-tbody"></tbody></table></div>
 </div>
 </div>`;
-            for (const id of ["mds-planets", "mds-planetnote", "mds-restock", "mds-restock-days", "mds-wavetimes", "mds-wavenote", "mds-changes", "mds-status", "mds-cards", "mds-ovnote", "mds-runs", "mds-runsnote", "mds-sessions", "mds-sessionsnote", "mds-tbody", "mds-diag", "mds-filter", "mds-keys", "mds-mats", "mds-keysnote", "mds-consumables", "mds-plan", "mds-plan-key", "mds-plan-qty", "mds-plan-budget", "mds-plan-owned", "mds-plan-sum", "mds-xpcards", "mds-xp-skills", "mds-xp-days", "mds-xp-abilities", "mds-life-skills", "mds-review", "mds-loot", "mds-tokens", "mds-supplies", "mds-missing", "mds-lootnote", "mds-chestcards", "mds-chests", "mds-chestsnote", "mds-life-dungeons", "mds-life-keys", "mds-lifenote", "mds-dmg-pick", "mds-dmg-head", "mds-dmg-meter", "mds-dmg-sessions", "mds-partycons", "mds-enemy-pick", "mds-enemies", "mds-enemynote"]) els[id] = root.querySelector("#" + id);
+            for (const id of ["mds-chestluck", "mds-planets", "mds-planetnote", "mds-restock", "mds-restock-days", "mds-wavetimes", "mds-wavenote", "mds-changes", "mds-status", "mds-cards", "mds-ovnote", "mds-runs", "mds-runsnote", "mds-sessions", "mds-sessionsnote", "mds-tbody", "mds-diag", "mds-filter", "mds-keys", "mds-mats", "mds-keysnote", "mds-consumables", "mds-plan", "mds-plan-key", "mds-plan-qty", "mds-plan-budget", "mds-plan-owned", "mds-plan-sum", "mds-xpcards", "mds-xp-skills", "mds-xp-days", "mds-xp-abilities", "mds-life-skills", "mds-review", "mds-loot", "mds-tokens", "mds-supplies", "mds-missing", "mds-lootnote", "mds-chestcards", "mds-chests", "mds-chestsnote", "mds-life-dungeons", "mds-life-keys", "mds-lifenote", "mds-dmg-pick", "mds-dmg-head", "mds-dmg-meter", "mds-dmg-sessions", "mds-partycons", "mds-enemy-pick", "mds-enemies", "mds-enemynote"]) els[id] = root.querySelector("#" + id);
             // Planets: the price side, and a planet's row opens and closes its loot.
             root.addEventListener("click", e => {
                 const p = e.target.closest("button[data-planetprice]"); if (p) { planetSide = p.dataset.planetprice; try { localStorage.setItem(PLANET_KEY, planetSide); } catch (_e) { /* fine */ } renderPlanets(); localize(root); return; }
                 const r = e.target.closest("tr[data-planet]"); if (r) planetToggle(r.dataset.planet);
             });
-            root.addEventListener("keydown", e => { if (e.key !== "Enter" && e.key !== " ") return; const o = e.target.closest(".mds-open"); if (!o) return; e.preventDefault(); const k = o.closest("tr").dataset.planet; planetToggle(k); const again = [...els["mds-planets"].querySelectorAll("tr[data-planet]")].find(x => x.dataset.planet === k); if (again) again.querySelector(".mds-open").focus(); });
+            root.addEventListener("keydown", e => { if (e.key !== "Enter" && e.key !== " ") return; const o = e.target.closest(".mds-open"); if (!o) return; e.preventDefault(); const k = o.closest("tr").dataset.planet; planetToggle(k); const again = [...root.querySelectorAll("tr[data-planet]")].find(x => x.dataset.planet === k); if (again) again.querySelector(".mds-open").focus(); });
             // Row actions: Keep N (moves loot into supplies), Accept (freezes a valuation of loot no longer held).
             root.addEventListener("click", e => {
                 const b = e.target.closest("button[data-act]"); if (!b) return;
@@ -7934,37 +8008,73 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         }
         // Planets: what each planet and tier earns an hour, at the price side picked (kept per browser).
         const PLANET_KEY = PANEL_KEY + "-planetprice", planetOpen = new Set(); let planetSide = "bid", planetMemo = null;
-        try { if (localStorage.getItem(PLANET_KEY) === "ask") planetSide = "ask"; } catch (_e) { /* bid */ }
-        const planetToggle = k => { if (planetOpen.has(k)) planetOpen.delete(k); else planetOpen.add(k); renderPlanets(); localize(root); };
+        try { { const v = localStorage.getItem(PLANET_KEY); if (v === "ask" || v === "sold") planetSide = v; } } catch (_e) { /* bid */ }
+        const planetToggle = k => { if (planetOpen.has(k)) planetOpen.delete(k); else planetOpen.add(k); if (k.startsWith("/items/")) renderChestLuck(); else renderPlanets(); localize(root); };
         const planetName = z => gameName("actionNames", z, shortAction(z).split("_").map(w => (/^(of|the)$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" "));
-        function planetRows() {
-            const key = [state.lootLogRev, state.planetLiveRev, state.useLog.at.length, state.timelineRev, priceRev(), planetSide].join("|"); if (planetMemo && planetMemo.key === key) return planetMemo;
-            const rate = getMoney().tax.rate, sideOf = planetSide === "ask" ? askOf : bidOf, memo = new Map(), got = new Map();
+        // One item's worth after tax: at today's bid or ask, or at what the player sold it for.
+        function lootPricer(side, dropped) {
+            const rate = getMoney().tax.rate, sideOf = side === "ask" ? askOf : bidOf, sales = side === "sold" ? salesByItem(marketHistoryRows(), state.timeline.filter(e => e.kind === "sell"), marketTaxRate) : {}, memo = new Map(), got = new Map();
             for (const e of state.timeline) if (e.kind === "open" && !ref.keyItems.has(e.chest)) { let g = got.get(e.chest); if (!g) got.set(e.chest, g = { n: 0, items: {} }); g.n += num(e.count) || 1; for (const x of (e.gains || [])) g.items[x.item] = (g.items[x.item] || 0) + num(x.qty); }
             // Coins are coins; what sells is its price less the tax; a box is what the player's own have held on average (the
             // game's drop table until 20 are opened), each content at the same prices. Anything else has no price.
             const priceOf = (item, deep) => {
                 if (item === "/items/coin") return 1; if (memo.has(item)) return memo.get(item); memo.set(item, null);
                 const it_ = ref.items[item]; let v = null;
-                if (it_ && it_.tradable) { const p = sideOf(item); v = p == null ? null : p * (1 - (item === TAX_COWBELL_BAG ? marketTaxRate(item, null) : rate)); }
+                if (it_ && it_.tradable) { const p = sideOf(item); v = p == null ? null : p * (1 - (item === TAX_COWBELL_BAG ? marketTaxRate(item, null) : rate));
+                    // Sold: what was sold at the player's own average, what is left at today's bid.
+                    const x = sales[item]; if (x && x.qty > 0) { const own = x.net / x.qty, part = dropped[item] > 0 ? Math.min(1, x.qty / dropped[item]) : 1; v = v == null ? own : own * part + v * (1 - part); } }
+                else if (isToken(item)) { for (const o of ref.tokenShop[item] || []) { const b = ref.items[o.item] && ref.items[o.item].tradable ? sideOf(o.item) : null; if (b != null) v = Math.max(v || 0, b * (1 - rate) * o.count / o.tokens); } }
                 else if (it_ && it_.openable && !it_.openKey && !(deep > 3)) { const g = got.get(item), list = g && g.n >= 20 ? Object.entries(g.items).map(([i, q]) => [i, q / g.n]) : ref.boxDrops[item]; if (list) v = list.reduce((a, [i, q]) => a + q * (priceOf(i, (deep || 0) + 1) || 0), 0); }
                 memo.set(item, v); return v;
             };
-            const all = planetSessions(), off = state.timeline.filter(e => e.kind === "offline");
-            const sum = list => perfTime("planet income", () => derivePlanets(list, state.useLog, off, { priceOf: i => priceOf(i, 0), isConsumable, foodPrice: i => ledgerAvg(i) ?? askOf(i) }));
-            planetMemo = { key, all, sum, rows: null }; return planetMemo;
+            return i => priceOf(i, 0);
+        }
+        function planetRows() {
+            const key = [state.lootLogRev, state.planetLiveRev, state.useLog.at.length, state.timelineRev, priceRev(), planetSide, state.marketHistory.size, JSON.stringify(dropStats())].join("|"); if (planetMemo && planetMemo.key === key) return planetMemo;
+            const all = planetSessions(), dropped = {}; for (const e of all) for (const [k, q] of Object.entries(e.drops || {})) { const i = k.split("::")[0]; dropped[i] = (dropped[i] || 0) + num(q); }
+            const priceOf = lootPricer(planetSide, dropped), off = state.timeline.filter(e => e.kind === "offline");
+            const sum = list => perfTime("planet income", () => derivePlanets(list, state.useLog, off, { priceOf, isConsumable, foodPrice: i => ledgerAvg(i) ?? askOf(i) }));
+            planetMemo = { key, all, sum, priceOf, rows: null, luck: new Map() }; return planetMemo;
+        }
+        // The luck of one planet and tier over the sessions given. A session from before 0.2.120 has no party size and no drop
+        // stats: the size is read off what always drops, the stats are the ones last seen here (else anywhere), and the figure is marked as an estimate.
+        const PATCH_AT = Date.UTC(2026, 11, 24, 2), LUCK_FIGHTS = 30; // the December 2026 patch: a tier adds 20% to drop rates, 10% before
+        const luckMemo = new Map();
+        function planetLuck(P, g, list) {
+            const zone = ref.planets && ref.planets[g.action]; if (!zone || g.fights < LUCK_FIGHTS) return null;
+            const mine = list.filter(e => e.action === g.action && num(e.tier) === g.tier && num(e.count) > 0), memoKey = [g.key, mine.length, g.fights, Math.round(g.loot), priceRev(), planetSide, JSON.stringify(dropStats()), mine.filter(e => e.by).length].join("|");
+            if (luckMemo.has(memoKey)) return luckMemo.get(memoKey); if (luckMemo.size > 200) luckMemo.clear();
+            const last = mine.filter(e => e.by).sort((a, b) => b.start - a.start)[0], known = last ? last.by : dropStats(); if (!known) return null; // nothing to go by before the first fight seen
+            const plain = e => { const o = {}; for (const [k, q] of Object.entries(e.drops || {})) { const i = k.split("::")[0]; o[i] = (o[i] || 0) + num(q); } return o; };
+            const rateAt = e => (e.start >= PATCH_AT ? 0.2 : 0.1), rollsOf = (e, by) => planetRolls(zone, g.tier, num(e.count), by, rateAt(e));
+            const guess = mine.filter(e => !e.by && e.party), pooled = {}; for (const e of guess) for (const [i, q] of Object.entries(plain(e))) pooled[i] = (pooled[i] || 0) + q;
+            const shared = guess.length ? partyFrom(guess.flatMap(e => rollsOf(e, { ...known, n: 1 })), pooled) || 1 : 1;
+            const rolls = []; let sure = 0;
+            for (const e of mine) { if (e.by) sure += num(e.count); const by = e.by || { ...known, n: e.party ? partyFrom(rollsOf(e, { ...known, n: 1 }), plain(e)) || shared : 1 }; for (const r of rollsOf(e, by)) rolls.push(r); }
+            const merged = new Map(); for (const r of rolls) { const k = [r.item, r.p.toFixed(9), r.min, r.max, r.q].join("|"), x = merged.get(k); if (x) x.n += r.n; else merged.set(k, { ...r }); }
+            const L = perfTime("luck", () => luckOf([...merged.values()], g.drops, P.priceOf)); if (L) { L.guess = sure < g.fights; L.sure = sure; }
+            luckMemo.set(memoKey, L); return L;
+        }
+        const luckPct = L => { const v = Math.round((L.ratio - 1) * 100); return `${L.guess ? "≈ " : ""}${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}%`; };
+        const luckWords = L => t("luckier than {p}%", { p: Math.min(99, Math.max(1, Math.round(L.better * 100))) });
+        const fewQty = v => (v >= 10 ? fmtInt(Math.round(v)) : v.toFixed(v < 0.1 ? 2 : 1));
+        const luckGuess = (L, g) => t("An estimate: party size and drop stats were recorded for {a} of {b} fights", { a: fmtInt(L.sure), b: fmtInt(g.fights) });
+        // What came, with what was to be expected beside it; something due that never came is listed too.
+        function lootList(items, L, hours) {
+            const list = items.slice(), priceOf = L && L.priceOf; if (L) for (const [i, x] of Object.entries(L.items)) if (!x.qty && x.expected >= 0.1) list.push({ item: i, qty: 0, each: priceOf(i), value: 0 });
+            return `<div class="mds-drops${hours == null ? " mds-drops5" : ""}"><b>Item</b><b>Quantity</b><b>Expected</b>${hours == null ? "" : "<b>Per hour</b>"}<b>Each</b><b>Value</b>${list.map(r => { const x = L && L.items[r.item]; return `<span class="i" translate="no">${itIcon(r.item)}</span><span>${fmtInt(Math.round(r.qty))}</span><span>${x ? fewQty(x.expected) : "–"}</span>${hours == null ? "" : `<span>${hours > 0 ? fewQty(r.qty / hours) : "–"}</span>`}<span>${r.item === "/items/coin" || r.each == null ? "–" : fmtCoins(r.each)}</span><span>${r.value == null ? "–" : fmtCoins(r.value)}</span>`; }).join("")}</div>`;
         }
         function renderPlanets() {
             for (const b of root.querySelectorAll("button[data-planetprice]")) b.setAttribute("aria-pressed", String(b.dataset.planetprice === planetSide));
             const P = planetRows(), rows = P.rows || (P.rows = P.sum(P.all)), dash = v => (v == null ? "–" : fmtCoins(v)), n0 = v => fmtInt(Math.round(v));
             put(els["mds-planets"], rows.map(g => {
-                const open = planetOpen.has(g.key), seen = g.seenMs > 0 ? t("Food and drinks seen for {a} of {b}", { a: fmtHm(g.seenMs), b: fmtHm(g.ms) }) : t("No food or drinks seen here by this script");
-                const row = `<tr data-planet="${esc(g.key)}"><td class="k"><span class="mds-open" role="button" tabindex="0" aria-expanded="${open}" translate="no">${esc(planetName(g.action))}</span></td><td>T${g.tier}</td><td class="t">${fmtHm(g.ms)}</td><td>${n0(g.fights)}</td><td>${dash(g.lootH)}</td><td title="${esc(seen)}">${dash(g.foodH)}</td><td class="k">${dash(g.profitH)}</td><td>${dash(g.xpH)}</td></tr>`;
+                const L = planetLuck(P, g, P.all), open = planetOpen.has(g.key), seen = g.seenMs > 0 ? t("Food and drinks seen for {a} of {b}", { a: fmtHm(g.seenMs), b: fmtHm(g.ms) }) : t("No food or drinks seen here by this script");
+                const row = `<tr data-planet="${esc(g.key)}"><td class="k"><span class="mds-open" role="button" tabindex="0" aria-expanded="${open}" translate="no">${esc(planetName(g.action))}</span></td><td>T${g.tier}</td><td class="t">${fmtHm(g.ms)}</td><td>${n0(g.fights)}</td><td>${dash(g.lootH)}</td><td title="${esc(seen)}">${dash(g.foodH)}</td><td class="k">${dash(g.profitH)}</td><td${L && L.guess ? ` title="${esc(luckGuess(L, g))}"` : L ? "" : ` title="${esc(t(g.fights < LUCK_FIGHTS ? "Too few fights to say" : "Shows after the next fight this script sees"))}"`}>${L ? `${luckPct(L)}<small>${esc(luckWords(L))}</small>` : "–"}</td><td>${dash(g.xpH)}</td></tr>`;
                 if (!open) return row;
                 const h = g.ms / 36e5, head = [t("{a} loot", { a: fmtCoins(g.loot) }), g.seenMs > 0 ? (g.seenMs < 0.95 * g.ms ? t("{a} food and drinks (seen for {b} of {c})", { a: fmtCoins(g.food), b: fmtHm(g.seenMs), c: fmtHm(g.ms) }) : t("{a} food and drinks", { a: fmtCoins(g.food) })) : seen, t(g.sessions === 1 ? "{n} session" : "{n} sessions", { n: g.sessions }), `${fmtDate(g.from)} – ${fmtDate(g.to)}`].join(" · ");
-                return row + `<tr class="mds-sub" data-of="${esc(g.key)}"><td colspan="8"><small translate="no">${esc(head)}</small><div class="mds-drops"><b>Item</b><b>Quantity</b><b>Per hour</b><b>Each</b><b>Value</b>${g.items.map(r => `<span class="i" translate="no">${itIcon(r.item)}</span><span>${n0(r.qty)}</span><span>${h > 0 ? (r.qty / h >= 10 ? n0(r.qty / h) : (r.qty / h).toFixed(r.qty / h < 0.1 ? 2 : 1)) : "–"}</span><span>${r.item === "/items/coin" ? "–" : dash(r.each)}</span><span>${dash(r.value)}</span>`).join("")}</div></td></tr>`;
-            }).join("") || `<tr><td colspan="8" class="t">No planet in the game's Loot &amp; XP Log yet.</td></tr>`);
-            els["mds-planetnote"].textContent = "Click a planet for its loot. Time, fights, loot and XP come from the game's Loot & XP Log, offline play included, and the planet you are on is counted fight by fight. Loot is at today's price after tax, and a treasure chest counts as what yours have held on average. Food and drinks are at what you paid.";
+                return row + `<tr class="mds-sub" data-of="${esc(g.key)}"><td colspan="9"><small translate="no">${esc(head)}</small>${lootList(g.items, L && { ...L, priceOf: P.priceOf }, h)}</td></tr>`;
+            }).join("") || `<tr><td colspan="9" class="t">No planet in the game's Loot &amp; XP Log yet.</td></tr>`);
+            els["mds-planetnote"].textContent = "Click a planet for its loot. Time, fights, loot and XP come from the game's Loot & XP Log, offline play included, and the planet you are on is counted fight by fight. Loot is after tax, at today's bid or ask, or at what you sold it for (Sold: your own average for what you have sold, today's bid for the rest). A treasure chest counts as what yours have held on average. Food and drinks are at what you paid. Luck with ≈ is an estimate: sessions from before 0.2.120 did not keep your drop stats or party size.";
         }
         function renderLifetime() {
             const all = [...state.lootLog.values()];
@@ -8074,7 +8184,26 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 ...[...ver.entries()].filter(([, v]) => v.past > 0).map(([g, v]) => t("Game {version}: {a} of {b} waves past the first stretch held a monster from an earlier table ({p}%).", { version: g, a: fmtInt(v.mixed), b: fmtInt(v.past), p: (100 * v.mixed / v.past).toFixed(1) }))].join(" ");
             const pane = body.closest(".mds-pane"); if (pane) localize(pane);
         }
+        // Every chest and box this record saw opened, against the game's drop table, at today's bid.
+        let chestLuckMemo = null;
+        function renderChestLuck() {
+            const key = [state.timelineRev, priceRev()].join("|");
+            if (!chestLuckMemo || chestLuckMemo.key !== key) {
+                const by = new Map(), priceOf = lootPricer("bid", {});
+                for (const e of state.timeline) { if (e.kind !== "open" || !Array.isArray(e.gains) || !e.gains.length || !ref.boxRolls[e.chest]) continue; let g = by.get(e.chest); if (!g) by.set(e.chest, g = { item: e.chest, n: 0, drops: {} }); g.n += num(e.count) || 1; for (const x of e.gains) g.drops[x.item] = (g.drops[x.item] || 0) + num(x.qty); }
+                const rows = perfTime("chest luck", () => [...by.values()].map(g => ({ ...g, L: luckOf(ref.boxRolls[g.item].map(r => ({ ...r, n: g.n, q: 0 })), g.drops, priceOf) })).filter(g => g.L).sort((a, b) => b.L.expected - a.L.expected));
+                chestLuckMemo = { key, rows, priceOf };
+            }
+            const { rows, priceOf } = chestLuckMemo;
+            put(els["mds-chestluck"], rows.map(g => {
+                const open = planetOpen.has(g.item), row = `<tr data-planet="${esc(g.item)}"><td class="k"><span class="mds-open" role="button" tabindex="0" aria-expanded="${open}" translate="no">${itIcon(g.item)}</span></td><td>${fmtInt(g.n)}</td><td>${fmtCoins(g.L.got)}</td><td>${fmtCoins(g.L.expected)}</td><td class="k">${luckPct(g.L)}<small>${esc(luckWords(g.L))}</small></td></tr>`;
+                if (!open) return row;
+                const items = Object.entries(g.drops).map(([item, qty]) => { const each = priceOf(item); return { item, qty, each, value: each == null ? null : each * qty }; }).sort((a, b) => (b.value == null ? -1 : b.value) - (a.value == null ? -1 : a.value) || b.qty - a.qty);
+                return row + `<tr class="mds-sub" data-of="${esc(g.item)}"><td colspan="5">${lootList(items, { ...g.L, priceOf }, null)}</td></tr>`;
+            }).join("") || `<tr><td colspan="5" class="t">No chest opened yet.</td></tr>`);
+        }
         function renderChests() {
+            renderChestLuck();
             const M = getMoney();
             const otherCard = M.loot.other.opened ? [card("Other boxes (not dungeon loot)", M.loot.other.opened, `${Object.entries(M.loot.other.kinds).map(([h, q]) => `${q} ${it(h)}`).join(" · ")} · value at bid ${fmtCoins(M.loot.other.value)}${M.loot.other.coins ? ` · coins ${fmtCoins(M.loot.other.coins)}` : ""} · kept out of the loot and the net`)] : [];
             const cards = otherCard.concat(Object.entries(M.chests).sort((a, b) => b[1].opened - a[1].opened).map(([h, c]) => card(icon(h) + chestName(h), c.opened, `value at bid ${fmtCoins(c.value)}${c.tokenValue ? ` (tokens ${fmtCoins(c.tokenValue)})` : ""}${c.coins ? ` · coins ${fmtCoins(c.coins)}` : ""}${c.keyItem ? ` · keys ${fmtCoins(c.keyCost)}` : ""}${Object.keys(c.counted).length ? ` · ${Object.entries(c.counted).map(([i, q]) => `${q} ${it(i)}`).join(", ")} counted` : ""}`)));
