@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Combat Sim Helper
 // @namespace    mwi-party-export
-// @version      0.8.33
+// @version      0.8.34
 // @license      MIT
 // @description  Companion to the Metz Combat Simulator: exports your party from the game by opening each member's profile, imports it on the simulator's page with one click, and brings a loadout tuned there back into the game with a step-by-step helper. Read-only on the game's socket: it listens and sends nothing anywhere.
 // @match        https://www.milkywayidle.com/*
@@ -20,6 +20,8 @@
 // @grant        GM.registerMenuCommand
 // @run-at       document-start
 // ==/UserScript==
+// 0.8.34 (2026-12-31): the export carries each player's game mode (Standard, Ironcow, Legacy Ironcow), so the simulator can
+//   turn its Iron Cow mode on by itself.
 // 0.8.33 (2026-12-30), the talisman window: the open talisman is known by its id, so two with the same lines are told apart.
 // 0.8.32 (2026-12-30), Work out a plan here: the orbs and talisman cores you already own are used on top of the coins you
 //   type in, and used first. Needs Send to game pressed once more on the simulator (1.0.227).
@@ -872,6 +874,8 @@
             drinks: { "/action_types/combat": drinks },
             // Not part of the import shape; carried so the operator can set the account buffs correctly.
             hasMooPass: !!c.hasMooPass,
+            // "standard", "ironcow" or "legacy_ironcow": the simulator prices an iron cow's run without the market.
+            gameMode: card.gameMode || undefined,
         };
         const skilling = { enhancingLevel: null, alchemyLevel: null, enhancingTool: null, alchemyTool: null, speedGear: [] };
         for (const row of c.characterSkills || []) {
