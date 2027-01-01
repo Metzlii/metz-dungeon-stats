@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.123
+// @version      0.2.124
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.123";
+    const VERSION = "0.2.124";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2026-12-31.4";
+    const BUILD = "2027-01-01.1";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -8874,7 +8874,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         // changes: the saved sessions (array, count, newest id) or the partial runs (their count, pieces and last hit).
         const damageSig = () => { const d = state.damage, last = d.length ? d[d.length - 1] : null, pa = isObj(state.meta.damagePartial) ? Object.values(state.meta.damagePartial) : [];
             return [d.length, last ? last.id : "", pa.length, pa.reduce((x, a) => x + num(a.pieces || 1) + num(a.whole), 0), pa.reduce((x, a) => Math.max(x, num(a.lastAt)), 0)].join("|"); };
-        let dmgListCache = null, dmgTotCache = null;
+        let dmgListCache = null, dmgTotCache = null, dmgTotText = null;
         function damageSessions() {
             const sig = damageSig();
             if (!dmgListCache || dmgListCache.arr !== state.damage || dmgListCache.sig !== sig) dmgListCache = { arr: state.damage, sig, list: state.damage.slice().sort((a, b) => num(b.endAt || b.at) - num(a.endAt || a.at)) };
@@ -8912,6 +8912,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
                 if (s0 && `${s0.zone || "?"}|${s0.tier ?? ""}` === st.key) { const gap = num(s0.startAt) - num(st.lastAt); if (gap > 0 && gap < 120e3) x.combatMs = num(x.combatMs) + gap; x.liveNew = !(x.ids || []).includes(s0.battleId); state.meter.addLive(x, serverNow(), false); x.live = true; }
                 return x;
             };
+            // A place's total takes in the run in progress there (0.2.124, operator 2027-01-01: the tab missed damage the
+            // battle meter's details had; it was a run behind, and a Task Badge first earned in this run had no row).
+            const placeTotal = tot => {
+                const s0 = state.meter.session; if (!s0 || `all:${streakKey(s0)}` !== tot.id) return tot;
+                if (!dmgTotText || dmgTotText.tot !== tot) dmgTotText = { tot, text: JSON.stringify(tot) };
+                return state.meter.addLive(JSON.parse(dmgTotText.text), serverNow(), false);
+            };
             const label = s => s.streak ? `${t("Current run")} · ${plain(meterWhere(s))} · ${meterResult(s)}`
                 : s.live ? `${t(isRun(s) ? "Current run" : "Current session")} · ${plain(meterWhere(s))} · ${meterResult(s)}`
                 : s.aggregate ? `${plain(meterWhere(s))} · ${meterResult(s)}`
@@ -8924,7 +8931,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (dmgPick !== "live" && !known(dmgPick)) dmgPick = live ? "live" : list.length ? list[0].id : totals.length ? totals[0].id : "live";
             const sel = els["mds-dmg-pick"], optKey = opts.map(o => o.join("|")).join("\n") + "\n" + dmgPick;
             if (sel.dataset.key !== optKey) { sel.innerHTML = groups.filter(g => g[1].length).map(([name, o]) => `<optgroup label="${esc(name)}">${o.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</optgroup>`).join("") || `<option value="live">No sessions yet</option>`; sel.value = dmgPick; sel.dataset.key = optKey; changed.push(sel); }
-            const s = dmgPick === "live" ? (st ? sitting() : live) : list.find(e => e.id === dmgPick) || totals.find(t => t.id === dmgPick) || null;
+            const s = dmgPick === "live" ? (st ? sitting() : live) : list.find(e => e.id === dmgPick) || (x => (x ? placeTotal(x) : null))(totals.find(t => t.id === dmgPick));
             dmgShown = s;
             const html = meterView(s, dmgExpanded), head = s ? meterHead(s) : "No battle seen yet. Fight a wave with the script running and the meter fills in.";
             if (html + head !== dmgHtml) { morph(els["mds-dmg-meter"], html); morph(els["mds-dmg-head"], head); dmgHtml = html + head; changed.push(els["mds-dmg-meter"], els["mds-dmg-head"]); }
