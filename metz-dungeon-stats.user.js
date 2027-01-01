@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Metz Dungeon Stats
 // @namespace    metzlii
-// @version      0.2.124
+// @version      0.2.125
 // @description  One permanent record of your XP, your dungeon runs and the dungeon cash flow: keys crafted, consumables used, chests opened, loot sold. A damage meter per run, by player and ability. Tracked from the game's own messages, nothing estimated.
 // @author       Metzli
 // @license      MIT
@@ -43,10 +43,10 @@
 (function () {
     "use strict";
 
-    const VERSION = "0.2.124";
+    const VERSION = "0.2.125";
     // Which build of that version this file is: the version number moves once a release, so builds handed over in
     // between are told apart by this (shown on hovering the version in the panel, and as __mds.build).
-    const BUILD = "2027-01-01.1";
+    const BUILD = "2027-01-01.2";
     const LOG = "[Metz Dungeon Stats]";
     const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
     // The script's own storage, the one store the simulator's page and the game's page both reach (operator,
@@ -3876,13 +3876,22 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     let toolashaRunning = null;
     // Merge listings into the record's market history by listing id (a listing with more filled wins). Returns how many
     // were new or changed.
+    let marketHistoryRev = 0; // a listing that filled further changes no size
     function addMarketHistory(list, src) {
         let changed = 0;
         for (const l of list) { if (!l || l.id == null) continue; const prev = state.marketHistory.get(l.id); if (prev && prev.qty >= l.qty && prev.at) continue; state.marketHistory.set(l.id, { ...l, src: prev && prev.src && !prev.src.includes(src) ? `${prev.src}+${src}` : (prev && prev.src) || src }); changed++; }
+        if (changed) marketHistoryRev++;
         if (changed && state.record) state.record.queue("meta", { key: "marketHistory", value: [...state.marketHistory.values()] });
         return changed;
     }
     const marketHistoryRows = () => [...state.marketHistory.values()];
+    // The timeline every total is worked out from: a listing two PCs recorded counts once (settleListings).
+    let settledMemo = null;
+    function settledTimeline() {
+        const key = `${state.timelineRev}|${state.timeline.length}|${state.marketHistory.size}|${marketHistoryRev}`;
+        if (!settledMemo || settledMemo.key !== key || settledMemo.from !== state.timeline) settledMemo = { key, from: state.timeline, events: settleListings(state.timeline, marketHistoryRows()) };
+        return settledMemo.events;
+    }
     // A market history file from another PC: Toolasha's IndexedDB array (the console download) or its Export CSV
     // (Date, Item, Enh Lvl, Type, Status, Price, Quantity, Filled, Total; items by name, ids synthesised).
     function parseMarketHistoryFile(text) {
@@ -6006,6 +6015,30 @@ pull(); listen(HEAD, pull); setInterval(() => { if (!document.hidden) pull(); },
     // A key craft with no materials and no coins never happened: before 0.2.111 a craft that landed while the record was
     // still opening counted the whole stack held as crafted, at a cost of 0.
     const falseCraft = e => e.kind === "craft" && !(e.inputs || []).length && !(e.coins > 0) && !(e.unitCost > 0);
+    // One listing, two PCs (0.2.125): a sale or buy one PC watched fill by fill and the other took from Toolasha's history
+    // stands twice in a synced record. Toolasha's history says how many of the listing filled; what the record holds
+    // above that comes off the imported copy, since the watched one carries the tax the game reported. One PC's own
+    // events always add up, so a listing with events of a single PC is left alone. The record itself is not changed.
+    function settleListings(events, listings) {
+        const n = v => Number(v) || 0, by = new Map();
+        for (const e of events) if ((e.kind === "buy" || e.kind === "sell") && e.listingId != null) { const k = String(e.listingId), g = by.get(k); if (g) g.push(e); else by.set(k, [e]); }
+        const filled = new Map(); for (const l of listings || []) if (l && l.id != null) filled.set(String(l.id), n(l.qty));
+        const changed = new Map();
+        for (const [id, g] of by) {
+            if (g.length < 2 || !(filled.get(id) > 0) || !g.some(e => e.imported) || new Set(g.map(e => e.fromRecord || "")).size < 2) continue;
+            let over = g.reduce((a, e) => a + n(e.qty), 0) - filled.get(id);
+            for (const e of g.filter(x => x.imported).sort((a, b) => n(b.qty) - n(a.qty))) {
+                if (!(over > 0)) break;
+                const off = Math.min(over, n(e.qty)), left = n(e.qty) - off; over -= off;
+                if (!left) { changed.set(e, null); continue; }
+                const c = { ...e, qty: left }; for (const k of ["gross", "tax", "net", "coins"]) if (e[k] != null) c[k] = Math.round(n(e[k]) * left / n(e.qty));
+                changed.set(e, c);
+            }
+        }
+        if (!changed.size) return events;
+        const out = []; for (const e of events) { const c = changed.has(e) ? changed.get(e) : e; if (c) out.push(c); }
+        return out;
+    }
     function deriveMoney(events, X) {
         const n = v => (typeof v === "number" && isFinite(v)) ? v : 0;
         const ws = X.recordStart || 0;
@@ -7020,13 +7053,13 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             heldKeys: () => [...state.inventory.values()].filter(r => r.itemLocationHrid === INV && ref.realKeys.has(r.itemHrid)).map(r => r.itemHrid),
         });
         function getMoney() {
-            if (!money || moneyRev !== state.timelineRev || moneyPrices !== priceRev() || Date.now() - moneyAt > 5000) { money = perfTime("money (deriveMoney)", () => deriveMoney(state.timeline, moneyCtx())); moneyAt = Date.now(); moneyRev = state.timelineRev; moneyPrices = priceRev(); }
+            if (!money || moneyRev !== state.timelineRev || moneyPrices !== priceRev() || Date.now() - moneyAt > 5000) { money = perfTime("money (deriveMoney)", () => deriveMoney(settledTimeline(), moneyCtx())); moneyAt = Date.now(); moneyRev = state.timelineRev; moneyPrices = priceRev(); }
             return money;
         }
         const deriveCfg = () => ({ selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null,
             isReward: h => ref.rewardItems.has(h), logSessions: [...state.lootLog.values()], isDungeon: a => !!ref.dungeons[a], isKeyCraft: a => !!ref.keyActions[a], isCombatSkill: k => !ref.skills[k] || ref.skills[k].combat });
         function getDerived() {
-            if (!derived || derivedRev !== `${state.timelineRev}|${state.lootLogRev}` || Date.now() - derivedAt > 30000) { derived = perfTime("run summary (derive)", () => derive(state.timeline, serverNow(), deriveCfg())); derivedAt = Date.now(); derivedRev = `${state.timelineRev}|${state.lootLogRev}`; }
+            if (!derived || derivedRev !== `${state.timelineRev}|${state.lootLogRev}` || Date.now() - derivedAt > 30000) { derived = perfTime("run summary (derive)", () => derive(settledTimeline(), serverNow(), deriveCfg())); derivedAt = Date.now(); derivedRev = `${state.timelineRev}|${state.lootLogRev}`; }
             return derived;
         }
         // The Overview follows one dungeon (operator, 2026-12-26: "lifetime for the in progress dungeon"; the Lifetime tab
@@ -7076,7 +7109,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
             if (!scope) return getDerived();
             const slot = scope.tier == null ? "all" : "tier", key = `${scope.zone}|${scope.tier}|${state.timelineRev}|${state.lootLogRev}`, c = derivedSc[slot];
             if (c && c.key === key && Date.now() - c.at <= 30000) return c.d;
-            const d = perfTime("run summary, one dungeon (derive)", () => derive(state.timeline, serverNow(), { ...deriveCfg(), scope, tierAt: sessionTier, base: getDerived().base }));
+            const d = perfTime("run summary, one dungeon (derive)", () => derive(settledTimeline(), serverNow(), { ...deriveCfg(), scope, tierAt: sessionTier, base: getDerived().base }));
             derivedSc[slot] = { key, at: Date.now(), d }; return d;
         }
         function gameTotalsFor(scope) {
@@ -8016,7 +8049,7 @@ html[data-mds-tg] [class*="BattlePanel_battleArea"]:has([class*="BattlePanel_gui
         const planetName = z => gameName("actionNames", z, shortAction(z).split("_").map(w => (/^(of|the)$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" "));
         // One item's worth after tax: at today's bid or ask, or at what the player sold it for.
         function lootPricer(side, dropped) {
-            const rate = getMoney().tax.rate, sideOf = side === "ask" ? askOf : bidOf, sales = side === "sold" ? salesByItem(marketHistoryRows(), state.timeline.filter(e => e.kind === "sell"), marketTaxRate) : {}, memo = new Map(), got = new Map();
+            const rate = getMoney().tax.rate, sideOf = side === "ask" ? askOf : bidOf, sales = side === "sold" ? salesByItem(marketHistoryRows(), settledTimeline().filter(e => e.kind === "sell"), marketTaxRate) : {}, memo = new Map(), got = new Map();
             for (const e of state.timeline) if (e.kind === "open" && !ref.keyItems.has(e.chest)) { let g = got.get(e.chest); if (!g) got.set(e.chest, g = { n: 0, items: {} }); g.n += num(e.count) || 1; for (const x of (e.gains || [])) g.items[x.item] = (g.items[x.item] || 0) + num(x.qty); }
             // Coins are coins; what sells is its price less the tax; a box is what the player's own have held on average (the
             // game's drop table until 20 are opened), each content at the same prices. Anything else has no price.
@@ -10133,6 +10166,6 @@ ${sec("s\u0001armor", "Armor track", `<table><thead><tr><th title="Read from the
     const boot = () => { panel.refresh(); try { labMount(); } catch (error) { warn("lab panel", error); } };
     if (document.body) boot(); else document.addEventListener("DOMContentLoaded", boot, { once: true });
     // Diagnostics and the replay harness (test/index.html): feed() takes a frame as the game would send it.
-    W.__mds = { scene: panel && panel.scene, perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, labExportFrames, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importProgress, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(state.timeline, serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
+    W.__mds = { scene: panel && panel.scene, perf: () => { const r = perfReport(); try { console.table(r.thisScript.rows); if (Array.isArray(r.byScript)) console.table(r.byScript); } catch (_e) { /* fine */ } return r; }, talismans, talismanStatus: () => JSON.stringify(talismanStatus()), talismanClear: kind => talismanClear(kind === "plan" ? "plan" : "all"), talismanSpend: id => JSON.stringify(talismanSpend(id)), talismanRolls: () => { try { return JSON.parse(localStorage.getItem(TALISMAN_ROLLS_KEY) || "[]"); } catch (_e) { return []; } }, get lab() { return lab; }, labExportFrames, state, ref, prices, version: VERSION, build: BUILD, panel, toolasha: TOOLASHA, importToolasha, xp: { record: xpRec, summary: () => xpSummary(serverNow()), levelOf, toNextLevel }, importProgress, importRecordData, meter: () => state.meter.snapshot(), damage: () => state.damage, money: () => deriveMoney(state.timeline, panel.moneyCtx()), derive: () => derive(settledTimeline(), serverNow(), { selfName: state.characterName, recordStart: state.meta.recordStart || 0, isChest: h => !!ref.chestItems[h], isKey: h => ref.keyItems.has(h), isCounted, keyOf: z => (ref.dungeons[z] && ref.dungeons[z].keyItem) || null, maxWavesOf: z => (ref.dungeons[z] && ref.dungeons[z].maxWaves) || null }), feed: f => onMessage(typeof f === "string" ? f : JSON.stringify(f)), feedOut: f => onOutgoing(typeof f === "string" ? f : JSON.stringify(f)), flush: () => state.record && state.record.flush(), status: () => ({ character: state.characterName, events: state.counts.events, frames: state.counts.frames, sockets: state.sockets, viaData: state.viaData, ref: ref.ready, run: state.run && { zone: state.run.zone, waves: state.run.waves }, record: state.record && state.record.stats() }) };
     info(`v${VERSION} loaded`);
 })();
